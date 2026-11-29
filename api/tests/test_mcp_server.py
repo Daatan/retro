@@ -178,6 +178,23 @@ class TestForecastTool:
         with pytest.raises(mcp_limiter.MCPRateLimitExceeded):
             await mcp_server.forecast("Will X happen by 2027?")
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("asked,sent", [(30, 10), (10, 10), (3, 3), (None, None)])
+    async def test_max_articles_capped_at_server_default(self, monkeypatch, asked, sent):
+        """retro#1080: an MCP caller can lower the article count, never raise it
+        above settings.max_articles (None keeps the server default)."""
+        _patch_scope_ok(monkeypatch)
+        monkeypatch.setattr(settings, "max_articles", 10)
+        seen = {}
+
+        async def fake_run_forecast(req):
+            seen["max_articles"] = req.max_articles
+            return _forecast_response(0.5)
+
+        monkeypatch.setattr(mcp_server, "run_forecast", fake_run_forecast)
+        await mcp_server.forecast("Will X happen by 2027?", max_articles=asked)
+        assert seen["max_articles"] == sent
+
 
 # ── polymarket_edge logic ───────────────────────────────────────────────────
 

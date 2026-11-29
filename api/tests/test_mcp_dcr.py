@@ -5,6 +5,7 @@ has none. Covers the config gating, the advertised AS metadata, and the static
 route builder with settings monkeypatched.
 """
 
+import pytest
 from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
@@ -160,6 +161,32 @@ class TestAuthorizeProxy:
         assert "state=xyz" in loc
         assert "code_challenge=abc123" in loc
         assert "openid" in loc and "oracle-mcp" in loc
+
+    @pytest.mark.parametrize("pkce", [
+        {},                                                      # no PKCE at all
+        {"code_challenge": "abc123"},                            # method missing (= plain)
+        {"code_challenge": "abc123", "code_challenge_method": "plain"},
+        {"code_challenge_method": "S256"},                       # method without a challenge
+    ])
+    def test_requires_pkce_s256(self, monkeypatch, pkce):
+        """retro#1080: public client, so an authorize without an S256 challenge is
+        refused before the browser is sent to Cognito."""
+        c = _client(monkeypatch)
+        r = c.get(
+            "/oauth2/authorize",
+            params={
+                "client_id": CLAUDE_CLIENT,
+                "response_type": "code",
+                "scope": "openid oracle-mcp/read",
+                "redirect_uri": "https://claude.ai/api/mcp/auth_callback",
+                "state": "xyz",
+                **pkce,
+            },
+            follow_redirects=False,
+        )
+        assert r.status_code == 400
+        assert r.json()["error"] == "invalid_request"
+        assert "location" not in r.headers
 
 
 # ── /oauth2/token proxy (forwards to Cognito, strips offline_access) ──────────

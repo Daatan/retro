@@ -97,7 +97,7 @@ class TestFetchArticleTextArchivedFallback:
 
     def test_uses_archived_text_when_live_fetch_fails(self):
         archived = "The archived article body, richer than the snippet fallback."
-        with patch("forecast_api.forecaster.safe_get") as mock_get, \
+        with patch("tm.article_fetch.safe_get") as mock_get, \
              patch.object(forecaster, "_fetch_archived_text", return_value=archived) as mock_archived:
             mock_get.return_value = _mock_response(403, "<html>Forbidden</html>")
             out = forecaster._fetch_article_text("https://lemonde.fr/a", self.FALLBACK)
@@ -105,21 +105,21 @@ class TestFetchArticleTextArchivedFallback:
         mock_archived.assert_called_once_with("https://lemonde.fr/a")
 
     def test_falls_back_to_snippet_when_archive_also_misses(self):
-        with patch("forecast_api.forecaster.safe_get") as mock_get, \
+        with patch("tm.article_fetch.safe_get") as mock_get, \
              patch.object(forecaster, "_fetch_archived_text", return_value=None):
             mock_get.return_value = _mock_response(403, "<html>Forbidden</html>")
             out = forecaster._fetch_article_text("https://lemonde.fr/a", self.FALLBACK)
         assert out == self.FALLBACK
 
     def test_falls_back_to_snippet_when_archived_text_is_not_richer(self):
-        with patch("forecast_api.forecaster.safe_get") as mock_get, \
+        with patch("tm.article_fetch.safe_get") as mock_get, \
              patch.object(forecaster, "_fetch_archived_text", return_value="hi"):
             mock_get.return_value = _mock_response(403, "<html>Forbidden</html>")
             out = forecaster._fetch_article_text("https://lemonde.fr/a", self.FALLBACK)
         assert out == self.FALLBACK
 
     def test_try_archived_false_skips_the_lookup(self):
-        with patch("forecast_api.forecaster.safe_get") as mock_get, \
+        with patch("tm.article_fetch.safe_get") as mock_get, \
              patch.object(forecaster, "_fetch_archived_text") as mock_archived:
             mock_get.return_value = _mock_response(403, "<html>Forbidden</html>")
             out = forecaster._fetch_article_text(
@@ -132,7 +132,7 @@ class TestFetchArticleTextArchivedFallback:
         from tm.net_guard import UnsafeURLError
 
         with patch(
-            "forecast_api.forecaster.safe_get",
+            "tm.article_fetch.safe_get",
             side_effect=UnsafeURLError("http://169.254.169.254/"),
         ), patch.object(forecaster, "_fetch_archived_text") as mock_archived:
             out = forecaster._fetch_article_text(
@@ -143,8 +143,8 @@ class TestFetchArticleTextArchivedFallback:
 
     def test_successful_live_fetch_does_not_consult_the_archive(self):
         long_article = "A real article body. " * 100
-        with patch("forecast_api.forecaster.safe_get") as mock_get, \
-             patch("forecast_api.forecaster.trafilatura.extract", return_value=long_article), \
+        with patch("tm.article_fetch.safe_get") as mock_get, \
+             patch("tm.article_fetch.trafilatura.extract", return_value=long_article), \
              patch.object(forecaster, "_fetch_archived_text") as mock_archived:
             mock_get.return_value = _mock_response(200, "<html>...</html>")
             out = forecaster._fetch_article_text("https://lemonde.fr/a", self.FALLBACK)

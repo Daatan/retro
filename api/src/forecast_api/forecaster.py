@@ -22,7 +22,6 @@ from typing import Any, Callable, Literal, NamedTuple, Optional, Sequence
 from urllib.parse import urlparse
 
 import httpx
-import trafilatura
 
 # The `_`-prefixed prompt blocks are imported deliberately (retro#731). Renaming them
 # public would be the tidier-looking option and the wrong one: they are private to the
@@ -75,7 +74,8 @@ from tm.models import (
 from tm.web_search import NEWS_INDEXER_API_KEY, NEWS_INDEXER_URL, SearchResult, search_capturing
 from tm.config import settings as _pipeline_settings
 from tm.llm import complete_text_once_with_usage, rendered_response_schema
-from tm.net_guard import UnsafeURLError, safe_get
+from tm.article_fetch import extract_article_text, fetch_article_page, is_paywall_stub
+from tm.net_guard import UnsafeURLError
 # Same URL-path date parser the batch ingest uses. Sharing it keeps the two paths'
 # idea of "can we date this article" identical rather than growing a second dialect.
 from tm.web_search_ingest import (
@@ -1252,38 +1252,6 @@ async def _apply_settlement_match_gate(
     return rerun(cleared) or agg
 
 
-# Minimum extracted length before we trust the body over title+snippet.
-# Real news leads are always >> 400 chars; values below this are almost
-# always 404 stubs, paywall walls, or cookie-wall interstitials.
-_MIN_ARTICLE_CHARS = 400
-
-# Paywall / registration-wall phrases. Match is case-insensitive and
-# substring-based. Only considered when extracted content is short — real
-# articles may quote these phrases without being paywalled.
-_PAYWALL_MARKERS: tuple[str, ...] = (
-    "subscribe to continue",
-    "subscribe to read",
-    "sign in to continue",
-    "sign in to read",
-    "create a free account",
-    "create an account to",
-    "register to read",
-    "this article is for subscribers",
-    "log in to continue",
-    "become a subscriber",
-)
-
-
-def _looks_like_paywall(text: str) -> bool:
-    """True when a short body contains a subscription/registration CTA.
-
-    We deliberately only check *short* bodies: a 5000-char article that
-    merely quotes "subscribe to read" inside its prose is not a paywall.
-    """
-    low = text.lower()
-    return any(marker in low for marker in _PAYWALL_MARKERS)
-
-
 async def _distill_query(question: str) -> tuple[str, dict]:
     """Convert a long resolution-criterion question into 4-6 search keywords.
 
@@ -1411,6 +1379,11 @@ def _fetch_article_text(url: str, fallback: str, *, try_archived: bool = True) -
     - Each fetch now logs its outcome at INFO so we can measure from
       production how often paywalls / 404s cost us an article.
 
+    The GET, the extraction call and the paywall-stub check are the shared ones in
+    ``tm.article_fetch`` (retro#1119). The outcome ladder, the archive lookup and the
+    ``event=article_fetch`` lines are this path's own and stay here;
+    ``tests/test_forecast_fetch_pinned.py`` pins all of it on the wire.
+
     ``try_archived`` (retro#520): on any failure below, try news-indexer's
     archived-text lookup before giving up to ``fallback``. Set False by
     ``_process_article``'s known-degraded-domain pre-check, which already tried
@@ -1421,19 +1394,15 @@ def _fetch_article_text(url: str, fallback: str, *, try_archived: bool = True) -
     status: int | None = None
     extracted_len = 0
     try:
-        resp = safe_get(
-            url,
-            timeout=6.0,
-            headers={"User-Agent": "Mozilla/5.0 (compatible; TruthMachine/1.0)"},
-        )
+        resp = fetch_article_page(url, timeout=6.0)
         status = resp.status_code
         resp.raise_for_status()
-        extracted = trafilatura.extract(resp.text, include_comments=False, include_tables=False)
+        extracted = extract_article_text(resp.text)
         if not extracted:
             outcome = "trafilatura_empty"
         else:
             extracted_len = len(extracted)
-            if extracted_len < _MIN_ARTICLE_CHARS and _looks_like_paywall(extracted):
+            if is_paywall_stub(extracted):
                 outcome = "paywall_suspected"
             elif extracted_len <= len(fallback):
                 # Fallback (title+snippet) is richer than the body — treat as

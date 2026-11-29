@@ -566,6 +566,13 @@ The bootstrap's last step installs, enables and starts `truthmachine.service`
 (`infra/truthmachine.service`), which runs `infra/ec2_run.sh` as the pipeline loop and appends
 its output to `~/truthmachine/pipeline_log.txt`. There is no separate start step.
 
+Each cycle starts by handing back to `ubuntu` any entry under `~/truthmachine` it does not own
+(`ensure_tree_ownership`, retro#1118, the same scan as `deploy_oracle.sh`'s step 0), so a file
+left by a root SSM command cannot break the loop's own git or uv. If the `sudo -n chown -R` does
+not take, the cycle is skipped (`ERROR: ownership: … skipping this cycle`) and the loop sleeps
+its interval; it never exits. The heartbeat's `last_cycle_ok_at` stops advancing, as for a
+refused sync. The check also runs once at startup, before `.env` is sourced.
+
 ### Monitor from Local Machine
 ```bash
 bash infra/monitor.sh

@@ -42,7 +42,7 @@ LOG_LINE="$(grep -m1 '^log() {' "$EC2_RUN")"
 [[ -n "$LOG_LINE" ]] || { echo "FAIL: could not find log() in $EC2_RUN"; exit 1; }
 eval "$LOG_LINE"
 
-for fn in reap_stale_git_lock reap_stale_rebase_state sync_to_main reexec_if_self_changed write_heartbeat; do
+for fn in reap_stale_git_lock reap_stale_rebase_state sync_to_main reexec_if_self_changed write_heartbeat ensure_tree_ownership; do
   body="$(extract_function "$fn")"
   [[ -n "$body" ]] || { echo "FAIL: could not extract ${fn}() from $EC2_RUN"; exit 1; }
   eval "$body"
@@ -478,6 +478,111 @@ EOF
     pass "reexec-if-self-changed: unchanged file is a no-op"
   else
     fail "reexec-if-self-changed: rc=$rc — $OUT"
+  fi
+}
+
+# ── retro#1118: ownership guard — hand foreign entries back, or skip the cycle ─
+# deploy_oracle.sh's step-0 guard, ported. Called the way run_pipeline calls it:
+# errexit on, under `||`. Entries owned by another user cannot be made without root,
+# so the "foreign" cases name an owner that owns nothing here (`nobody`): every entry
+# is foreign to it, and the real find expression has to say so.
+OWN_SUDO_LOG="$TMPROOT/own-sudo.log"
+OWN_STATE="$TMPROOT/own-chowned"
+FAKE_SUDO_NOOP="$TMPROOT/fake-sudo-noop"
+FAKE_SUDO_FAIL="$TMPROOT/fake-sudo-fail"
+FAKE_SUDO_OK="$TMPROOT/fake-sudo-ok"
+printf '#!/bin/bash\necho "$*" >> "%s"\n' "$OWN_SUDO_LOG" > "$FAKE_SUDO_NOOP"
+printf '#!/bin/bash\necho "$*" >> "%s"\nexit 1\n' "$OWN_SUDO_LOG" > "$FAKE_SUDO_FAIL"
+printf '#!/bin/bash\necho "$*" >> "%s"\n[[ $1 == chown ]] && touch "%s"\nexit 0\n' "$OWN_SUDO_LOG" "$OWN_STATE" > "$FAKE_SUDO_OK"
+chmod +x "$FAKE_SUDO_NOOP" "$FAKE_SUDO_FAIL" "$FAKE_SUDO_OK"
+
+run_ownership() {  # run_ownership <owner> <sudo>: the guard's REAL exit code, errexit on, under ||
+  ( set -euo pipefail; EC2_RUN_OWNER="$1"; EC2_RUN_SUDO="$2"; ensure_tree_ownership || exit $? )
+}
+
+{
+  WORKDIR="$TMPROOT/wd-own"
+  setup_clone "$WORKDIR"
+
+  # Owned by the owner: nothing to do, no sudo.
+  : > "$OWN_SUDO_LOG"
+  rc=0
+  OUT="$(run_ownership "$(id -un)" "$FAKE_SUDO_OK" 2>&1)" || rc=$?
+  if [[ $rc -eq 0 && ! -s "$OWN_SUDO_LOG" && -z "$OUT" ]]; then
+    pass "ownership: an owned tree is left alone, no sudo, rc=0"
+  else
+    fail "ownership-owned: rc=$rc sudo=$(cat "$OWN_SUDO_LOG") — $OUT"
+  fi
+
+  # Foreign entries, and a chown that does not take: chown -R is attempted with the
+  # owner's user:group, the recount catches it, rc=1 and the reason is logged.
+  : > "$OWN_SUDO_LOG"
+  rc=0
+  OUT="$(run_ownership nobody "$FAKE_SUDO_NOOP" 2>&1)" || rc=$?
+  if [[ $rc -eq 1 && "$(cat "$OWN_SUDO_LOG")" == "chown -R nobody:nobody $WORKDIR" \
+        && "$OUT" == *"not owned by nobody — chown -R"* && "$OUT" == *"still not owned by nobody — skipping this cycle"* ]]; then
+    pass "ownership: foreign entries -> chown -R owner:owner; a chown that did not take -> rc=1, logged"
+  else
+    fail "ownership-noop-chown: rc=$rc sudo=$(cat "$OWN_SUDO_LOG") — $OUT"
+  fi
+
+  # A chown that fails outright (no passwordless sudo): rc=1, logged, not fatal to the caller.
+  : > "$OWN_SUDO_LOG"
+  rc=0
+  OUT="$(run_ownership nobody "$FAKE_SUDO_FAIL" 2>&1)" || rc=$?
+  if [[ $rc -eq 1 && "$OUT" == *"chown -R exited non-zero"* && "$OUT" == *"skipping this cycle"* ]]; then
+    pass "ownership: a failing chown -> rc=1, logged"
+  else
+    fail "ownership-failing-chown: rc=$rc — $OUT"
+  fi
+
+  # A chown that works: rc=0. `find` is stubbed (a function shadows the command) to report
+  # two foreign entries until the fake sudo has "chowned".
+  : > "$OWN_SUDO_LOG"; rm -f "$OWN_STATE"
+  rc=0
+  OUT="$( (
+    find() { [[ -e "$OWN_STATE" ]] || printf '%s\n' "$WORKDIR/a" "$WORKDIR/b"; return 0; }
+    run_ownership "$(id -un)" "$FAKE_SUDO_OK"
+  ) 2>&1 )" || rc=$?
+  if [[ $rc -eq 0 && "$(cat "$OWN_SUDO_LOG")" == "chown -R $(id -un):$(id -un) $WORKDIR" \
+        && "$OUT" == *"2 entries under"* && "$OUT" != *"skipping"* ]]; then
+    pass "ownership: a chown that takes -> rc=0, the cycle goes on"
+  else
+    fail "ownership-chown-ok: rc=$rc sudo=$(cat "$OWN_SUDO_LOG") — $OUT"
+  fi
+
+  # run_pipeline's call site: a failed guard aborts the cycle before sync_to_main runs.
+  CALL_SITE="$(awk '
+    /^[[:space:]]+ensure_tree_ownership \|\| return 1$/ { print; found = 1; next }
+    found && NF { print; exit }
+  ' "$EC2_RUN")"
+  if [[ "$CALL_SITE" != *"ensure_tree_ownership || return 1"*"sync_to_main || return 1"* ]]; then
+    fail "ownership-call-site: expected 'ensure_tree_ownership || return 1' right before sync_to_main, got: $CALL_SITE"
+  else
+    own_probe() {
+      eval "$(head -n1 <<< "$CALL_SITE")"
+      echo "REACHED_SYNC"
+    }
+    rc=0
+    OUT="$( ( set -euo pipefail; EC2_RUN_OWNER=nobody; EC2_RUN_SUDO="$FAKE_SUDO_NOOP"; own_probe || exit $? ) 2>&1 )" || rc=$?
+    if [[ $rc -ne 0 && "$OUT" != *"REACHED_SYNC"* ]]; then
+      pass "ownership: a failed guard skips the cycle before sync_to_main"
+    else
+      fail "ownership-propagation: rc=$rc — $OUT"
+    fi
+  fi
+
+  # The startup call (before `source .env`) is non-fatal under errexit.
+  STARTUP="$(grep -m1 -E '^ensure_tree_ownership \|\| ' "$EC2_RUN" || true)"
+  startup_at="$(grep -n -m1 -E '^ensure_tree_ownership \|\| ' "$EC2_RUN" | cut -d: -f1 || true)"
+  source_at="$(grep -n -m1 'source "\$WORKDIR/.env"' "$EC2_RUN" | cut -d: -f1 || true)"
+  rc=0
+  OUT="$( ( set -euo pipefail; EC2_RUN_OWNER=nobody; EC2_RUN_SUDO="$FAKE_SUDO_FAIL"; eval "$STARTUP"; echo "CONTINUED" ) 2>&1 )" || rc=$?
+  if [[ -n "$STARTUP" && -n "$startup_at" && -n "$source_at" && $startup_at -lt $source_at \
+        && $rc -eq 0 && "$OUT" == *"CONTINUED"* ]]; then
+    pass "ownership: the startup check runs before 'source .env' and a failure does not exit"
+  else
+    fail "ownership-startup: line=$startup_at source=$source_at rc=$rc — $OUT"
   fi
 }
 

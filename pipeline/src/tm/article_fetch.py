@@ -11,6 +11,8 @@ paywall-stub check (which only ``/forecast`` had). They live here once:
 - :func:`extract_article_text` — trafilatura's main-text extraction, without
   comments or tables.
 - :func:`is_paywall_stub` — a short body carrying a subscribe/sign-in CTA.
+- :func:`page_date_params` / :func:`reject_future_page_date` — the htmldate date
+  bound ported from news-indexer#533.
 
 What each caller does on top stays with the caller, because the contracts differ:
 ``/forecast`` (``forecast_api.forecaster._fetch_article_text``) falls back to
@@ -21,10 +23,16 @@ fallbacks. It lives in ``tm`` rather than ``forecast_api`` because ``api`` depen
 on ``tm`` and never the reverse, so this is the one place both lanes can import.
 """
 
+import logging
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
 import httpx
 import trafilatura
 
 from .net_guard import safe_get
+
+logger = logging.getLogger(__name__)
 
 ARTICLE_USER_AGENT = "Mozilla/5.0 (compatible; TruthMachine/1.0)"
 
@@ -89,3 +97,57 @@ def is_paywall_stub(text: str) -> bool:
     """
     return len(text) < MIN_ARTICLE_CHARS and looks_like_paywall(text)
 
+
+# ── page date bound (ported from news-indexer#533) ─────────────────────────────
+
+# A page date more than this far past "now" is dropped. Same value as news-indexer's
+# `_MAX_FUTURE_SKEW`. A day-only date reads as midnight UTC, so "tomorrow" passes from
+# 18:00 UTC on: a publisher up to UTC+6 keeps its date all evening, one further east
+# loses it (None, not a wrong date) between its local midnight and 18:00 UTC.
+MAX_FUTURE_SKEW = timedelta(hours=6)
+
+
+def page_date_params(now: datetime | None = None) -> dict[str, Any]:
+    """htmldate parameters for ``trafilatura.extract_metadata(date_config=...)``.
+
+    trafilatura's default caps ``max_date`` at *today in the host's zone* (UTC on
+    our boxes). A publisher east of UTC stamps its pages with its local date, which
+    runs a day ahead of UTC every evening, so htmldate rejected a correct date as
+    future and fell back to a month-level guess (``YYYY-MM-01``) or some other date
+    on the page (news-indexer#533). The cap moves to UTC today + 1 day (enough for
+    UTC+14); :func:`reject_future_page_date` then drops anything implausibly far
+    ahead.
+
+    The dict replaces trafilatura's defaults wholesale, so the other two keys are
+    restated. Mirrors news-indexer ``worker.fetcher.page_date_params``.
+    """
+    now = now or datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    ceiling = now.astimezone(timezone.utc) + timedelta(days=1)
+    return {"original_date": True, "extensive_search": True, "max_date": ceiling.strftime("%Y-%m-%d")}
+
+
+def reject_future_page_date(
+    day: str | None, url: str, *, now: datetime | None = None
+) -> str | None:
+    """``day`` (``YYYY-MM-DD``) unless it is unparseable or implausibly in the future.
+
+    A day-only date is read as midnight UTC, as news-indexer's ``parse_page_date``
+    does, and dropped when it is more than :data:`MAX_FUTURE_SKEW` past ``now``
+    (news-indexer ``reject_future_skew``). An unknown date stays unknown: None, never
+    a substitute.
+    """
+    if not day:
+        return None
+    try:
+        parsed = datetime.strptime(day[:10], "%Y-%m-%d").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+    now = now or datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    if parsed - now > MAX_FUTURE_SKEW:
+        logger.warning("event=page_date_rejected reason=future date=%s url=%s", day[:10], url)
+        return None
+    return day[:10]

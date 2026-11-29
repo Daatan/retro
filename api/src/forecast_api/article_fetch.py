@@ -15,8 +15,14 @@ unauthenticated, and the archive holds pages that are walled to the public).
 """
 
 import asyncio
+from datetime import datetime, timezone
 
-from tm.article_fetch import extract_article_text, fetch_article_page
+from tm.article_fetch import (
+    extract_article_text,
+    fetch_article_page,
+    page_date_params,
+    reject_future_page_date,
+)
 from tm.net_guard import UnsafeURLError, is_safe_url
 
 from .models import FetchUrlResponse
@@ -31,6 +37,10 @@ class ArticleFetchError(Exception):
         super().__init__(detail)
         self.detail = detail
         self.status = status
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
 
 
 async def fetch_and_extract(url: str) -> FetchUrlResponse:
@@ -57,12 +67,17 @@ async def fetch_and_extract(url: str) -> FetchUrlResponse:
         raise ArticleFetchError("Could not fetch URL")
 
     downloaded = resp.text
-    metadata = trafilatura.extract_metadata(downloaded)
+    # The page date is bounded the way news-indexer#533 bounds it: htmldate's ceiling is
+    # UTC today + 1 day, not the host's today, so a UTC+ publisher's evening date is not
+    # thrown out for some other date on the page; then a date more than 6 h past now is
+    # dropped. One `now` for both, so the two halves agree.
+    now = _utcnow()
+    metadata = trafilatura.extract_metadata(downloaded, date_config=page_date_params(now))
     text = extract_article_text(downloaded) or ""
     date_str: str | None = None
     if metadata and metadata.date:
-        # trafilatura returns date as a string already
-        date_str = str(metadata.date)[:10]
+        # trafilatura returns date as a "YYYY-MM-DD" string already
+        date_str = reject_future_page_date(str(metadata.date), url, now=now)
     return FetchUrlResponse(
         text=text,
         title=metadata.title if metadata else None,

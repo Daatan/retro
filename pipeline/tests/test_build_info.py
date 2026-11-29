@@ -7,6 +7,7 @@ the stamp must not become a re-extraction key.
 """
 
 import json
+import os
 import subprocess
 
 import pytest
@@ -65,6 +66,54 @@ class TestResolver:
         monkeypatch.setattr(bi, "_API_PYPROJECT", tmp_path / "api" / "pyproject.toml")
         monkeypatch.setattr(bi, "_pkg_version", lambda name: (_ for _ in ()).throw(bi.PackageNotFoundError(name)))
         assert bi.oracle_version().startswith("9.9.9")
+
+
+# ── build number (retro#1116) ────────────────────────────
+
+
+class TestBuildNumber:
+    """The build number is HEAD's committer time, UTC, as YYYYMMDDHHMMSS. It was
+    the commit count, which the batch loop's atlas: commits dominate (retro#889)."""
+
+    def test_committer_time_in_utc_digits(self):
+        # 2026-11-29T14:56:09Z
+        assert bi.build_from_commit_time("1795964169") == 20261129145609
+        assert bi.build_from_commit_time("1795964169\n") == 20261129145609
+
+    def test_not_a_timestamp_gives_none(self):
+        for bad in (None, "", "abc", "-5", "12.5"):
+            assert bi.build_from_commit_time(bad) is None
+
+    def test_monotonic_in_commit_time(self):
+        times = [1795964169, 1795964170, 1795964169 + 86_400, 1830000000]
+        builds = [bi.build_from_commit_time(str(t)) for t in times]
+        assert builds == sorted(builds) and len(set(builds)) == len(builds)
+
+    def test_never_collides_with_a_commit_count_build(self):
+        # Commit-count builds stopped below 87,000 (prod was build 86198 on
+        # 2026-11-29). Any commit this repo can have is far above that.
+        assert bi.build_from_commit_time("1767225600") > 87_000  # 2026-01-01T00:00:00Z
+
+    def test_head_of_a_repo_with_a_non_utc_committer_date(self, tmp_path, monkeypatch):
+        env = {**os.environ,
+               "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
+               "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid",
+               "GIT_COMMITTER_DATE": "2026-11-29T16:56:09+02:00"}
+        subprocess.run(["git", "init", "-q", str(tmp_path)], check=True, env=env)
+        subprocess.run(["git", "-C", str(tmp_path), "-c", "commit.gpgsign=false",
+                        "commit", "-q", "--allow-empty", "-m", "c"], check=True, env=env)
+        monkeypatch.setattr(bi, "_REPO_ROOT", tmp_path)
+        assert bi.build_number() == 20261129145609
+        assert bi.oracle_version().endswith("+build.20261129145609")
+
+    def test_deploy_script_mirrors_the_formula(self):
+        # infra/deploy_oracle.sh writes the build number /version serves; it must
+        # compute the same thing as build_from_commit_time (its behaviour is pinned
+        # in infra/tests/test_deploy_oracle.sh with the same commit date as above).
+        script = (bi._REPO_ROOT / "infra" / "deploy_oracle.sh").read_text()
+        line = next(ln for ln in script.splitlines() if ln.strip().startswith("build=$("))
+        assert f"git {' '.join(bi.BUILD_GIT_ARGS)}" in line
+        assert "date -u -d" in line and f"+{bi.BUILD_TIME_FORMAT}" in line
 
 
 # ── vault records ────────────────────────────────────────

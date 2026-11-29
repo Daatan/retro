@@ -1,7 +1,9 @@
 """Tests for version & build provenance (/version, /health, _build.build_info)."""
 import json
+import subprocess
 
 from fastapi.testclient import TestClient
+from tm.build_info import build_from_commit_time
 
 from forecast_api import _build
 from forecast_api.main import app
@@ -69,14 +71,18 @@ def test_build_backfilled_from_git_when_file_lacks_it(tmp_path, monkeypatch):
     _build.build_info.cache_clear()
 
 
-def test_build_number_autoincrements_with_commit_count(monkeypatch):
-    """The git fallback derives the build number from the commit count."""
+def test_git_fallback_build_is_head_committer_time(monkeypatch):
+    """The git fallback's build number is HEAD's committer time, UTC, as
+    YYYYMMDDHHMMSS (retro#1116; it was the commit count), the same value the
+    batch lane stamps (tm.build_info is the one definition)."""
     _build.build_info.cache_clear()
     monkeypatch.setattr(_build, "_BUILD_FILE", _build._BUILD_FILE.with_name("nope.json"))
     info = _build.build_info()
-    # local checkout has git -> build is a positive int and version embeds it
+    ct = subprocess.run(["git", "show", "-s", "--format=%ct", "HEAD"], cwd=_build._REPO_ROOT,
+                        capture_output=True, text=True, check=True).stdout.strip()
     assert info["source"] == "git"
-    assert isinstance(info["build"], int) and info["build"] > 0
+    assert info["build"] == build_from_commit_time(ct)
+    assert len(str(info["build"])) == 14
     assert info["version"].endswith(f"+build.{info['build']}")
     _build.build_info.cache_clear()
 

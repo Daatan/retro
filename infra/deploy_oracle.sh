@@ -264,8 +264,13 @@ write_build_info() {
   local sha branch build
   sha=$($AS_UBUNTU git rev-parse HEAD) || return 1
   branch=$($AS_UBUNTU git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "main")
-  # Auto-incrementing build number = commit count (monotonic across merges to main).
-  build=$($AS_UBUNTU git rev-list --count HEAD 2>/dev/null || echo 0)
+  # Build number = HEAD's committer time, UTC, as YYYYMMDDHHMMSS (retro#1116); the one
+  # definition is tm.build_info.build_from_commit_time, and test_build_info.py pins this
+  # line to it. It was the commit count, ~99% of which are atlas: data commits, so moving
+  # or rewriting those (retro#889) would have sent it backwards. Committer time along main
+  # has never gone backwards, and every value (14 digits) is above every commit-count build
+  # ever written (< 87,000). A redeploy of the same commit keeps its number.
+  build=$(date -u -d "@$($AS_UBUNTU git show -s --format=%ct HEAD 2>/dev/null)" +%Y%m%d%H%M%S 2>/dev/null) || build=0
   $AS_UBUNTU bash -c "printf '{\"git_sha\":\"%s\",\"git_branch\":\"%s\",\"built_at\":\"%s\",\"build\":%s,\"source\":\"deploy\"}\n' \
     '$sha' '$branch' '$(date -u +%FT%TZ)' '$build' > '$BUILD_FILE'" || return 1
   log "wrote build info: build $build @ ${sha:0:8} ($branch)"

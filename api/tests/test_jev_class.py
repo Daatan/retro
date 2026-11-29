@@ -10,6 +10,7 @@ import httpx
 import pytest
 
 from forecast_api import forecaster
+import tm.extractor as tm_extractor
 from forecast_api import jev_class as jc
 from forecast_api import jev_shadow as js
 from forecast_api.config import settings as api_settings
@@ -164,14 +165,14 @@ async def _process(monkeypatch, *, enabled, enforce, jev):
     monkeypatch.setattr(forecaster, "check_is_prediction", AsyncMock(return_value=(
         GatekeeperOutput(is_prediction=True, reason="judged", relevance_score=0.9), {})))
     monkeypatch.setattr(forecaster, "extract_predictions", _extractor())
-    monkeypatch.setattr(forecaster, "enforce_deadline_arithmetic", lambda preds, dl, direction: preds)
+    monkeypatch.setattr(tm_extractor, "enforce_deadline_arithmetic", lambda preds, dl, direction: preds)
     monkeypatch.setattr(forecaster, "jev_evidence_classes", jev)
     seen: list = []
 
     def provenance(preds):
         seen.extend(p.evidence_class for p in preds)
         return preds
-    monkeypatch.setattr(forecaster, "enforce_anchor_provenance", provenance)
+    monkeypatch.setattr(tm_extractor, "enforce_anchor_provenance", provenance)
     shadow: list = []
     monkeypatch.setattr(forecaster, "fire_jev_class_shadow", lambda preds, **kw: shadow.append(kw))
     await forecaster._process_article(_sr(), QUESTION, max_article_chars=4000, timings=[],

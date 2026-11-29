@@ -20,6 +20,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 from forecast_api import forecaster
+import tm.extractor as tm_extractor
 from forecast_api.models import ArticleInput
 from tm.models import GatekeeperOutput, PredictionExtraction
 from tm.web_search import SearchResult
@@ -67,7 +68,7 @@ async def _process(monkeypatch, result, *, fetch=None):
         fetch = Mock(side_effect=AssertionError("origin fetch must not happen in this test"))
     monkeypatch.setattr(forecaster, "check_is_prediction", gk)
     monkeypatch.setattr(forecaster, "extract_predictions", ex)
-    monkeypatch.setattr(forecaster, "enforce_deadline_arithmetic", lambda preds, dl, direction: preds)
+    monkeypatch.setattr(tm_extractor, "enforce_deadline_arithmetic", lambda preds, dl, direction: preds)
     monkeypatch.setattr(forecaster, "_fetch_article_text", fetch)
     out = await forecaster._process_article(
         result, _QUESTION,

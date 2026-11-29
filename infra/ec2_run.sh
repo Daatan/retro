@@ -25,11 +25,44 @@ SLEEP_INTERVAL=300   # seconds between cycles (5 min — short pause to avoid ha
 SELF="$WORKDIR/infra/ec2_run.sh"
 SELF_HASH_AT_START="$(sha256sum "$SELF" 2>/dev/null | cut -d' ' -f1 || echo unknown)"
 
+log() { echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*"; }
+
+# ── Ownership (retro#1118) ───────────────────────────────────────────────────
+# deploy_oracle.sh's step-0 guard (retro#1110), ported as is: one root-owned file under
+# the tree (a root SSM diagnostic, a `uv sync` or a bare `python` run as root, which
+# writes __pycache__) makes this loop's own git and uv, running as ubuntu, fail halfway.
+# Hand every such entry back before git or uv touch the tree. `|| true`: find exits
+# non-zero on a directory it may not enter, and that directory is itself counted anyway.
+# The count is re-taken after the chown: a chown that did not take (no passwordless sudo,
+# an entry even root cannot change) returns 1, so the cycle is skipped and the loop
+# sleeps its interval (run_pipeline's `|| return 1`). It never exits: an exit would make
+# systemd restart this script every 30 s into the same failure. The overrides are for
+# infra/tests/test_ec2_run_guards.sh; `sudo -n` never waits for a password.
+ensure_tree_ownership() {
+  local owner="${EC2_RUN_OWNER:-ubuntu}" sudo_cmd="${EC2_RUN_SUDO-sudo -n}" foreign
+  foreign=$( { find "$WORKDIR" -xdev ! -user "$owner" 2>/dev/null || true; } | wc -l)
+  if [[ "$foreign" -eq 0 ]]; then
+    return 0
+  fi
+  log "ownership: $foreign entries under $WORKDIR not owned by $owner — chown -R"
+  # shellcheck disable=SC2086  # sudo_cmd is a command and its flags, or empty
+  $sudo_cmd chown -R "$owner:$owner" "$WORKDIR" || log "WARNING: ownership: chown -R exited non-zero"
+  foreign=$( { find "$WORKDIR" -xdev ! -user "$owner" 2>/dev/null || true; } | wc -l)
+  if [[ "$foreign" -ne 0 ]]; then
+    log "ERROR: ownership: $foreign entries under $WORKDIR are still not owned by $owner — skipping this cycle"
+    return 1
+  fi
+  return 0
+}
+
+# Before `source .env` as well: a root-owned .env that ubuntu cannot read fails that line,
+# and under `set -e` the script would exit and be restarted into the same failure.
+# Non-fatal here; every cycle checks again.
+ensure_tree_ownership || log "WARNING: ownership check failed at startup — every cycle retries it"
+
 # Load secrets
 set -a; source "$WORKDIR/.env"; set +a
 export DATA_DIR
-
-log() { echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*"; }
 
 cell_stats() {
   python3 - <<'PY'
@@ -278,6 +311,7 @@ run_pipeline() {
   # `|| return 1` is load-bearing: errexit is suspended inside this function (see
   # sync_to_main), so a bare call would log the refusal and then run anyway.
   log "Pulling latest from main..."
+  ensure_tree_ownership || return 1
   sync_to_main || return 1
   reexec_if_self_changed
 

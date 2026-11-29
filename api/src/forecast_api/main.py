@@ -14,6 +14,7 @@ from .auth import ApiKeyClient, verify_api_key
 from .bayesoracle import compute_nodes, parse_node_observations
 from .cache import forecast_cache
 from .config import settings
+from .effective_config import log_effective_config
 from .forecaster import (
     GATEKEEPER_SCHEMA_HASH,
     RELEVANCE_GATEKEEPER_PROMPT_HASH,
@@ -96,6 +97,12 @@ async def lifespan(app: FastAPI):
             logger.warning("event=unrecognized_env name=%s (no matching ApiSettings field; ignored)", name)
     except Exception:  # noqa: BLE001
         logger.exception("env check failed")
+    # retro#1118: one line per setting off its default, with its source (env, drop-in, ...).
+    # Secrets by name only. Report only, separately wrapped: it must never stop startup.
+    try:
+        log_effective_config(logger, [("api", settings), ("tm", _pipeline_settings)])
+    except Exception:  # noqa: BLE001 - report-only startup log, fail-open
+        logger.exception("effective config log failed")
     # The resolution-shadow board only feeds credibility when the cutover flag
     # is on, so skip the extra disk reads entirely when it isn't.
     shadow_board = shadow_feedback = None

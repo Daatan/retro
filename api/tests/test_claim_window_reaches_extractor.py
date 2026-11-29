@@ -13,6 +13,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from forecast_api import forecaster
+import tm.extractor as tm_extractor
 from tm.models import GatekeeperOutput, PredictionExtraction
 from tm.web_search import SearchResult
 
@@ -46,7 +47,7 @@ async def _run(monkeypatch, *, claim_created_at):
             claim_actor=None, claim_predicate=None, claim_scope=None,
         ), {},
     )))
-    monkeypatch.setattr(forecaster, "enforce_deadline_arithmetic", lambda p, dl, d: p)
+    monkeypatch.setattr(tm_extractor, "enforce_deadline_arithmetic", lambda p, dl, d: p)
     monkeypatch.setattr(forecaster, "_fetch_article_text",
                         Mock(return_value="A long article body about the election result. " * 4))
     out = await forecaster._process_article_bounded(

@@ -16,6 +16,8 @@
 # gate: one failed attempt never rolls back; only all attempts failing (5xx / no
 # response) does, through the same rollback, then a reload; 401/403/429/no key are
 # inconclusive and keep the deploy; the key never reaches argv or the log.
+# And the drop-in drift warning (retro#1118): names each committed/installed difference,
+# never content, never installs or reloads, and cannot fail or roll back a deploy.
 set -uo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -87,6 +89,7 @@ echo "$1" >> "$FAKE_LOG/sleep.log"
 EOF
 chmod +x "$W/bin/"*
 touch "$W/uv.log" "$W/systemctl.log" "$W/sudo.log" "$W/sleep.log"
+mkdir -p "$W/dropins"   # the "installed" drop-in dir; tests never read /etc
 KEY="dummy-probe-key-7f3a"
 # The unit's EnvironmentFile; ORACLE_API_KEYS shares the prefix and must not be read.
 printf 'ORACLE_API_KEYS={"relay":{"key":"not-this-one"}}\nORACLE_API_KEY="%s"\n' "$KEY" > "$W/box.env"
@@ -100,6 +103,7 @@ run_deploy() {  # per-run logs: out.log, probe_argv.log, probe_stdin.log, sleep.
   DEPLOY_HEALTH_URL="http://test.invalid/health" DEPLOY_HEALTH_SLEEP=0 DEPLOY_GRACEFUL_DRAIN=0 \
   DEPLOY_PROBE_URL="http://test.invalid/relevance" DEPLOY_ENV_FILE="${FAKE_ENV:-$W/box.env}" \
   DEPLOY_PROBE_BODY_FILE="$DIR/deploy_probe_relevance.json" \
+  DEPLOY_DROPIN_DIR="${FAKE_DROPIN_DIR:-$W/dropins}" \
     bash "$DEPLOY" "$@" > "$W/out.log" 2>&1
 }
 probes()  { lines "$W/probe_argv.log"; }
@@ -302,6 +306,66 @@ FAKE_PROBE="502" run_deploy --probe-only; rc_fail=$?
 FAKE_PROBE="429" run_deploy --probe-only; rc_inc=$?
 check "--probe-only exits 0 / 1 / 2: pass / fail / inconclusive" "[[ $rc_pass -eq 0 && $rc_fail -eq 1 && $rc_inc -eq 2 ]]"
 check "--probe-only neither fetches, syncs nor reloads" "! grep -q 'fetching' '$W/out.log' && [[ \$(lines '$W/uv.log') -eq $uv_before && \$(lines '$W/systemctl.log') -eq $sc_before && \$(marker) == '$C18' ]]"
+
+# --- 23. No drop-ins on either side: no drift output at all -----------------
+C20=$(commit 20)
+run_deploy; rc=$?
+check "no drop-ins: deploy kept, drift check silent" "[[ $rc -eq 0 && \$(marker) == '$C20' ]] && ! grep -q 'drop-in drift' '$W/out.log'"
+
+# --- 24. Drift is named, file by file, and changes nothing --------------------
+# a.conf matches; b.conf differs (its installed copy holds a value that must not reach
+# the log); c.conf is committed only (parked); d.conf is installed only.
+SRC="$W/seed/infra/oracle-api.service.d"
+mkdir -p "$SRC"
+printf '[Service]\nEnvironment=A=1\n' > "$SRC/a.conf"
+printf '[Service]\nEnvironment=B=committed\n' > "$SRC/b.conf"
+printf '[Service]\nEnvironment=C=1\n' > "$SRC/c.conf"
+cp "$SRC/a.conf" "$W/dropins/a.conf"
+printf '[Service]\nEnvironment=B=dropin-secret-value-5e1f\n' > "$W/dropins/b.conf"
+printf '[Service]\nEnvironment=D=1\n' > "$W/dropins/d.conf"
+installed_before=$(cd "$W/dropins" && ls -l --time-style=+%s . && cat ./*.conf)
+sudo_before=$(lines "$W/sudo.log"); sc_before=$(lines "$W/systemctl.log")
+C24=$(commit 24)
+run_deploy; rc=$?
+check "drift: the deploy is kept"                   "[[ $rc -eq 0 && \$(marker) == '$C24' && \$(head_of) == '$C24' ]]"
+check "drift: b.conf differs"                       "grep -q 'WARN: drop-in drift: b.conf differs from the committed copy' '$W/out.log'"
+check "drift: c.conf committed but not installed"   "grep -q 'WARN: drop-in drift: c.conf is committed but not installed' '$W/out.log'"
+check "drift: d.conf installed but not committed"   "grep -q 'WARN: drop-in drift: d.conf is installed but not committed' '$W/out.log'"
+check "drift: a matching drop-in is not named"      "! grep -q 'drop-in drift: a.conf' '$W/out.log'"
+check "drift: a summary with the count"             "grep -q 'WARN: drop-in drift: 3 difference(s)' '$W/out.log'"
+check "drift: no drop-in content in the log"        "! grep -q -e 'dropin-secret-value' -e 'Environment=' '$W/out.log'"
+check "drift: not an Actions warning"               "! grep -q '^::warning::' '$W/out.log'"
+check "drift: installed drop-ins are untouched"     "[[ \"\$(cd '$W/dropins' && ls -l --time-style=+%s . && cat ./*.conf)\" == \"\$installed_before\" ]]"
+# sudo.log gains only the sidecar installer the earlier cases committed; systemctl only the reload.
+check "drift: nothing installed, no daemon-reload"  "! tail -n +\$(( $sudo_before + 1 )) '$W/sudo.log' | grep -v -q 'install_metaculus_timer.sh' && ! grep -q daemon-reload '$W/systemctl.log' && [[ \$(( \$(lines '$W/systemctl.log') - $sc_before )) -eq 1 ]]"
+
+# --- 25. A drift check that dies mid-way cannot fail or roll back the deploy --
+# A cmp that kills its caller: the drift subshell dies on its first comparison.
+cat > "$W/bin/cmp" <<'EOF'
+#!/bin/bash
+kill -9 "$PPID"
+EOF
+chmod +x "$W/bin/cmp"
+C25=$(commit 25)
+run_deploy; rc=$?
+rm -f "$W/bin/cmp"
+check "crashed drift check: the deploy is kept"     "[[ $rc -eq 0 && \$(marker) == '$C25' && \$(head_of) == '$C25' ]]"
+check "crashed drift check: logged and ignored"     "grep -q 'drop-in drift check failed (ignored)' '$W/out.log'"
+check "crashed drift check: no rollback"            "! grep -q -i 'rolling back' '$W/out.log'"
+
+# --- 26. An unreadable installed dir is reported once, deploy kept ------------
+C26=$(commit 26)
+printf 'not a dir\n' > "$W/dropins-file"
+FAKE_DROPIN_DIR="$W/dropins-file" run_deploy; rc=$?
+check "unreadable drop-in dir: the deploy is kept"  "[[ $rc -eq 0 && \$(marker) == '$C26' ]]"
+check "unreadable drop-in dir: one line, no guesses" "grep -q 'could not read' '$W/out.log' && ! grep -q 'committed but not installed' '$W/out.log'"
+
+# --- 27. Once the box matches the repo, nothing is printed --------------------
+rm -f "$W/dropins/d.conf"
+cp "$SRC/b.conf" "$SRC/c.conf" "$W/dropins/"
+C27=$(commit 27)
+run_deploy; rc=$?
+check "in sync: the deploy is kept, no drift output" "[[ $rc -eq 0 && \$(marker) == '$C27' ]] && ! grep -q 'drop-in drift' '$W/out.log'"
 
 echo "== $pass passed, $fail failed =="
 [[ $fail -eq 0 ]]

@@ -214,7 +214,7 @@ async def test_post_processing_runs_on_a_hit(monkeypatch, tmp_path, llm):
         for p in preds:              # mutate in place, as the real chain may
             p.stance = -p.stance
         return preds
-    monkeypatch.setattr(forecaster, "enforce_deadline_arithmetic", deadline)
+    monkeypatch.setattr(extractor, "enforce_deadline_arithmetic", deadline)
 
     usage: list[dict] = []
     for _ in range(2):

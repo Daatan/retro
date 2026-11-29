@@ -41,30 +41,14 @@ from tm.gatekeeper import (
 from tm.extractor import (
     extract_predictions,
     CacheWriteCoordinator,
-    enforce_anchor_provenance,
-    enforce_deadline_arithmetic,
-    enforce_decider_intent_stance_cap,
-    enforce_interested_party_certainty,
-    enforce_interested_party_stance_cap,
-    enforce_precursor_cap,
-    enforce_quantity_observed_date,
-    enforce_relative_date_resolution,
-    enforce_settlement_event_date,
-    enforce_settlement_fact_signal_agreement,
-    enforce_winner_entity_consistency,
     audit_author_lean_sign_mismatch,
-    audit_named_entity_dyad_mismatch,
-    audit_pushed_title_fragment,
-    audit_quote_provenance_mismatch,
-    audit_scheduled_deadline_unconfirmed,
-    audit_settled_on_opinion_content,
-    flag_claim_stance_sign_conflicts,
     PROMPT_PREFIX as _EXTRACTOR_PROMPT_PREFIX,
     PROMPT_SUFFIX as _EXTRACTOR_PROMPT_SUFFIX,
     _CONDITIONAL_BLOCK as _EXTRACTOR_CONDITIONAL_BLOCK,
     _SHORT_FORM_OVERRIDE as _EXTRACTOR_SHORT_FORM_BLOCK,
     _LANGUAGE_HINT as _EXTRACTOR_LANGUAGE_HINT_BLOCK,
 )
+from tm.guards import GuardContext, Lane, apply_guard_chain
 from tm.models import (
     ClaimActor as ElicitedClaimActor,
     ExtractionOutput,
@@ -2044,124 +2028,25 @@ async def _process_article(
                 )
             else:
                 fire_jev_class_shadow(extraction.predictions, url=result.url or "", **jev_class_kwargs)
-        # Observability only (retro#298) — logs claim/stance sign mismatches on the
-        # model's raw output, before any of the deterministic corrections below can
-        # touch stance or settled. Never mutates.
-        flag_claim_stance_sign_conflicts(extraction.predictions)
-        # Before any date is compared, make sure the date itself is right: when the
-        # article spoke in relative terms ("on Friday"), redo that calendar walk in
-        # code — post-#267 the model still resolved the Knesset "Friday" to a
-        # Saturday, and a ±1-day miss against a date ON the deadline flips the sign.
-        extraction.predictions = enforce_relative_date_resolution(
-            extraction.predictions, article_date,
-        )
-        # The model reports the date; arithmetic decides the sign. See
-        # enforce_deadline_arithmetic — an LLM asked whether "Friday" beat a July 15
-        # deadline answered +1.0/0.95 five times out of five, and Friday was July 17.
-        extraction.predictions = enforce_deadline_arithmetic(
-            extraction.predictions, claim_deadline, claim_direction,
-        )
-        # And a settlement vote must be anchored to a date the outcome occurred —
-        # undated accomplished-fact language is historical background (the Netanyahu
-        # false pin: the sitting coalition "settling" the NEXT election). Runs after
-        # deadline arithmetic so settled-but-weak stances keep their sign correction.
-        # `claim_created_at` (retro#704): an outcome dated before the question was
-        # asked cannot be that question's outcome. aggregation.settlement_vote_validity
-        # has demoted these votes since 2026-08-16; passing it here stops the extractor
-        # writing a `settled` bit the pooling layer will discount anyway.
-        extraction.predictions = enforce_settlement_event_date(
-            extraction.predictions, article_date, claim_created_at,
-        )
-        # A figure dated after the article is a forecast, not an observation (retro#935).
-        extraction.predictions = enforce_quantity_observed_date(
-            extraction.predictions, article_date,
-        )
-        # A fact that merely PRECEDES the event is capped at |0.3| by the prompt and
-        # by 24.4% of live pool rows ignored it (retro#367). Magnitude is estimator
-        # policy, so enforce it in code — before the fusion below reads fact_signal
-        # for both the article mean and the dominant-claim facets.
-        extraction.predictions = enforce_precursor_cap(extraction.predictions)
-        # The strongest evidence class (4.0, and the only one that authorizes the
-        # stance rewrite) must name a source whose figure could be checked —
-        # otherwise one fabricated sentence buys it (retro#369). Runs before
-        # resolve_stance_certainty below, so a demoted claim also stops rewriting
-        # stance from its own number. Enforced since 2026-08-01.
-        extraction.predictions = enforce_anchor_provenance(extraction.predictions)
-        # And an interested party's UNVERIFIED assertion may not vote at full
-        # magnitude: the prompt discounts only its certainty, which cancels under
-        # normalization because a vote's location is stance alone (retro#368).
-        # Runs after the demotion above so the log line carries the resolved class.
-        extraction.predictions = enforce_interested_party_stance_cap(
+        # The enforce_*/audit_*/flag_* chain, shared with the batch lane (tm/runner.py) so the
+        # two cannot drift again (retro#553, retro#1118). It runs on the model's raw output,
+        # after the Jev snapshot/corrector above. Nothing is excluded on this lane; what batch
+        # skips, and why, is tm.guards.LANE_EXCLUSIONS. An exception here lands in the
+        # except below, as before.
+        extraction.predictions = apply_guard_chain(
             extraction.predictions,
-        )
-        # ...and the weight side of the same rule: the certainty ceiling the
-        # prompt already promises, which 30.3% of live unverified rows exceed
-        # (retro#378). Separate from the clamp above because stance is a vote's
-        # location and certainty is its weight — different consequences, and the
-        # two must move R8 cases separately attributably.
-        extraction.predictions = enforce_interested_party_certainty(
-            extraction.predictions,
-        )
-        # A decider's own stated future intent is a capped precursor in the fact
-        # lane but voted at full magnitude here — the stance lane had no guardrail
-        # for it, since the interested-party cap above keys on verified=false and
-        # a decider's on-record statement is usually verified=true (retro#518).
-        extraction.predictions = enforce_decider_intent_stance_cap(
-            extraction.predictions,
-        )
-        # Deterministic winner-entity check (retro#401): for a two-named-actor
-        # versus/sports question, does the dominant fact's actor→target dyad
-        # (#313's facets, populated but never read until now) actually agree
-        # with the stance sign it carries? Catches the retro#360 shape — "the
-        # rival beat the subject" extracted as a positive stance FOR the
-        # subject — without a second LLM call.
-        extraction.predictions = enforce_winner_entity_consistency(
-            extraction.predictions, question,
-        )
-        # A settlement whose own fact lane points the other way is contradicting
-        # itself (retro#545): 46 live rows carry `settled` with a `fact_signal`
-        # of the opposite sign, 41 of them on one ACTIVE forecast. Neutralised,
-        # not inverted — the sign is untrustworthy, but which of the two lanes
-        # is wrong is not knowable here. Runs last, so the demotions above have
-        # already taken their rows out of the net.
-        extraction.predictions = enforce_settlement_fact_signal_agreement(
-            extraction.predictions,
-        )
-        # Log-only (retro#545 slice ii): does a strong-stance claim about a
-        # single named actor land on a fact dyad that never names them? Real
-        # precision on this shape is unmeasured, so this audits rather than
-        # mutates — see docs/ORACLE_VARIABLES.md.
-        extraction.predictions = audit_named_entity_dyad_mismatch(
-            extraction.predictions, question,
-        )
-        # Log-only (retro#545): does a claim's quote turn out to be the
-        # event's own name/description restated rather than real article
-        # text — the fabricated-quote shape the 2026-08-25 cross-model
-        # survey surfaced. See docs/ORACLE_VARIABLES.md.
-        extraction.predictions = audit_quote_provenance_mismatch(
-            extraction.predictions, question, resolution_criteria or question,
-        )
-        # Log-only (retro#770 class 3): `settled=true` at an extreme stance on a URL
-        # whose own path marks it as opinion/commentary, not reporting. See
-        # docs/ORACLE_VARIABLES.md.
-        extraction.predictions = audit_settled_on_opinion_content(
-            extraction.predictions, result.url,
-        )
-        # Log-only (retro#590): a scheduled/threshold claim whose deadline has
-        # already passed, covered by an article published after that deadline,
-        # yet with no event_date confirming the outcome — see
-        # docs/ORACLE_VARIABLES.md. Batch (tm/runner.py) omits this the same
-        # way it omits enforce_deadline_arithmetic: the batch schema carries no
-        # per-article claim_deadline/claim_archetype.
-        extraction.predictions = audit_scheduled_deadline_unconfirmed(
-            extraction.predictions, article_date, claim_deadline, claim_archetype,
-        )
-        # Log-only (retro#770 suggestion 3): a pushed (Telegram) source whose whole text is
-        # a colon-terminated lead-in fragment or a very short teaser, yet the extractor still
-        # emitted a claim — the class-1 shape PR#773 targeted, checked deterministically in
-        # prod to see whether that clause holds. See docs/ORACLE_VARIABLES.md.
-        extraction.predictions = audit_pushed_title_fragment(
-            extraction.predictions, result.url, text,
+            GuardContext(
+                article_date=article_date,
+                event_name=question,
+                event_description=resolution_criteria or question,
+                url=result.url,
+                text=text,
+                claim_deadline=claim_deadline,
+                claim_direction=claim_direction,
+                claim_created_at=claim_created_at,
+                claim_archetype=claim_archetype,
+            ),
+            lane=Lane.LIVE,
         )
     except Exception as exc:  # noqa: BLE001 - logged, fail-open
         logger.warning("Extractor failed for %s: %s", result.url, exc)

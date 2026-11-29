@@ -257,6 +257,12 @@ any decision to neutralise rows the way the settled-only guard already does.
 can't also fire here. Fail-open like every sibling: missing or sub-0.3-magnitude `fact_signal`,
 below either gate, or a matching sign — all no-op.
 
+**Both lanes since retro#1118.** PR#610 wired it into `runner.py` only; the live `/forecast`
+chain never called it, though the sizing above was drawn from live-populated pool rows and the
+point is to catch new live instances. retro#1118 moved both lanes onto one chain
+(`tm.guards.apply_guard_chain`), which now runs it on live too — log-only, so no published
+number moves.
+
 #### `settled=true` on opinion/commentary content — `audit_settled_on_opinion_content` (log-only)
 
 retro#770 class 3: of the ten `|stance| >= 0.95` outlier rows that issue's audit found on one
@@ -366,7 +372,7 @@ carry an `event_date` is already handled by `enforce_deadline_arithmetic`/
 one — the same reason `enforce_deadline_arithmetic` is already batch-omitted: the batch
 pipeline's per-event schema carries no per-article `claim_deadline`/`claim_archetype` (a
 retroactive event has no single binary question with a deadline the way a live `/forecast`
-request does).
+request does). Both omissions are declared in `tm.guards.LANE_EXCLUSIONS` (retro#1118).
 
 **Log-only — never mutates `stance`/`claim_strength`/`settled`/anything else.**
 `event=scheduled_deadline_unconfirmed` fires per match; `event=scheduled_deadline_unconfirmed_shadow`

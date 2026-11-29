@@ -1,16 +1,23 @@
-"""Shared article fetch + extraction.
+"""Article fetch + extraction for the REST `/fetch-url` route and the MCP tool.
 
-Single implementation behind both the REST `/fetch-url` route (main.py) and the
-MCP `fetch_article` tool (mcp_server.py) so the SSRF-sensitive path exists once.
-Fetches through tm.net_guard.safe_get (connects to the address that passed the
+One implementation behind both the REST `/fetch-url` route (main.py) and the MCP
+`fetch_article` tool (mcp_server.py). The GET and the extraction call are the
+shared ones in `tm.article_fetch` (retro#1119), which `/forecast` and the batch
+ingesters use too: tm.net_guard.safe_get (connects to the address that passed the
 public-address check, re-checks every redirect hop, caps the body at
 net_guard.MAX_BODY_BYTES) rather than trafilatura.fetch_url, which resolves the
 host on its own.
+
+What stays here is this endpoint's contract: metadata in the response, an error
+instead of a fallback, exactly-200, no paywall rejection (a walled page's title,
+date and source are still right) and no news-indexer archive lookup (the route is
+unauthenticated, and the archive holds pages that are walled to the public).
 """
 
 import asyncio
 
-from tm.net_guard import UnsafeURLError, is_safe_url, safe_get
+from tm.article_fetch import extract_article_text, fetch_article_page
+from tm.net_guard import UnsafeURLError, is_safe_url
 
 from .models import FetchUrlResponse
 
@@ -40,12 +47,7 @@ async def fetch_and_extract(url: str) -> FetchUrlResponse:
     # Sync fetch off the event loop; safe_get enforces the SSRF guard on the
     # host it connects to and on every redirect hop.
     try:
-        resp = await asyncio.to_thread(
-            safe_get,
-            url,
-            timeout=10.0,
-            headers={"User-Agent": "Mozilla/5.0 (compatible; TruthMachine/1.0)"},
-        )
+        resp = await asyncio.to_thread(fetch_article_page, url, timeout=10.0)
     except UnsafeURLError as exc:
         raise ArticleFetchError("URL must be a public http(s) address") from exc
     except Exception as exc:
@@ -56,7 +58,7 @@ async def fetch_and_extract(url: str) -> FetchUrlResponse:
 
     downloaded = resp.text
     metadata = trafilatura.extract_metadata(downloaded)
-    text = trafilatura.extract(downloaded, include_comments=False, include_tables=False) or ""
+    text = extract_article_text(downloaded) or ""
     date_str: str | None = None
     if metadata and metadata.date:
         # trafilatura returns date as a string already

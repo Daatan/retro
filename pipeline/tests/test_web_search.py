@@ -1461,3 +1461,203 @@ class TestNewsIndexerTopUp:
             res = ws._search_articles_chain("brent crude", 10, skip_news_indexer=True)
         assert [r.url for r in res] == ["http://paid.com/1"]
         assert not gdelt_spy.called
+
+
+# ---------------------------------------------------------------------------
+# Provider chain pin (retro#1117): order, first-non-empty-wins, fallback on a
+# failure, key / quota gating and the deadline, for every leg after the
+# news-indexer. Written against the hand-unrolled chain and kept unchanged when
+# the uniform legs moved into `_CHAIN_LEGS`, so it is the proof the move changed
+# nothing on the request path.
+# ---------------------------------------------------------------------------
+
+# (chain name, key global, quota-flag global, search function), in chain order.
+_PIN_KEYED_LEGS = [
+    ("serpapi", "SERPAPI_API_KEY", "_SERPAPI_QUOTA_EXHAUSTED", "_search_serpapi_news"),
+    ("brave", "BRAVE_API_KEY", "_BRAVE_QUOTA_EXHAUSTED", "_search_brave_news"),
+    ("exa", "EXA_API_KEY", "_EXA_QUOTA_EXHAUSTED", "_search_exa"),
+    ("tavily", "TAVILY_API_KEY", "_TAVILY_QUOTA_EXHAUSTED", "_search_tavily"),
+    ("newsdata", "NEWSDATA_API_KEY", "_NEWSDATA_QUOTA_EXHAUSTED", "_search_newsdata_io"),
+    ("brightdata", "BRIGHTDATA_API_KEY", "_BRIGHTDATA_QUOTA_EXHAUSTED", "_search_brightdata"),
+    ("nimbleway", "NIMBLEWAY_API_KEY", "_NIMBLEWAY_QUOTA_EXHAUSTED", "_search_nimbleway"),
+]
+_PIN_LEG_FUNCS = {name: fn for name, _key, _flag, fn in _PIN_KEYED_LEGS}
+_PIN_LEG_FUNCS |= {
+    "ddg": "_search_ddg_news",
+    "trusted_sites": "_search_trusted_sites",
+    "gdelt": "_search_gdelt",
+    "gdelt_bq": "_search_gdelt_bq",
+}
+_PIN_ORDER = list(_PIN_LEG_FUNCS)
+_PIN_LEG_LINE = re.compile(r"(\w+) (empty|failed) \d+ms: (.*)")
+
+
+@needs_deps
+class TestProviderChainPinned:
+    Q = "brent crude"
+    LIMIT = 7
+
+    def _arm(self, ws, monkeypatch, outcomes=None):
+        """Every leg configured and reachable. Each search function appends
+        (leg, args, kwargs) to ONE shared list, so the order is recorded by the test,
+        not read back from the chain's own bookkeeping. *outcomes* maps a leg to what
+        it does: a list is returned, an exception raised, a callable called. Default: []."""
+        outcomes = outcomes or {}
+        ws.NEWS_INDEXER_URL = ws.NEWS_INDEXER_API_KEY = None
+        for _name, key, flag, _fn in _PIN_KEYED_LEGS:
+            setattr(ws, key, "k")
+            setattr(ws, flag, False)
+        ws._QUOTA_SET_AT.clear()  # no persisted timestamp may revive or expire a flag
+        ws.GCP_SA_KEY_JSON = "{}"
+        ws._GDELT_DOC_FAIL_COUNT = 0
+        ws._GDELT_DOC_BROKEN_UNTIL = 0.0
+        ws._GDELT_COOLDOWN_UNTIL = 0.0
+        calls: list = []
+
+        def make(name):
+            def fake(*args, **kwargs):
+                calls.append((name, args, kwargs))
+                out = outcomes.get(name, [])
+                if isinstance(out, BaseException):
+                    raise out
+                return out() if callable(out) else out
+            return fake
+
+        for name, fn in _PIN_LEG_FUNCS.items():
+            monkeypatch.setattr(ws, fn, make(name))
+        return calls
+
+    @staticmethod
+    def _leg_lines(caplog, kind):
+        out = []
+        for r in caplog.records:
+            m = _PIN_LEG_LINE.fullmatch(r.getMessage())
+            if m and m.group(2) == kind:
+                out.append((m.group(1), r.levelno, m.group(3)))
+        return out
+
+    def test_all_empty_walks_every_leg_once_in_order(self, monkeypatch, caplog):
+        from datetime import datetime, timedelta
+        ws = _fresh_ws()
+        calls = self._arm(ws, monkeypatch)
+        # Inside the Doc API window, so gdelt_bq is the live-query last resort, not the early leg.
+        date_to = datetime.utcnow()
+        date_from = date_to - timedelta(days=5)
+        with caplog.at_level(logging.DEBUG, logger="tm.web_search"):
+            res = ws._search_articles_chain(self.Q, self.LIMIT, date_from=date_from, date_to=date_to)
+        assert res == []
+        assert calls == [(n, (self.Q, self.LIMIT, date_from, date_to), {}) for n in _PIN_ORDER]
+        assert ws.get_last_search_provider_chain() == _PIN_ORDER
+        assert ws.get_last_search_provider() == "none"
+        assert self._leg_lines(caplog, "empty") == [(n, logging.DEBUG, self.Q) for n in _PIN_ORDER]
+        assert [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR] == [
+            f"All search providers exhausted — no articles found for: {self.Q}",
+        ]
+
+    @pytest.mark.parametrize("winner", _PIN_ORDER)
+    def test_first_non_empty_leg_wins(self, winner, monkeypatch):
+        ws = _fresh_ws()
+        hit = [ws.SearchResult(title="t", url=f"http://{winner}/1", snippet="s")]
+        calls = self._arm(ws, monkeypatch, {winner: hit})
+        res = ws._search_articles_chain(self.Q, self.LIMIT)
+        upto = _PIN_ORDER[: _PIN_ORDER.index(winner) + 1]
+        assert res == hit
+        assert [c[0] for c in calls] == upto
+        assert ws.get_last_search_provider() == winner
+        assert ws.get_last_search_provider_chain() == upto
+
+    @pytest.mark.parametrize("failing", _PIN_ORDER[:-1])
+    def test_a_failing_leg_logs_a_warning_and_the_next_leg_runs(self, failing, monkeypatch, caplog):
+        ws = _fresh_ws()
+        nxt = _PIN_ORDER[_PIN_ORDER.index(failing) + 1]
+        hit = [ws.SearchResult(title="t", url="http://next/1", snippet="s")]
+        calls = self._arm(ws, monkeypatch, {failing: RuntimeError(f"boom-{failing}"), nxt: hit})
+        with caplog.at_level(logging.DEBUG, logger="tm.web_search"):
+            res = ws._search_articles_chain(self.Q, self.LIMIT)
+        upto = _PIN_ORDER[: _PIN_ORDER.index(nxt) + 1]
+        assert res == hit
+        assert [c[0] for c in calls] == upto
+        assert ws.get_last_search_provider() == nxt
+        assert ws.get_last_search_provider_chain() == upto
+        assert self._leg_lines(caplog, "failed") == [(failing, logging.WARNING, f"boom-{failing}")]
+
+    def test_every_leg_failing_still_walks_the_whole_chain(self, monkeypatch, caplog):
+        ws = _fresh_ws()
+        calls = self._arm(ws, monkeypatch, {n: RuntimeError(f"boom-{n}") for n in _PIN_ORDER})
+        with caplog.at_level(logging.DEBUG, logger="tm.web_search"):
+            res = ws._search_articles_chain(self.Q, self.LIMIT)
+        assert res == []
+        assert [c[0] for c in calls] == _PIN_ORDER
+        assert ws.get_last_search_provider() == "none"
+        assert self._leg_lines(caplog, "failed") == [(n, logging.WARNING, f"boom-{n}") for n in _PIN_ORDER]
+
+    @pytest.mark.parametrize("how", ["key_none", "key_empty", "quota_flag"])
+    @pytest.mark.parametrize("leg", _PIN_KEYED_LEGS, ids=[leg[0] for leg in _PIN_KEYED_LEGS])
+    def test_a_keyed_leg_without_key_or_with_quota_flag_is_left_out(self, leg, how, monkeypatch):
+        name, key, flag, _fn = leg
+        ws = _fresh_ws()
+        calls = self._arm(ws, monkeypatch)
+        if how == "quota_flag":
+            setattr(ws, flag, True)
+        else:
+            setattr(ws, key, None if how == "key_none" else "")
+        ws._search_articles_chain(self.Q, self.LIMIT)
+        expected = [n for n in _PIN_ORDER if n != name]
+        assert [c[0] for c in calls] == expected
+        assert ws.get_last_search_provider_chain() == expected
+
+    @pytest.mark.parametrize("n_unkeyed", range(len(_PIN_KEYED_LEGS) + 1))
+    def test_the_first_enabled_leg_notices_a_passed_deadline(self, n_unkeyed, monkeypatch, caplog):
+        """The key/quota gate runs before the deadline check, so a leg that is off never
+        names the deadline; the first enabled one does, and the chain returns [] there."""
+        ws = _fresh_ws()
+        calls = self._arm(ws, monkeypatch)
+        for _name, key, _flag, _fn in _PIN_KEYED_LEGS[:n_unkeyed]:
+            setattr(ws, key, None)
+        with caplog.at_level(logging.INFO, logger="tm.web_search"):
+            res = ws._search_articles_chain(self.Q, self.LIMIT, deadline=time.monotonic() - 1)
+        assert res == [] and calls == []
+        assert ws.get_last_search_provider_chain() == []
+        assert ws.get_last_search_provider() == "none"
+        leg = _PIN_ORDER[n_unkeyed]
+        assert [r.getMessage() for r in caplog.records if "event=search_deadline" in r.getMessage()] == [
+            f"event=search_deadline leg={leg} skipped_rest=1 query={self.Q!r}",
+        ]
+
+    def test_a_deadline_passing_mid_chain_stops_at_the_next_leg(self, monkeypatch, caplog):
+        from types import SimpleNamespace
+        ws = _fresh_ws()
+        clock = {"now": 0.0}
+
+        def serpapi_runs_late():
+            clock["now"] = 100.0
+            return []
+
+        calls = self._arm(ws, monkeypatch, {"serpapi": serpapi_runs_late})
+        monkeypatch.setattr(ws, "time", SimpleNamespace(
+            monotonic=lambda: clock["now"], perf_counter=time.perf_counter,
+            time=time.time, sleep=time.sleep,
+        ))
+        with caplog.at_level(logging.INFO, logger="tm.web_search"):
+            res = ws._search_articles_chain(self.Q, self.LIMIT, deadline=50.0)
+        assert res == []
+        assert [c[0] for c in calls] == ["serpapi"]
+        assert ws.get_last_search_provider_chain() == ["serpapi"]
+        assert [r.getMessage() for r in caplog.records if "event=search_deadline" in r.getMessage()] == [
+            f"event=search_deadline leg=brave skipped_rest=1 query={self.Q!r}",
+        ]
+
+
+@needs_deps
+def test_chain_leg_table_matches_the_module_registries():
+    """`_CHAIN_LEGS` holds global NAMES, so a typo would only surface as a KeyError on the
+    request path. Every name must resolve, and the keyed legs must be exactly the providers
+    the quota-flag TTL sweep knows about, with keys loaded through `_secret()`."""
+    ws = _fresh_ws()
+    for leg in ws._CHAIN_LEGS:
+        assert callable(getattr(ws, leg.search)), leg
+        for name in (leg.key, leg.quota_flag):
+            assert name is None or hasattr(ws, name), (leg, name)
+    keyed = [leg for leg in ws._CHAIN_LEGS if leg.key is not None]
+    assert {leg.name: leg.quota_flag for leg in keyed} == ws._QUOTA_FLAG_GLOBALS
+    assert {leg.key for leg in keyed} <= set(ws._SECRET_GLOBALS)

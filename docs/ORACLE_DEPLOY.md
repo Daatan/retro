@@ -49,6 +49,22 @@ Rollback: delete the file on the host, daemon-reload, restart. What is actually 
 `/relevance`'s model and Flex tier are not stages, so they are not on that line: they are in the
 `event=relevance_config model=… flex=… flex_timeout=…` startup line (retro#1098).
 
+Every setting, not just the stages: since retro#1118 each worker also logs
+`event=effective_config scope=api|tm name=… source=… value=…`, one line per `ApiSettings` and
+`tm.config` field that is off its code default or set explicitly, then an
+`event=effective_config_summary` line per scope (`forecast_api/effective_config.py`). `source` is
+`dropin:<file>` when the process holds the value the installed drop-in in
+`/etc/systemd/system/oracle-api.service.d/` assigns; `env` when it comes from the environment with
+no drop-in for it (from `/home/ubuntu/truthmachine/.env`, the unit's `EnvironmentFile`); `env
+dropin_overridden=<file>` when a drop-in assigns a different value, because the `EnvironmentFile`
+outranks a drop-in's `Environment=`, so that drop-in is not what runs. A key, token, secret,
+password or credential field logs `secret=1` instead of a value; any secret value is masked out of
+the other values, and so are URL userinfo and query values. The log is report-only and fail-open.
+
+```bash
+grep 'event=effective_config ' /home/ubuntu/truthmachine/oracle_log.txt | tail -n 60
+```
+
 | Drop-in | Sets | Issue |
 |---|---|---|
 | `extractor-model.conf` | `EXTRACTOR_MODEL` = Haiku 5.5. An explicit pin, equal to the shared default. Haiku 4.5 until retro#921; the rollback line is in the file. | retro#921 |

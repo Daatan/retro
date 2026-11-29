@@ -63,15 +63,11 @@ module = [
     "tm.aggregator",  # 1
     "tm.backtest",  # 11
     "tm.crawler",  # 2
-    "tm.extractor",  # 1
     "tm.gdelt_bq_ingest",  # 1
     "tm.gdelt_ingest",  # 1
     "tm.gnews_ingest",  # 2
-    "tm.llm",  # 2
-    "tm.orchestrator",  # 1
     "tm.scorer",  # 6
     "tm.site_search",  # 19
-    "tm.web_search",  # 1
     "tm.web_search_ingest",  # 2
 ]
 ignore_errors = true

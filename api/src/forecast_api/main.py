@@ -148,7 +148,8 @@ app = FastAPI(
 )
 
 app.state.limiter = limiter
-app.add_exception_handler(RateLimitExceeded, _rate_limit_handler)
+# Starlette types a handler's exception as the base Exception; slowapi's is narrower.
+app.add_exception_handler(RateLimitExceeded, _rate_limit_handler)  # type: ignore[arg-type]
 
 # Allow oracle-test.html / oracle-mcp-test.html on GitHub Pages to call this API.
 # "Authorization" is for oracle-mcp-test.html's browser-side /mcp calls (Bearer
@@ -658,7 +659,10 @@ async def manifold_paper(
 # sub-app would bury it under /mcp/.well-known/…, so the metadata routes are
 # added to the main app directly while only the protocol endpoint is mounted.
 if _mcp is not None:
+    from typing import cast
+
     from mcp.server.auth.routes import create_protected_resource_routes
+    from pydantic import AnyHttpUrl
 
     # Which authorization server the protected-resource metadata points clients
     # at. With the DCR façade configured (human Claude-connector login), the
@@ -676,8 +680,10 @@ if _mcp is not None:
         _authorization_servers = [settings.cognito_issuer]
 
     for _route in create_protected_resource_routes(
-        resource_url=settings.mcp_resource_url,
-        authorization_servers=_authorization_servers,
+        # Plain strings, as before: the SDK validates them into AnyHttpUrl itself
+        # (ProtectedResourceMetadata). The casts are for mypy only.
+        resource_url=cast(AnyHttpUrl, settings.mcp_resource_url),
+        authorization_servers=cast(list[AnyHttpUrl], _authorization_servers),
         scopes_supported=[SCOPE_READ, SCOPE_FORECAST],
     ):
         app.router.routes.append(_route)

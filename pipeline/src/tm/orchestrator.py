@@ -160,6 +160,7 @@ class Orchestrator:
 
             state = load_state()
             cell = state.get(event_id, source["id"])
+            skip_statuses: tuple[CellStatus, ...]
             if self.force_reextract or self.retry_empty:
                 skip_statuses = (CellStatus.done,)
             else:

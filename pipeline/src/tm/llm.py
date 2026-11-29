@@ -19,6 +19,7 @@ import json
 import logging
 import re
 import time
+from typing import Any, cast
 
 import instructor
 import litellm
@@ -105,7 +106,12 @@ litellm.api_key = settings.openrouter_api_key
 
 # Shared instructor-wrapped client. MD_JSON mode coaxes structured JSON out of
 # models without native tool-calling (Nova).
-client = instructor.from_litellm(litellm.acompletion, mode=instructor.Mode.MD_JSON)
+# from_litellm's overloads only return AsyncInstructor when async_client=True is passed;
+# at runtime it detects the coroutine function itself. The cast is for mypy only.
+client = cast(
+    "instructor.AsyncInstructor",
+    instructor.from_litellm(litellm.acompletion, mode=instructor.Mode.MD_JSON),
+)
 
 
 def rendered_response_schema(response_model) -> str:
@@ -155,7 +161,7 @@ def is_stalled_event_loop_timeout(exc: Exception) -> bool:
     if not isinstance(exc, litellm.Timeout):
         return False
     match = _STALLED_TIMEOUT_RE.search(str(exc))
-    return bool(match) and float(match.group(1)) < _STALLED_TIMEOUT_THRESHOLD_S
+    return match is not None and float(match.group(1)) < _STALLED_TIMEOUT_THRESHOLD_S
 
 
 def retry_once_on_stalled_timeout(func):
@@ -404,7 +410,7 @@ async def complete_structured(
         cache_control = {"type": "ephemeral"}
         if settings.prompt_cache_ttl:
             cache_control["ttl"] = settings.prompt_cache_ttl
-        content = [
+        content: str | list[dict[str, Any]] = [
             {"type": "text", "text": cached_prefix, "cache_control": cache_control},
             {"type": "text", "text": prompt},
         ]

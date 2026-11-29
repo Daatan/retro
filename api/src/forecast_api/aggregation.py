@@ -323,6 +323,8 @@ def conditional_attenuation_coefficient(
         return None
     if stated_probability is not None:
         return stated_probability
+    if strength is None:
+        return _CONDITIONAL_STRENGTH_NEUTRAL
     return _CONDITIONAL_STRENGTH_COEFFICIENTS.get(strength, _CONDITIONAL_STRENGTH_NEUTRAL)
 
 
@@ -2030,7 +2032,7 @@ def aggregate_pool(
     # taken above, before the abstention gate (retro#396); all that is left
     # here is applying it on top of the pooled interval it replaces.
     settled = decision.direction is not None
-    if settled:
+    if decision.direction is not None:
         mean, ci_low, ci_high, std = _settlement_pin(settlement_stance, decision.direction)
 
     return PoolAggregateResult(

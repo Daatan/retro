@@ -1199,4 +1199,6 @@ class ApiSettings(BaseSettings):
         return self.data_dir / "subject_card_cache"
 
 
-settings = ApiSettings()
+# pydantic-settings fills the required fields (oracle_api_key) from the environment;
+# mypy only sees the constructor, so it reports them missing.
+settings = ApiSettings()  # type: ignore[call-arg]

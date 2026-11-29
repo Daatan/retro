@@ -63,12 +63,9 @@ follow_imports = "silent"
 # add one. Blind spot: new errors inside a listed module are not caught until it is removed.
 [[tool.mypy.overrides]]
 module = [
-    "forecast_api.aggregation",  # 2
-    "forecast_api.config",  # 1
     "forecast_api.jev_class",  # 2
     "forecast_api.jev_dates",  # 1
     "forecast_api.jev_shadow",  # 8
-    "forecast_api.main",  # 4
     "forecast_api.manifold_paper",  # 2
     "forecast_api.mcp_dcr",  # 1
     "forecast_api.mcp_server",  # 5

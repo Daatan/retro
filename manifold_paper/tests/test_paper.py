@@ -203,6 +203,25 @@ def test_answered_market_is_not_re_asked_on_later_runs(tmp_path):
     assert len(calls) == 1 and len(list(led.snapshots())) == 4
 
 
+
+def test_no_answer_is_retried_after_the_stale_window_not_after_a_price_only_row(tmp_path):
+    """The retro#1047 shape on this bot's retry path: the price-only rows written between
+    asks must not move the stale clock, which runs from the row that carried the reason."""
+    led = Ledger(tmp_path)
+    rows = [raw_market("a", close_in_days=10)]
+    full = {"a": dict(rows[0], textDescription="d")}
+    calls_at = []
+    hours = 0
+
+    def oracle_handler(req):
+        calls_at.append(hours)
+        return httpx.Response(200, json={"insufficient_data": True, "reason": "all_articles_off_topic"})
+
+    for hours in (0, 24, 48, 72):
+        with _client(rows, full) as c, _oracle(oracle_handler) as o:
+            run(c, o, led, P, UP, now=NOW + timedelta(hours=hours))
+    assert calls_at == [0, 72]  # P.stale_after is 72 h
+
 def test_cap_prefers_never_asked_over_retries(tmp_path):
     led = Ledger(tmp_path)
     rows = [raw_market("old", close_in_days=6), raw_market("new", close_in_days=25)]

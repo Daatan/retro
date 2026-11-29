@@ -83,7 +83,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field, fields as _dataclass_fields, replace
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import List, Optional
+from typing import Any, List, NamedTuple, Optional
 from urllib.parse import urlencode
 
 import httpx
@@ -209,10 +209,10 @@ _log_unresolved_secrets()
 _KEY_LOADED_AT: float = time.time()
 
 # Cached BigQuery client — created lazily on first use, invalidated on key refresh.
-_BQ_CLIENT: Optional[object] = None
+_BQ_CLIENT: Optional[Any] = None
 
 
-def _get_bq_client() -> object:
+def _get_bq_client() -> Any:
     """Return a cached BigQuery client, creating it from GCP_SA_KEY_JSON if needed."""
     global _BQ_CLIENT
     if _BQ_CLIENT is not None:
@@ -1639,6 +1639,51 @@ def search_capturing(
     return results, get_last_search_provider(), get_last_search_provider_chain()
 
 
+class _ChainLeg(NamedTuple):
+    """One uniform leg of `_search_articles_chain`. Every field is the NAME of a module
+    global, looked up through globals() when the chain reaches the leg and never captured
+    at import: `_refresh_keys_if_stale` reassigns the keys, the providers and
+    `_expire_stale_quota_flags` flip the quota flags, and tests patch the functions."""
+
+    name: str                  # provider name, as recorded in the chain and logs
+    key: Optional[str]         # global holding the API key; None = keyless, always tried
+    quota_flag: Optional[str]  # global set once the provider is out of credit
+    search: str                # search function, called as (query, limit, date_from, date_to)
+
+
+# The legs between the early GDELT BigQuery path and GDELT Doc, in chain order (retro#1117).
+# news-indexer, GDELT Doc and GDELT BigQuery have rules of their own and stay inline.
+_CHAIN_LEGS: tuple[_ChainLeg, ...] = (
+    _ChainLeg("serpapi", "SERPAPI_API_KEY", "_SERPAPI_QUOTA_EXHAUSTED", "_search_serpapi_news"),
+    # Brave News: returns published_date; higher free quota than Tavily.
+    _ChainLeg("brave", "BRAVE_API_KEY", "_BRAVE_QUOTA_EXHAUSTED", "_search_brave_news"),
+    # Exa news: free monthly tier; returns publishedDate, unlike Tavily.
+    _ChainLeg("exa", "EXA_API_KEY", "_EXA_QUOTA_EXHAUSTED", "_search_exa"),
+    # Tavily news: after Brave, no published_date in the API response; 1 credit/call.
+    _ChainLeg("tavily", "TAVILY_API_KEY", "_TAVILY_QUOTA_EXHAUSTED", "_search_tavily"),
+    # Newsdata.io: a dedicated news API (published dates), ahead of the generic SERP scrapers.
+    _ChainLeg("newsdata", "NEWSDATA_API_KEY", "_NEWSDATA_QUOTA_EXHAUSTED", "_search_newsdata_io"),
+    _ChainLeg("brightdata", "BRIGHTDATA_API_KEY", "_BRIGHTDATA_QUOTA_EXHAUSTED", "_search_brightdata"),
+    _ChainLeg("nimbleway", "NIMBLEWAY_API_KEY", "_NIMBLEWAY_QUOTA_EXHAUSTED", "_search_nimbleway"),
+    # DuckDuckGo: free, no key.
+    _ChainLeg("ddg", None, None, "_search_ddg_news"),
+    # Trusted-sites fallback: quota-free, keyless, and reached only when everything above
+    # came back empty. It re-queries DDG restricted to a curated list of credible news
+    # domains, which beats the low-relevance gdelt_bq results that would otherwise serve.
+    _ChainLeg("trusted_sites", None, None, "_search_trusted_sites"),
+)
+
+
+def _chain_leg_enabled(leg: _ChainLeg) -> bool:
+    """The gate each keyed leg had inline, `KEY and not QUOTA_FLAG`, read now."""
+    g = globals()
+    if leg.key is not None and not g[leg.key]:
+        return False
+    if leg.quota_flag is not None and g[leg.quota_flag]:
+        return False
+    return True
+
+
 def _search_articles_chain(
     query: str,
     limit: int = 10,
@@ -1652,7 +1697,8 @@ def _search_articles_chain(
     Search for news articles matching *query*, returning up to *limit* results.
 
     Tries providers in order, skipping any without a configured key or with
-    an exhausted quota flag set for this process lifetime:
+    an exhausted quota flag set for this process lifetime (SerpAPI through
+    trusted_sites run from the `_CHAIN_LEGS` table):
       SerpAPI → Brave → Exa → Tavily → Newsdata.io → BrightData → Nimbleway → DDG
       → trusted_sites → GDELT Doc → GDELT BigQuery
 
@@ -1790,143 +1836,23 @@ def _search_articles_chain(
         if _bq_results:
             return _bq_results
 
-    # 2. SerpAPI
-    if SERPAPI_API_KEY and not _SERPAPI_QUOTA_EXHAUSTED:
-        if _past_deadline("serpapi"):
+    # 2–10b. The uniform legs, SerpAPI through trusted_sites, in `_CHAIN_LEGS` order: gate on
+    # key and quota flag, then the deadline, then call; an empty or failed leg falls through.
+    for leg in _CHAIN_LEGS:
+        if not _chain_leg_enabled(leg):
+            continue
+        if _past_deadline(leg.name):
             return []
-        _provider_local.chain.append("serpapi")
+        _provider_local.chain.append(leg.name)
         _t0 = time.perf_counter()
         try:
-            results = _search_serpapi_news(query, limit, date_from, date_to)
+            results = globals()[leg.search](query, limit, date_from, date_to)
             if results:
-                _provider_local.name = "serpapi"
+                _provider_local.name = leg.name
                 return results
-            logger.debug("serpapi empty %dms: %s", int((time.perf_counter() - _t0) * 1000), query[:60])
+            logger.debug("%s empty %dms: %s", leg.name, int((time.perf_counter() - _t0) * 1000), query[:60])
         except Exception as e:  # noqa: BLE001 - logged, fail-open
-            logger.warning("serpapi failed %dms: %s", int((time.perf_counter() - _t0) * 1000), e)
-
-    # 4. Brave News (returns published_date; higher free quota than Tavily)
-    if BRAVE_API_KEY and not _BRAVE_QUOTA_EXHAUSTED:
-        if _past_deadline("brave"):
-            return []
-        _provider_local.chain.append("brave")
-        _t0 = time.perf_counter()
-        try:
-            results = _search_brave_news(query, limit, date_from, date_to)
-            if results:
-                _provider_local.name = "brave"
-                return results
-            logger.debug("brave empty %dms: %s", int((time.perf_counter() - _t0) * 1000), query[:60])
-        except Exception as e:  # noqa: BLE001 - logged, fail-open
-            logger.warning("brave failed %dms: %s", int((time.perf_counter() - _t0) * 1000), e)
-
-    # 4a. Exa news (free monthly tier; returns publishedDate, unlike Tavily)
-    if EXA_API_KEY and not _EXA_QUOTA_EXHAUSTED:
-        if _past_deadline("exa"):
-            return []
-        _provider_local.chain.append("exa")
-        _t0 = time.perf_counter()
-        try:
-            results = _search_exa(query, limit, date_from, date_to)
-            if results:
-                _provider_local.name = "exa"
-                return results
-            logger.debug("exa empty %dms: %s", int((time.perf_counter() - _t0) * 1000), query[:60])
-        except Exception as e:  # noqa: BLE001 - logged, fail-open
-            logger.warning("exa failed %dms: %s", int((time.perf_counter() - _t0) * 1000), e)
-
-    # 4b. Tavily news (after Brave: no published_date in API response; 1 credit/call)
-    if TAVILY_API_KEY and not _TAVILY_QUOTA_EXHAUSTED:
-        if _past_deadline("tavily"):
-            return []
-        _provider_local.chain.append("tavily")
-        _t0 = time.perf_counter()
-        try:
-            results = _search_tavily(query, limit, date_from, date_to)
-            if results:
-                _provider_local.name = "tavily"
-                return results
-            logger.debug("tavily empty %dms: %s", int((time.perf_counter() - _t0) * 1000), query[:60])
-        except Exception as e:  # noqa: BLE001 - logged, fail-open
-            logger.warning("tavily failed %dms: %s", int((time.perf_counter() - _t0) * 1000), e)
-
-    # 4c. Newsdata.io — dedicated news API (published dates), ahead of the generic SERP scrapers.
-    if NEWSDATA_API_KEY and not _NEWSDATA_QUOTA_EXHAUSTED:
-        if _past_deadline("newsdata"):
-            return []
-        _provider_local.chain.append("newsdata")
-        _t0 = time.perf_counter()
-        try:
-            results = _search_newsdata_io(query, limit, date_from, date_to)
-            if results:
-                _provider_local.name = "newsdata"
-                return results
-            logger.debug("newsdata empty %dms: %s", int((time.perf_counter() - _t0) * 1000), query[:60])
-        except Exception as e:  # noqa: BLE001 - logged, fail-open
-            logger.warning("newsdata failed %dms: %s", int((time.perf_counter() - _t0) * 1000), e)
-
-    # 5. BrightData SERP API
-    if BRIGHTDATA_API_KEY and not _BRIGHTDATA_QUOTA_EXHAUSTED:
-        if _past_deadline("brightdata"):
-            return []
-        _provider_local.chain.append("brightdata")
-        _t0 = time.perf_counter()
-        try:
-            results = _search_brightdata(query, limit, date_from, date_to)
-            if results:
-                _provider_local.name = "brightdata"
-                return results
-            logger.debug("brightdata empty %dms: %s", int((time.perf_counter() - _t0) * 1000), query[:60])
-        except Exception as e:  # noqa: BLE001 - logged, fail-open
-            logger.warning("brightdata failed %dms: %s", int((time.perf_counter() - _t0) * 1000), e)
-
-    # 6. Nimbleway SERP API
-    if NIMBLEWAY_API_KEY and not _NIMBLEWAY_QUOTA_EXHAUSTED:
-        if _past_deadline("nimbleway"):
-            return []
-        _provider_local.chain.append("nimbleway")
-        _t0 = time.perf_counter()
-        try:
-            results = _search_nimbleway(query, limit, date_from, date_to)
-            if results:
-                _provider_local.name = "nimbleway"
-                return results
-            logger.debug("nimbleway empty %dms: %s", int((time.perf_counter() - _t0) * 1000), query[:60])
-        except Exception as e:  # noqa: BLE001 - logged, fail-open
-            logger.warning("nimbleway failed %dms: %s", int((time.perf_counter() - _t0) * 1000), e)
-
-
-    # 10. DuckDuckGo (free, no key)
-    if _past_deadline("ddg"):
-        return []
-    _provider_local.chain.append("ddg")
-    _t0 = time.perf_counter()
-    try:
-        results = _search_ddg_news(query, limit, date_from, date_to)
-        if results:
-            _provider_local.name = "ddg"
-            return results
-        logger.debug("ddg empty %dms: %s", int((time.perf_counter() - _t0) * 1000), query[:60])
-    except Exception as e:  # noqa: BLE001 - logged, fail-open
-        logger.warning("ddg failed %dms: %s", int((time.perf_counter() - _t0) * 1000), e)
-
-    # 10b. Trusted-sites fallback — quota-free, last resort. When the whole chain
-    # came back empty, re-query DDG restricted to a curated list of credible news
-    # domains. Biases to trusted sources and beats the low-relevance gdelt_bq junk
-    # that would otherwise serve. Always available (no key); only reached when
-    # everything above returned nothing.
-    if _past_deadline("trusted_sites"):
-        return []
-    _provider_local.chain.append("trusted_sites")
-    _t0 = time.perf_counter()
-    try:
-        results = _search_trusted_sites(query, limit, date_from, date_to)
-        if results:
-            _provider_local.name = "trusted_sites"
-            return results
-        logger.debug("trusted_sites empty %dms: %s", int((time.perf_counter() - _t0) * 1000), query[:60])
-    except Exception as e:  # noqa: BLE001 - logged, fail-open
-        logger.warning("trusted_sites failed %dms: %s", int((time.perf_counter() - _t0) * 1000), e)
+            logger.warning("%s failed %dms: %s", leg.name, int((time.perf_counter() - _t0) * 1000), e)
 
     # 10c. GDELT Doc API (free, no key) — moved to the tail (retro#990). It won 0 of
     # ~310 searches in 30 days and cost ~7 s per attempt (TLS stall), so it now runs

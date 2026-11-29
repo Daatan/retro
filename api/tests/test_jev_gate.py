@@ -15,6 +15,7 @@ from unittest.mock import AsyncMock
 
 
 from forecast_api import forecaster
+import tm.extractor as tm_extractor
 from forecast_api.config import settings as api_settings
 from tm.models import GatekeeperOutput, PredictionExtraction
 from tm.web_search import SearchResult
@@ -69,7 +70,7 @@ async def _process(monkeypatch, *, enabled, enforce, pass1, extractor, threshold
     monkeypatch.setattr(forecaster, "check_is_prediction", AsyncMock(return_value=(
         GatekeeperOutput(is_prediction=True, reason="judged", relevance_score=0.9), {})))
     monkeypatch.setattr(forecaster, "extract_predictions", extractor)
-    monkeypatch.setattr(forecaster, "enforce_deadline_arithmetic", lambda preds, dl, direction: preds)
+    monkeypatch.setattr(tm_extractor, "enforce_deadline_arithmetic", lambda preds, dl, direction: preds)
     return await forecaster._process_article(
         _sr(), QUESTION, max_article_chars=4000,
         timings=[] if timings is None else timings,
@@ -251,7 +252,7 @@ class TestJevGate:
         monkeypatch.setattr(forecaster, "check_is_prediction", AsyncMock(return_value=(
             GatekeeperOutput(is_prediction=True, reason="judged", relevance_score=0.9), {})))
         monkeypatch.setattr(forecaster, "extract_predictions", _extractor_spy())
-        monkeypatch.setattr(forecaster, "enforce_deadline_arithmetic", lambda preds, dl, direction: preds)
+        monkeypatch.setattr(tm_extractor, "enforce_deadline_arithmetic", lambda preds, dl, direction: preds)
         await forecaster._process_article(_sr(), QUESTION, max_article_chars=4000, timings=[], article_debugs=[])
         assert captured["pass1"] is HIGH
 

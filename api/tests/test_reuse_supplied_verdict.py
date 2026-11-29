@@ -20,6 +20,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from forecast_api import forecaster
+import tm.extractor as tm_extractor
 from forecast_api.auth import ApiKeyClient
 from forecast_api.config import settings as api_settings
 from forecast_api.models import ArticleInput, ForecastRequest
@@ -63,7 +64,7 @@ async def _process(monkeypatch, result, *, flag, gk, prediction_id=None):
     monkeypatch.setattr(api_settings, "reuse_supplied_relevance", flag)
     monkeypatch.setattr(forecaster, "check_is_prediction", gk)
     monkeypatch.setattr(forecaster, "extract_predictions", _extractor_stub())
-    monkeypatch.setattr(forecaster, "enforce_deadline_arithmetic", lambda preds, dl, direction: preds)
+    monkeypatch.setattr(tm_extractor, "enforce_deadline_arithmetic", lambda preds, dl, direction: preds)
     return await forecaster._process_article(
         result, "Will the event happen by 2026-12-31?",
         max_article_chars=4000, timings=[], article_debugs=[],

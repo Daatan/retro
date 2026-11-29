@@ -20,6 +20,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from forecast_api import forecaster
+import tm.extractor as tm_extractor
 from forecast_api.models import ArticleDebug
 from tm.models import GatekeeperOutput, PredictionExtraction
 from tm.web_search import SearchResult
@@ -72,7 +73,7 @@ class TestUndatedArticleIsDropped:
         ), {}))
         monkeypatch.setattr(forecaster, "check_is_prediction", gk)
         monkeypatch.setattr(forecaster, "extract_predictions", ex)
-        monkeypatch.setattr(forecaster, "enforce_deadline_arithmetic", lambda p, dl, d: p)
+        monkeypatch.setattr(tm_extractor, "enforce_deadline_arithmetic", lambda p, dl, d: p)
         fetch = fetch or Mock(return_value="A long article body with plenty of substance. " * 4)
         monkeypatch.setattr(forecaster, "_fetch_article_text", fetch)
         debugs: list[ArticleDebug] = []

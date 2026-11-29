@@ -20,6 +20,7 @@ from unittest.mock import AsyncMock, Mock, patch
 import httpx
 
 from forecast_api import forecaster
+import tm.extractor as tm_extractor
 from tm.models import GatekeeperOutput, PredictionExtraction
 from tm.web_search import SearchResult
 
@@ -183,7 +184,7 @@ async def _process(monkeypatch, result, *, fetch_archived=None, fetch_live=None)
     gk, ex = _gk_spy(), _extractor_spy()
     monkeypatch.setattr(forecaster, "check_is_prediction", gk)
     monkeypatch.setattr(forecaster, "extract_predictions", ex)
-    monkeypatch.setattr(forecaster, "enforce_deadline_arithmetic", lambda preds, dl, direction: preds)
+    monkeypatch.setattr(tm_extractor, "enforce_deadline_arithmetic", lambda preds, dl, direction: preds)
     if fetch_archived is not None:
         monkeypatch.setattr(forecaster, "_fetch_archived_text", fetch_archived)
     if fetch_live is not None:

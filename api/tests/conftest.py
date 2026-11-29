@@ -20,6 +20,17 @@ os.environ.setdefault("JEV_PROVIDER_SSM_NAME", "")
 # cache.py builds its singleton at import time.
 os.environ.setdefault("CACHE_DIR", tempfile.mkdtemp(prefix="oracle-forecast-cache-test-"))
 
+# The app's startup (lifespan) loads the source leaderboard, by default from
+# data_dir (/home/ubuntu/truthmachine/data). Some CI runner images have a
+# /home/ubuntu the runner user cannot enter, and on Python 3.12 (the box's version,
+# which CI pins since retro#1116) Path.exists() raises PermissionError there instead
+# of returning False. That failed every `with TestClient(app)` test on those runners.
+# A path in a fresh empty directory: the file is missing, as on a dev box.
+os.environ.setdefault(
+    "LEADERBOARD_PATH",
+    os.path.join(tempfile.mkdtemp(prefix="oracle-leaderboard-test-"), "leaderboard.json"),
+)
+
 # The settlement match gate (retro#388) ships enabled so it can shadow in prod.
 # In the suite it must be OFF by default: it fires on every pinning fixture, and
 # a test run should not depend on Bedrock being reachable (it fails open, so the

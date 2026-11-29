@@ -54,7 +54,7 @@ Rollback: delete the file on the host, daemon-reload, restart. What is actually 
 | `extractor-model.conf` | `EXTRACTOR_MODEL` = Haiku 5.5. An explicit pin, equal to the shared default. Haiku 4.5 until retro#921; the rollback line is in the file. | retro#921 |
 | `precursor-match-enabled.conf` | `PRECURSOR_MATCH_ENABLED=true` | retro#608 |
 | `retry-relaxed-search-enabled.conf` | `RETRY_RELAXED_SEARCH_ENABLED=true` | retro#621 |
-| `jev-shadow-enabled.conf` | `JEV_SHADOW_ENABLED=true` | retro#840 |
+| `jev-shadow-enabled.conf` | `JEV_SHADOW_ENABLED=true`. **Parked, not live:** off on the box since 2026-11-23 10:35 UTC (Mark's call 2026-11-19, cost). The file sits in `/etc/systemd/system/oracle-api.service.d.parked/` as `jev-shadow-enabled.conf.off-20261119`; `stage_modes` reads `jev_shadow=off`. Only pass 2 stopped: the skip-gate's pass 1 and the `evidence_class` corrector keep running. To re-enable, move the file back, daemon-reload, restart. Rows already logged stay (retro#942). | retro#840, retro#849 |
 | `jev-gate-enabled.conf` | `JEV_GATE_ENABLED=true` (shadow; not `JEV_GATE_ENFORCE`) | retro#850 |
 | `jev-gate-enforce.conf` | `JEV_GATE_ENFORCE=true`, `JEV_GATE_THRESHOLD=0.07` | retro#850 |
 | `jev-openrouter.conf` | Jev URL/key/model = OpenRouter — fallback only; SSM `JEV_PROVIDER` decides (below) | retro#901 |

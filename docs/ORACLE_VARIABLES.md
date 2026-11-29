@@ -2923,6 +2923,10 @@ precedent for merging them, unlike the haaretz case; left as separate, out-of-sc
 **Shadow-only. `jev_shadow_enabled` defaults `False` and also needs `typesafe_api_key`;
 nothing reads the result.**
 
+**Off in prod since 2026-11-23** (Mark's call 2026-11-19, retro#849): the drop-in is parked on the
+box, so pass 2 no longer runs. Pass 1 still runs for the skip-gate (`jev_gate`). See the drop-in
+table in `docs/ORACLE_DEPLOY.md`.
+
 Jev returns typed judgments (`noul` probability, `score` level distributions) instead of
 generated text. The extractor's `quote` is *extracted* — a selection of article sentences —
 so a Jev extractor needs no generation: code segments the article, pass 1 asks one `noul`

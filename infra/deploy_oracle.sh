@@ -277,6 +277,55 @@ write_build_info() {
 }
 write_build_info
 
+# ── 2c. Drop-in drift: warn only (retro#1118) ─────────────────────────────────
+# The committed drop-ins under infra/oracle-api.service.d/ are hand-synced to the box
+# (docs/ORACLE_DEPLOY.md, "systemd drop-ins"), so the live flags can drift from the repo
+# without anyone noticing. This step only SAYS so: it never installs, removes or reloads
+# anything. It names files only, never content or a diff: SSM stdout lands in the public
+# Actions log, and a drop-in can hold a value nobody should see there. A difference can be
+# deliberate (a parked drop-in, one waiting on a dependency), so it is a log line, not an
+# Actions ::warning::, and it is silent when the two sets match. It runs in a subshell under
+# `||`, so nothing in it, not even a crash, can fail or roll back the deploy. Like every
+# change to this script, it first runs on the deploy AFTER the one that ships it (each
+# deploy runs the copy already on the box).
+DROPIN_SRC="$API_DIR/infra/oracle-api.service.d"
+DROPIN_DIR="${DEPLOY_DROPIN_DIR:-/etc/systemd/system/oracle-api.service.d}"
+dropin_drift() {
+  local f name rc n=0
+  if [[ -e "$DROPIN_DIR" && ! ( -d "$DROPIN_DIR" && -r "$DROPIN_DIR" && -x "$DROPIN_DIR" ) ]]; then
+    log "WARN: drop-in drift: could not read $DROPIN_DIR — not compared"
+    return 0
+  fi
+  for f in "$DROPIN_SRC"/*.conf; do
+    [[ -e "$f" ]] || continue
+    name=${f##*/}
+    if [[ ! -e "$DROPIN_DIR/$name" ]]; then
+      log "WARN: drop-in drift: $name is committed but not installed"
+      n=$((n + 1))
+      continue
+    fi
+    rc=0
+    cmp -s "$f" "$DROPIN_DIR/$name" || rc=$?
+    case "$rc" in
+      0) ;;
+      1) log "WARN: drop-in drift: $name differs from the committed copy"; n=$((n + 1)) ;;
+      *) log "WARN: drop-in drift: $name could not be compared"; n=$((n + 1)) ;;
+    esac
+  done
+  for f in "$DROPIN_DIR"/*.conf; do
+    [[ -e "$f" ]] || continue
+    name=${f##*/}
+    if [[ ! -e "$DROPIN_SRC/$name" ]]; then
+      log "WARN: drop-in drift: $name is installed but not committed"
+      n=$((n + 1))
+    fi
+  done
+  if [[ "$n" -gt 0 ]]; then
+    log "WARN: drop-in drift: $n difference(s) between the committed drop-ins and $DROPIN_DIR. Deploy does not sync drop-ins; see docs/ORACLE_DEPLOY.md"
+  fi
+}
+( set +e; dropin_drift ) || log "WARN: drop-in drift check failed (ignored)"
+
 # ── 3. Health probe helper ───────────────────────────────────────────────────
 # Require N *consecutive* 200s rather than the first 200. A SIGHUP reload runs
 # new workers alongside gracefully-draining old ones; a single early 200 can be

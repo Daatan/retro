@@ -104,7 +104,9 @@ retro/
 │   ├── install_oracle_series_cron.sh + oracle-series.crontab  # bayesoracle node-series cron (retro#577, #896)
 │   ├── deploy_oracle.sh         # Zero-downtime API deploy: fetch → reset → uv sync → reload, then a
 │   │                            # consecutive-200 health gate that escalates to a full restart if the
-│   │                            # reload isn't healthy (see docs/ORACLE_DEPLOY.md). Fails red on failure.
+│   │                            # reload isn't healthy, then a canned POST /relevance probe that rolls
+│   │                            # back only if every attempt fails (retro#1115; docs/ORACLE_DEPLOY.md).
+│   │                            # Fails red on failure.
 │   ├── monitor.sh               # Local monitoring script (polls EC2 via SSM)
 │   ├── logs.sh                  # Tail EC2 pipeline logs via SSM
 │   ├── settlement_report.py     # Runs ON EC2: settlement shadow gates vs verifier

@@ -100,7 +100,20 @@ service environment would therefore send the TypeSafe key to whichever provider 
 2. If `<ref>` is the last deploy that came up healthy (`.deployed_sha`, written in step 5) and HEAD is already there, exit with "no change". Otherwise `git reset --hard <ref>` (defaults to `origin/main`, override with a SHA to pin)
 3. Sync the venv in `api/`: remove `*.dist-info` dirs that have no `METADATA` (the residue of an interrupted uninstall, which uv otherwise counts as installed), `uv sync --frozen`, then `uv pip check`. **If the sync or the check fails, the script resets the checkout to the last good deploy, syncs and checks that venv the same way, and exits 1 without reloading the service.** If that rollback fails too, it deletes `.deployed_sha`, so the next run syncs instead of reporting "no change", and the log says to fix the venv by hand. Then re-run `infra/install_metaculus_timer.sh` + `infra/install_polymarket_paper_timer.sh` + `infra/install_manifold_paper_timer.sh` (the sidecar timers above), and write `api/src/forecast_api/_build_info.json` (git SHA / build number read by `/version` and `/health`)
 4. `sudo systemctl reload-or-restart oracle-api` — gunicorn SIGHUPs its workers, new code is imported into fresh workers, old workers drain gracefully. The listening socket on `:8001` is never closed, so there's no 502 window.
-5. **Health gate (hardened 2026-06-02):** poll `/health` and require **5 consecutive** 200s over a window that spans the graceful-drain. If the reload is not durably healthy, **escalate to a full `systemctl restart`** and re-verify; only if *that* also fails does the script `exit 1` (deploy goes red). Only a healthy deploy writes its SHA to `.deployed_sha` (untracked, git-ignored).
+5. **Health gate (hardened 2026-06-02):** poll `/health` and require **5 consecutive** 200s over a window that spans the graceful-drain. If the reload is not durably healthy, **escalate to a full `systemctl restart`** and re-verify; only if *that* also fails does the script `exit 1` (deploy goes red). Only a deploy that is healthy and does not fail step 6 writes its SHA to `.deployed_sha` (untracked, git-ignored).
+6. **Functional probe (retro#1115):** `/health` makes no LLM call, so it stayed green through 41 h of 502s on `/relevance` (retro#1090). After the health gate the script POSTs the canned pair in `infra/deploy_probe_relevance.json` to `http://127.0.0.1:8001/relevance`: one real LLM call through `tm.llm` → litellm, with the live model and drop-ins (`short_form: false`, so standard tier, not Flex). The key is `ORACLE_API_KEY` from the unit's `EnvironmentFile` (`/home/ubuntu/truthmachine/.env`), sent to curl on stdin and never logged; only HTTP codes are logged, because the deploy output lands in the public Actions log.
+   - Per attempt: **pass** = 200 with `relevance_score`; **fail** = 5xx or no response (refused, or past the 45 s cap); anything else (422, 429, …) is **inconclusive**.
+   - 3 attempts, 15 s then 30 s apart. The deploy is **rolled back only if all 3 fail**. The 45 s cap outlasts `tm.llm`'s first 30 s rate-limit backoff, so one provider error or throttle never reverts a deploy.
+   - Rollback is the step-3 rollback (checkout + venv back to `.deployed_sha`), then the sidecar installers, build info and the step-4/5 reload + health gate again at the old commit. One more probe call is logged to tell a build fault ("passes the probe") from a provider outage ("fails the probe too"). The run exits 1 (deploy red).
+   - **Worst case:** a provider outage longer than the attempts (~50 s of fast 5xx, up to ~3 min of timeouts) rolls back a good build, i.e. re-deploys the previous one. Re-run the deploy once `/relevance` recovers.
+   - Inconclusive, no key, or 401/403: the deploy is kept and recorded, with a `WARN` line and an Actions `::warning::`.
+
+**Probe override.** Each deploy runs the copy of `deploy_oracle.sh` already on the box, so a probe that wrongly fails would roll back the commit that fixes it. For that, or to ship during a known provider outage, deploy by hand without it, and check the probe on its own (changes nothing; exit 0 pass / 1 fail / 2 inconclusive):
+
+```bash
+sudo -u ubuntu DEPLOY_SKIP_PROBE=1 bash /home/ubuntu/oracle-api/infra/deploy_oracle.sh <sha>
+sudo -u ubuntu bash /home/ubuntu/oracle-api/infra/deploy_oracle.sh --probe-only
+```
 
 No-op fast-path: when `<ref>` is the last healthy deploy and HEAD is already there, the script skips `uv sync` and the reload entirely. Until retro#1110 it compared with HEAD instead, so a re-run after a failed sync found HEAD already at the target and skipped the sync it needed. The first run of the new script finds no `.deployed_sha`, so it syncs and reloads even when the code has not changed.
 
@@ -212,6 +225,8 @@ Three options, in order of preference:
 1. **Via GH Actions**: Actions → Deploy Oracle API → Run workflow → set `ref` to the last known-good SHA. Deploys it via the same path as a normal deploy.
 2. **Via SSM from a laptop**: `aws ssm send-command ... "commands=[\"sudo -u ubuntu bash /home/ubuntu/oracle-api/infra/deploy_oracle.sh <prev-sha>\"]"`
 3. **Hard-reset on the box**: `sudo systemctl restart oracle-api` (2-5s 502 window) — the escape hatch when the service is wedged. Note the deploy script already auto-escalates to a full restart when a reload isn't durably healthy (see the health gate above), so this is rarely needed by hand.
+
+A deploy that fails the functional probe on every attempt rolls itself back (deploy flow, step 6); one that fails `/health` does not, it stays red for a by-hand rollback.
 
 ## GitHub Actions → AWS auth
 

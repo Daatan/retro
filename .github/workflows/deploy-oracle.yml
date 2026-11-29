@@ -102,18 +102,35 @@ jobs:
           echo "cmd_id=${CMD_ID}" >> "$GITHUB_OUTPUT"
           echo "SSM command: ${CMD_ID}"
 
-      # Poll until the command finishes. `aws ssm wait command-executed` has a
-      # built-in 100-iteration @ 5s retry loop (~8min ceiling). If deploy takes
-      # longer than that something is badly wrong and the next step will
-      # surface it via the final Status fetch.
+      # Poll until the command finishes. One `aws ssm wait command-executed` gives
+      # up after 20 checks 5 s apart (~100 s, botocore's SSM waiter). Since
+      # retro#1115 a deploy whose functional probe retries or rolls back runs for
+      # minutes, so re-arm the waiter while the command is still running, up to
+      # ~15 min. Any other status ends the loop; the next step reports it.
       - name: Wait for SSM command to finish
         id: wait
         continue-on-error: true
+        env:
+          CMD_ID: ${{ steps.send.outputs.cmd_id }}
         run: |
-          aws ssm wait command-executed \
-            --region "${AWS_REGION}" \
-            --instance-id "${ORACLE_INSTANCE_ID}" \
-            --command-id "${{ steps.send.outputs.cmd_id }}"
+          for _ in $(seq 1 9); do
+            if aws ssm wait command-executed \
+                --region "${AWS_REGION}" \
+                --instance-id "${ORACLE_INSTANCE_ID}" \
+                --command-id "${CMD_ID}"; then
+              exit 0
+            fi
+            STATUS=$(aws ssm get-command-invocation \
+              --region "${AWS_REGION}" \
+              --instance-id "${ORACLE_INSTANCE_ID}" \
+              --command-id "${CMD_ID}" \
+              --query Status --output text || echo unknown)
+            case "$STATUS" in
+              Pending|InProgress|Delayed|unknown) echo "SSM command still ${STATUS}; waiting again" ;;
+              *) echo "SSM command ended: ${STATUS}"; exit 1 ;;
+            esac
+          done
+          exit 1
 
       # Always fetch and print the invocation result, even if `wait` errored
       # (a Failed/Cancelled/TimedOut status makes wait exit non-zero but we

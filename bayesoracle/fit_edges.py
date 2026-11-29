@@ -22,7 +22,8 @@ Metrics on the test window:
 Honest expectation (see RETHINK.md / backtest.py): daily PM series barely move,
 so the exploitable signal is thin; a clean null is a valid, reportable outcome.
 
-Run:  api/.venv/bin/python bayesoracle/fit_edges.py
+Run:  uv run --project bayesoracle python bayesoracle/fit_edges.py
+      (bayesoracle's venv declares scipy; api/'s only had it through lightgbm, retro#1116)
 """
 from __future__ import annotations
 

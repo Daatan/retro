@@ -141,7 +141,8 @@ The `published_at` date must fall within the prediction window (3–30 days befo
 
 ## Running the backtest
 
-After the orchestrator has populated `data/atlas/`, run:
+After the orchestrator has populated `data/atlas/`, run (LightGBM is an optional extra,
+`uv sync --extra backtest`; without it the weighted average runs):
 
 ```bash
 # Specific events

@@ -61,8 +61,9 @@ python bayesoracle/fetch_node_history.py
 #    ~3 min per edge × 28 edges ≈ 85 min total on first run
 python bayesoracle/calibrate_edges.py
 
-# 3. Blend LLM estimates with empirical price correlation
-python bayesoracle/compute_edge_probs.py
+# 3. Blend LLM estimates with empirical price correlation. Needs scipy, which is
+#    declared by bayesoracle's own venv, not pipeline/'s (retro#1116)
+uv run --project bayesoracle python bayesoracle/compute_edge_probs.py
 ```
 
 After step 3, paste the JS patch printed by `calibrate_edges.py` into the HTML files (see [Updating the visualizations](#updating-the-visualizations) below).

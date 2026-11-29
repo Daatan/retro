@@ -6,13 +6,13 @@
 # via the DCR façade in api/src/forecast_api/mcp_dcr.py) and daatan's M2M client
 # (client_credentials).
 #
-# Login: NATIVE Cognito accounts (admin-invite only — `admin_create_user_config`
-# below) PLUS Google federation (self-service — see the note below).
-# `allow_admin_create_user_only` only gates the native username/password sign-up
-# form; it does NOT restrict federated IdP logins. Anyone with a Google account
-# can sign in via the Claude client once the Google IdP is active — that is
-# intentional (self-service trader onboarding), not a gap. Native admin-created
-# accounts (e.g. the initial mark@daatan.com) keep working unaffected.
+# Login: NATIVE Cognito accounts only, admin-invite only (`admin_create_user_config`
+# below). retro#1080: the Claude client no longer lists the Google IdP.
+# `allow_admin_create_user_only` gates only the native sign-up form, not federated
+# logins, so while Google was on the client any Google account could sign itself
+# up and get the `forecast` scope. The IdP resource stays defined but unused, so
+# re-opening sign-up (e.g. with `forecast` behind an allow-list) is a client change.
+# Add a user with `cognito-idp admin-create-user`.
 #
 # ── NOT a blanket apply ──────────────────────────────────────────────────────
 # These are NEW resources. Create them with -target, one at a time, per the
@@ -55,15 +55,14 @@ variable "claude_callback_urls" {
   description = "Exact OAuth redirect URIs for the Claude MCP client (Cognito matches these exactly — no port wildcards)."
   type        = list(string)
   # https://claude.ai/api/mcp/auth_callback covers claude.ai web + Claude Desktop
-  # (both use this single fixed callback). The localhost entry is for Claude Code
-  # CLI run with a FIXED port — Cognito can't match Claude Code's default
-  # ephemeral loopback port, so pin it (complete login on :8080). The GitHub
+  # (both use this single fixed callback). retro#1080 dropped the
+  # http://localhost:8080/callback entry (Claude Code CLI on a pinned port): unused,
+  # the connector goes through claude.ai. Re-add it to connect from the CLI. The GitHub
   # Pages entry is oracle-mcp-test.html's own redirect_uri — it's a public SPA
   # PKCE client-side flow (no server), so it registers itself as its own
   # callback, same pattern as any browser-based OAuth client.
   default = [
     "https://claude.ai/api/mcp/auth_callback",
-    "http://localhost:8080/callback",
     "https://daatan.github.io/retro/oracle-mcp-test.html",
   ]
 }
@@ -82,6 +81,9 @@ locals {
 
 resource "aws_cognito_user_pool" "oracle_mcp" {
   name = "oracle-mcp"
+
+  # retro#1080: the pool holds every MCP account and its OAuth clients.
+  deletion_protection = "ACTIVE"
 
   # Email is the account key. Native accounts only.
   username_attributes      = ["email"]
@@ -184,7 +186,7 @@ resource "aws_cognito_user_pool_client" "claude" {
     "oracle-mcp/forecast",
   ]
   callback_urls                = var.claude_callback_urls
-  supported_identity_providers = ["COGNITO", "Google"] # native admin-created accounts + self-service Google sign-in
+  supported_identity_providers = ["COGNITO"] # admin-invited native accounts only (retro#1080)
 
   # Short-lived access tokens; refresh handles longevity.
   access_token_validity  = 60 # minutes

@@ -19,6 +19,10 @@ only, and proxies the OAuth endpoints:
   the user could sign in. Cognito issues refresh tokens from the app client's own
   config regardless of that scope, so stripping it costs nothing: Claude still
   gets its refresh token, it just can't ask for it by name.
+- `/oauth2/authorize` also **requires PKCE with S256** (retro#1080). The Claude
+  client is public (no secret), so the code challenge is what binds the code to
+  the client that asked for it; Cognito accepts an authorize without one, so the
+  façade refuses it before redirecting.
 
 The access token is still minted and signed by Cognito (iss = the pool), so the
 Resource-Server verifier (mcp_auth.CognitoTokenVerifier) is unchanged; it only
@@ -121,13 +125,21 @@ async def _register(request: Request) -> JSONResponse:
 
 
 async def _authorize(request: Request) -> Response:
-    """Proxy Cognito's /oauth2/authorize, stripping offline_access from `scope`.
+    """Proxy Cognito's /oauth2/authorize: require PKCE (S256), strip offline_access from `scope`.
 
     Pure redirect: the user's browser is 302'd to the real Cognito authorize with
     all params preserved except the cleaned scope. Cognito then handles login and
     redirects to the client's registered redirect_uri with the code.
     """
     params = dict(request.query_params)
+    # retro#1080: public client, so PKCE is the only thing tying the code to its
+    # requester. 400 here rather than an error redirect: the redirect_uri has not
+    # been validated yet (Cognito does that), so we don't send the browser to it.
+    if not params.get("code_challenge") or params.get("code_challenge_method") != "S256":
+        return JSONResponse(
+            {"error": "invalid_request", "error_description": "PKCE with code_challenge_method=S256 is required"},
+            status_code=400,
+        )
     if "scope" in params:
         params["scope"] = _clean_scope(params["scope"])
     target = _settings.cognito_authorize_endpoint

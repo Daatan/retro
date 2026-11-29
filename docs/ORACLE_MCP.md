@@ -23,7 +23,7 @@ probability, compare to the price, find an edge — plus general forecasting.
 |------|-------|------------|--------------|
 | `polymarket_edge(market, edge_threshold=0.05)` | `forecast` | 10/min | Resolve a market (URL/slug/Gamma id) → live YES price; forecast its question; return the **edge** (oracle − market) and a **suggested side** (BUY YES / BUY NO / NO EDGE) |
 | `polymarket_market(market)` | `read` | 30/min | Live market data: question, outcomes, prices, volume, end date |
-| `forecast(question, max_articles?, verbose?)` | `forecast` | 10/min | Calibrated probability for any binary question (`probability` in [0,1]). `verbose=true` returns the full `ForecastResponse` (`std`/`n_eff`/`evidence_mass`/`claims_detail`/`provenance`) instead of the trimmed default payload — retro#593 |
+| `forecast(question, max_articles?, verbose?)` | `forecast` | 10/min | Calibrated probability for any binary question (`probability` in [0,1]). `max_articles` can only lower the server default (`MAX_ARTICLES`, 10), never raise it — retro#1080. `verbose=true` returns the full `ForecastResponse` (`std`/`n_eff`/`evidence_mass`/`claims_detail`/`provenance`) instead of the trimmed default payload — retro#593 |
 | `search_news(query, limit?, date_from?, date_to?, min_results?)` | `read` | 60/min | News search via the provider chain. `min_results` > 0: when news-indexer serves fewer hits, the paid providers top the set up (dedup by URL, up to `limit`; `provider` reads `news_indexer+<paid>`) — retro#822. The paid pass is capped at `SEARCH_TOPUP_BUDGET_S` (15 s): on expiry the index hits come back alone and `provider_chain` ends in `topup_timeout` (retro#824) |
 | `fetch_article(url)` | `read` | 30/min | Fetch + extract one article (SSRF-guarded) |
 | `bayes_nodes(observations?)` | `read` | none | BayesOracle Israeli-politics DAG probabilities |
@@ -50,16 +50,17 @@ workers.
 ## Auth
 
 MCP-native OAuth 2.1. The **Authorization Server** is an AWS Cognito user pool
-(Google as the upstream login); the **Resource Server** is this `/mcp` mount,
+(native, admin-invited accounts); the **Resource Server** is this `/mcp` mount,
 which verifies the Cognito JWT (`iss`, `token_use=access`, `client_id`, `exp`,
 signature via JWKS) and maps `scope` claims to tools.
 
 - **Scopes:** `oracle-mcp/read` (the global floor, all cheap tools) and
   `oracle-mcp/forecast` (the two expensive tools).
 - **Humans** authenticate with Authorization Code + PKCE via the Cognito hosted
-  UI — either a native Cognito account (admin-invite only) or self-service
-  Google sign-in (Google federation, live since 2026-07-28; see Provisioning §1). See
-  the DCR façade below. **Services** (e.g. daatan's own agents, or an
+  UI with a native Cognito account (admin-invite only). Self-service Google
+  sign-in ran from 2026-07-28 until retro#1080 took the Google IdP off the claude
+  client: it let any Google account sign itself up for the `forecast` scope. See
+  Provisioning §1 and the DCR façade below. **Services** (e.g. daatan's own agents, or an
   individually-provisioned trader M2M client) use the `client_credentials`
   grant.
 - **Discovery:** the protected-resource metadata (RFC 9728) is served at
@@ -94,6 +95,10 @@ authorization server (`api/src/forecast_api/mcp_dcr.py`):
   the whole authorize with `invalid_scope`, which bounced the login before the user
   could sign in. Cognito issues refresh tokens from the client's own config anyway,
   so stripping the scope costs nothing — Claude still gets its refresh token.
+- `GET /oauth2/authorize` also **requires PKCE with `code_challenge_method=S256`**
+  (retro#1080) and answers 400 `invalid_request` without it. The claude client is
+  public, so the challenge is what ties the code to its requester; Cognito would
+  accept an authorize without one.
 
 The login and token exchange run through those proxies to Cognito, so the access
 token is still Cognito-issued (`iss` = the pool) and the Resource-Server verifier is
@@ -104,17 +109,14 @@ issuer (the M2M-only path, unchanged).
 
 **Target claude.ai / Claude Desktop** — both use the single fixed callback
 `https://claude.ai/api/mcp/auth_callback`. Claude Code's CLI uses an ephemeral
-loopback port that Cognito's exact redirect-URI match can't accept; pin a fixed
-port (`http://localhost:8080/callback`, registered on the client) if you need it.
+loopback port that Cognito's exact redirect-URI match can't accept. A pinned
+`http://localhost:8080/callback` was registered for it until retro#1080 dropped
+it as unused; add it back to `claude_callback_urls` to connect from the CLI.
 
 ### Adding to a client
 
-Google federation is live (since 2026-07-28, §1), so a human needs **no prior
-account** — they just sign in with their own Google account on first connect (see below).
-This is the self-service trader path.
-
-Native Cognito accounts remain available as an admin-invite alternative (e.g.
-for someone without/unwilling to use a Google account):
+Every human needs an account created first: the pool is admin-invite only, and
+since retro#1080 the claude client has no Google sign-in.
 
 ```bash
 aws cognito-idp admin-create-user --region eu-central-1 \
@@ -124,11 +126,10 @@ aws cognito-idp admin-create-user --region eu-central-1 \
 ```
 
 Then in **claude.ai** (or Claude Desktop): Settings → Connectors → Add custom
-connector → `https://oracle.daatan.com/mcp`, and complete the Cognito login when
-prompted — **Sign in with Google** appears alongside the native username/password
-form. (Claude Code's `claude mcp add --transport http oracle
-https://oracle.daatan.com/mcp` also works, but its ephemeral loopback port must be
-pinned to a registered callback — see the DCR façade note above.)
+connector → `https://oracle.daatan.com/mcp`, and complete the Cognito login
+(username/password) when prompted. (Claude Code's `claude mcp add --transport http
+oracle https://oracle.daatan.com/mcp` needs a registered loopback callback first —
+see the DCR façade note above.)
 
 For a service (M2M), fetch a token and call with a bearer header. Request **both**
 scopes — the RS enforces a global `oracle-mcp/read` floor, so a forecast-only token
@@ -167,10 +168,16 @@ End-to-end steps to flip `/mcp` from inert 404 to live. All AWS work is
 `eu-central-1`, account `272007598366`; the Oracul box (`i-00ac444b94c5ff9b2`) is
 **SSM-only, no SSH**.
 
-### 1. Google federation (self-service trader sign-in)
+### 1. Google federation (self-service trader sign-in) — OFF since retro#1080
 
-**Applied 2026-07-28** — the pool's `Google` IdP exists and the claude client lists
-`COGNITO` + `Google` as supported providers. The steps below are kept for a rebuild.
+**Applied 2026-07-28, taken off the claude client by retro#1080 (2026-11-29).**
+The pool's `Google` IdP still exists, but the claude client lists only `COGNITO`.
+Reason: `allow_admin_create_user_only` does not gate federated logins (see the note
+at the end of this section), so any Google account could sign itself up and get the
+`forecast` scope, while every account in the pool belonged to the team. To reopen
+it, put `"Google"` back in `supported_identity_providers` — and first decide who
+gets `forecast` (an allow-list) and add a shared daily budget. The steps below are
+kept for a rebuild.
 
 `terraform/cognito.tf` already carries the Google IdP resource and the claude
 client's `supported_identity_providers` — nothing to uncomment. This step is
@@ -193,13 +200,13 @@ Native Cognito accounts (admin-invite only, `admin-create-user`) still work
 independently of this — Google federation is additive, not a replacement.
 **Note:** `allow_admin_create_user_only` on the pool does **not** gate
 federated logins, only the native sign-up form — once the Google IdP is
-applied, *any* Google account holder can sign in via the claude client. That's
-intentional here (self-service trader onboarding), not an oversight.
+on the claude client, *any* Google account holder can sign in through it. That
+was the reason for retro#1080.
 
 ### 2. Apply Cognito (`-target`, in dependency order)
 
 Never a blanket apply (workspace rule). From `terraform/` on the latest `main`,
-check the Claude redirect URIs (the tf default `claude_callback_urls` already carries the claude.ai, `localhost:8080` and GitHub Pages callbacks):
+check the Claude redirect URIs (the tf default `claude_callback_urls` carries the claude.ai and GitHub Pages callbacks; `localhost:8080` was dropped in retro#1080):
 
 ```bash
 cd terraform
@@ -278,8 +285,8 @@ curl -s -X POST https://oracle.daatan.com/register -H 'Content-Type: application
 # snippet in Auth (both scopes).
 
 # Human flow: add https://oracle.daatan.com/mcp as a custom connector in
-# claude.ai and sign in with Google (self-service) or a native Cognito account
-# (admin-create-user, see Adding to a client).
+# claude.ai and sign in with a native Cognito account (admin-create-user, see
+# Adding to a client).
 ```
 
 **Rollback:** re-run the Step-3 SSM with just the `sed` delete line +

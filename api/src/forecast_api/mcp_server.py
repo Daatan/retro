@@ -106,9 +106,16 @@ async def forecast(question: str, max_articles: Optional[int] = None, verbose: b
     every `claims_detail` field per source, and `provenance` (engine/model/build
     identity, retro#593). Use when you need to replay or audit a number, not
     just read it.
+
+    `max_articles` can lower the number of articles read below the server
+    default, not raise it.
     """
     require_scope(SCOPE_FORECAST)
     enforce(FORECAST_LIMIT, "forecast")
+    # retro#1080: an MCP caller may ask for fewer articles than the server default,
+    # never more — each article is a fetch plus LLM gate/extract calls.
+    if max_articles is not None:
+        max_articles = min(max_articles, settings.max_articles)
     resp = await run_forecast(ForecastRequest(question=question, max_articles=max_articles))
     return resp.model_dump() if verbose else _forecast_payload(resp)
 

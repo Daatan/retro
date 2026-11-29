@@ -52,6 +52,7 @@ from rich.table import Table
 from .models import CellStatus
 from .progress import load_state, update_cell
 from .web_search import search_articles as _web_search
+from .article_fetch import extract_article_text
 from .article_text import BROWSER_HEADERS, extract_article_body
 from .net_guard import GuardedAsyncClient, safe_get, safe_get_async
 from .utils import cell_marked_empty, existing_articles, mark_cell_empty, save_article
@@ -428,13 +429,9 @@ PAYWALL_THRESHOLD = 500  # chars — below this, try Wayback Machine
 
 async def _scrape_html(html: str) -> str:
     """Extract article body: trafilatura primary, BeautifulSoup fallback."""
-    text = trafilatura.extract(
-        html,
-        include_comments=False,
-        include_tables=False,
-        no_fallback=False,
-        favor_precision=False,
-    )
+    # Shared extraction call (retro#1119). It passed no_fallback=False and
+    # favor_precision=False here, which are trafilatura's defaults.
+    text = extract_article_text(html)
     if text and len(text) > 300:
         return text
     return extract_article_body(BeautifulSoup(html, "html.parser"))

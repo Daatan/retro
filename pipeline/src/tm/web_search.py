@@ -89,11 +89,12 @@ from urllib.parse import urlencode
 import httpx
 from ddgs import DDGS
 
-from .net_guard import safe_get
-
 try:
-    import trafilatura as _trafilatura
     from bs4 import BeautifulSoup as _BeautifulSoup
+
+    # tm.article_fetch imports trafilatura at module top, so it stays inside this
+    # guard: without trafilatura snippet enrichment degrades off, it does not raise.
+    from .article_fetch import extract_article_text, fetch_article_page
     _SNIPPET_LIBS_AVAILABLE = True
 except ImportError:
     _SNIPPET_LIBS_AVAILABLE = False
@@ -1408,7 +1409,6 @@ def _search_newsdata_io(
 # Snippet enrichment (opt-in scraping for GDELT results)
 # ──────────────────────────────────────────────
 
-_SNIPPET_UA = "Mozilla/5.0 (compatible; TruthMachine/1.0)"
 _SNIPPET_TIMEOUT = httpx.Timeout(connect=3.0, read=7.0, write=3.0, pool=3.0)
 
 
@@ -1417,10 +1417,11 @@ def _fetch_snippet(url: str) -> str:
     if not _SNIPPET_LIBS_AVAILABLE:
         return ""
     try:
-        r = safe_get(url, headers={"User-Agent": _SNIPPET_UA}, timeout=_SNIPPET_TIMEOUT)
+        # Same guarded GET + TruthMachine UA as /forecast (tm.article_fetch, retro#1119).
+        r = fetch_article_page(url, timeout=_SNIPPET_TIMEOUT)
         if r.status_code != 200 or "text/html" not in r.headers.get("content-type", ""):
             return ""
-        text = _trafilatura.extract(r.text, include_comments=False, include_tables=False)
+        text = extract_article_text(r.text)
         if not text:
             soup = _BeautifulSoup(r.text, "html.parser")
             for tag in soup(["script", "style", "nav", "footer", "header", "aside", "iframe", "figure"]):

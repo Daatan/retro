@@ -12,6 +12,10 @@
 #   - a dist-info dir with no METADATA (a half-done uninstall) is removed;
 #   - "nothing to do" means the target is the last *healthy* deploy, not HEAD;
 #   - the marker is written only after the health check passes.
+# And the functional probe (retro#1115), a canned POST /relevance after the health
+# gate: one failed attempt never rolls back; only all attempts failing (5xx / no
+# response) does, through the same rollback, then a reload; 401/403/429/no key are
+# inconclusive and keep the deploy; the key never reaches argv or the log.
 set -uo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -60,20 +64,46 @@ cat > "$W/bin/sudo" <<'EOF'
 #!/bin/bash
 echo "$*" >> "$FAKE_LOG/sudo.log"
 EOF
+# Health checks answer FAKE_HEALTH. Calls to */relevance (the probe) answer the next
+# code from FAKE_PROBE (space-separated, the last one repeats); 000 = a timeout.
 cat > "$W/bin/curl" <<'EOF'
 #!/bin/bash
-printf '%s' "${FAKE_HEALTH:-200}"
+url="${*: -1}"
+if [[ "$url" != */relevance ]]; then printf '%s' "${FAKE_HEALTH:-200}"; exit 0; fi
+printf '%s\n' "$*" >> "$FAKE_LOG/probe_argv.log"
+{ cat; echo; } >> "$FAKE_LOG/probe_stdin.log"
+n=$(wc -l < "$FAKE_LOG/probe_argv.log")
+read -r -a codes <<<"${FAKE_PROBE:-200}"
+code=${codes[n-1]:-${codes[${#codes[@]}-1]}}
+case "$code" in
+  000) printf '\n000'; exit 28 ;;
+  200) printf '{"is_prediction":true,"relevance_score":0.7}\n200' ;;
+  *)   printf '{"detail":"Relevance check failed: x"}\n%s' "$code" ;;
+esac
+EOF
+cat > "$W/bin/sleep" <<'EOF'
+#!/bin/bash
+echo "$1" >> "$FAKE_LOG/sleep.log"
 EOF
 chmod +x "$W/bin/"*
-touch "$W/uv.log" "$W/systemctl.log" "$W/sudo.log"
+touch "$W/uv.log" "$W/systemctl.log" "$W/sudo.log" "$W/sleep.log"
+KEY="dummy-probe-key-7f3a"
+# The unit's EnvironmentFile; ORACLE_API_KEYS shares the prefix and must not be read.
+printf 'ORACLE_API_KEYS={"relay":{"key":"not-this-one"}}\nORACLE_API_KEY="%s"\n' "$KEY" > "$W/box.env"
+printf 'DATA_DIR=/x\n' > "$W/nokey.env"
 
-run_deploy() {
+run_deploy() {  # per-run logs: out.log, probe_argv.log, probe_stdin.log, sleep.log
+  : > "$W/probe_argv.log"; : > "$W/probe_stdin.log"; : > "$W/sleep.log"
   FAKE_API="$API" FAKE_LOG="$W" PATH="$W/bin:$PATH" \
   DEPLOY_API_DIR="$API" DEPLOY_OWNER="${FAKE_OWNER:-$(id -un)}" DEPLOY_SUDO="$W/bin/sudo" \
   DEPLOY_AS_UBUNTU="" DEPLOY_UV="$W/bin/uv" DEPLOY_SYSTEMCTL="$W/bin/systemctl" \
   DEPLOY_HEALTH_URL="http://test.invalid/health" DEPLOY_HEALTH_SLEEP=0 DEPLOY_GRACEFUL_DRAIN=0 \
+  DEPLOY_PROBE_URL="http://test.invalid/relevance" DEPLOY_ENV_FILE="${FAKE_ENV:-$W/box.env}" \
+  DEPLOY_PROBE_BODY_FILE="$DIR/deploy_probe_relevance.json" \
     bash "$DEPLOY" "$@" > "$W/out.log" 2>&1
 }
+probes()  { lines "$W/probe_argv.log"; }
+built()   { sed -n 's/.*"git_sha":"\([0-9a-f]*\)".*/\1/p' "$API/api/src/forecast_api/_build_info.json"; }
 head_of() { git -C "$API" rev-parse HEAD; }
 marker()  { cat "$API/.deployed_sha" 2>/dev/null || echo none; }
 lines()   { wc -l < "$1"; }
@@ -169,6 +199,105 @@ check "the removal is logged"                       "grep -q 'litellm-1.109.1.di
 
 # --- 10. The marker never gets committed --------------------------------------
 check ".deployed_sha is git-ignored"                "grep -qx '/.deployed_sha' '$DIR/../.gitignore'"
+
+# --- 11. The functional probe passes: one call, the key on stdin only ---------
+C9=$(commit 9)
+run_deploy; rc=$?
+health_at=$(grep -n 'healthy after SIGHUP reload' "$W/out.log" | head -n 1 | cut -d: -f1)
+probe_at=$(grep -n 'functional probe 1/' "$W/out.log" | head -n 1 | cut -d: -f1)
+check "a passing probe records the deploy"          "[[ $rc -eq 0 && \$(marker) == '$C9' ]]"
+check "a passing probe is called once"              "[[ \$(probes) -eq 1 ]]"
+check "the probe runs after the health gate"        "[[ -n '$health_at' && -n '$probe_at' && $health_at -lt $probe_at ]]"
+check "the probe posts the committed body"          "grep -q -- '--data-binary @$DIR/deploy_probe_relevance.json' '$W/probe_argv.log'"
+check "the probe sends ORACLE_API_KEY on stdin"     "grep -qx 'x-api-key: $KEY' '$W/probe_stdin.log'"
+check "the probe never sends ORACLE_API_KEYS"       "! grep -q 'not-this-one' '$W/probe_stdin.log'"
+check "the key is not on curl's command line"       "! grep -q '$KEY' '$W/probe_argv.log'"
+check "the key is not in the deploy log"            "! grep -q '$KEY' '$W/out.log'"
+
+# --- 12. One failed attempt, then a pass: no rollback --------------------------
+C10=$(commit 10)
+FAKE_PROBE="502 200" run_deploy; rc=$?
+check "502 then 200: the deploy is kept"            "[[ $rc -eq 0 && \$(marker) == '$C10' && \$(head_of) == '$C10' ]]"
+check "502 then 200: two calls"                     "[[ \$(probes) -eq 2 ]]"
+check "502 then 200: no rollback"                   "! grep -q 'rolling back' '$W/out.log'"
+
+# --- 13. Two failed attempts (timeout, 503), then a pass: still kept -----------
+C11=$(commit 11)
+FAKE_PROBE="000 503 200" run_deploy; rc=$?
+check "000, 503, 200: the deploy is kept"           "[[ $rc -eq 0 && \$(marker) == '$C11' && \$(probes) -eq 3 ]]"
+check "the default backoff is 15 s, then 30 s"      "[[ \$(grep -vx 0 '$W/sleep.log' | tr '\n' ' ') == '15 30 ' ]]"
+
+# --- 14. Every attempt fails: the same rollback, then a reload ----------------
+# From C12 on, the checkout carries a sidecar installer, so its re-run is visible.
+mkdir -p "$W/seed/infra" && echo 'exit 0' > "$W/seed/infra/install_metaculus_timer.sh"
+C12=$(commit 12)
+run_deploy
+C13=$(commit 13)
+sc_before=$(lines "$W/systemctl.log"); inst_before=$(grep -c install_metaculus_timer "$W/sudo.log")
+FAKE_PROBE="502 502 502 200" run_deploy; rc=$?
+check "all attempts fail: exits non-zero"           "[[ $rc -ne 0 ]]"
+check "all attempts fail: checkout back at the last deploy" "[[ \$(head_of) == '$C12' ]]"
+check "all attempts fail: the marker is unchanged"  "[[ \$(marker) == '$C12' ]]"
+check "all attempts fail: the old lock is re-synced" "[[ \$(grep '^sync ' '$W/uv.log' | tail -n 1) == 'sync $C12' ]]"
+check "all attempts fail: reloaded again after the rollback" "[[ \$(( \$(lines '$W/systemctl.log') - $sc_before )) -eq 2 && \$(tail -n 1 '$W/systemctl.log') == 'reload-or-restart oracle-api' ]]"
+check "all attempts fail: build info names the old commit" "[[ \$(built) == '$C12' ]]"
+check "all attempts fail: sidecars re-installed at the old commit" "[[ \$(( \$(grep -c install_metaculus_timer '$W/sudo.log') - $inst_before )) -eq 2 ]]"
+check "all attempts fail: 3 calls + 1 after the rollback" "[[ \$(probes) -eq 4 ]]"
+check "all attempts fail: the old build passing is logged" "grep -q 'passes the probe' '$W/out.log'"
+check "the key is not in the log of a rollback"     "! grep -q '$KEY' '$W/out.log'"
+
+# --- 15. The old build fails the probe too: the log points at the provider ----
+C14=$(commit 14)
+FAKE_PROBE="502" run_deploy; rc=$?
+check "old build fails too: rolled back"            "[[ $rc -ne 0 && \$(head_of) == '$C12' && \$(marker) == '$C12' ]]"
+check "old build fails too: says likely the provider" "grep -q 'likely the provider' '$W/out.log'"
+
+# --- 16. Failures mixed with an inconclusive answer never roll back -----------
+C15=$(commit 15)
+FAKE_PROBE="502 429 502" run_deploy; rc=$?
+check "502, 429, 502: the deploy is kept"           "[[ $rc -eq 0 && \$(marker) == '$C15' && \$(head_of) == '$C15' ]]"
+check "an inconclusive probe warns in the Actions log" "grep -q '^::warning::' '$W/out.log'"
+
+# --- 17. A refused key stops the probe at once and keeps the deploy -----------
+C16=$(commit 16)
+FAKE_PROBE="401" run_deploy; rc=$?
+check "401: the deploy is kept after one call"      "[[ $rc -eq 0 && \$(marker) == '$C16' && \$(probes) -eq 1 ]]"
+
+# --- 18. No ORACLE_API_KEY in the EnvironmentFile: no call, deploy kept -------
+C17=$(commit 17)
+FAKE_ENV="$W/nokey.env" FAKE_PROBE="502" run_deploy; rc=$?
+check "no key: no call, the deploy is kept"         "[[ $rc -eq 0 && \$(marker) == '$C17' && \$(probes) -eq 0 ]]"
+check "no key: says the probe cannot run"           "grep -q 'cannot run' '$W/out.log'"
+
+# --- 19. DEPLOY_SKIP_PROBE=1 deploys without calling /relevance ---------------
+C18=$(commit 18)
+DEPLOY_SKIP_PROBE=1 FAKE_PROBE="502" run_deploy; rc=$?
+check "DEPLOY_SKIP_PROBE=1: no call, deploy kept"   "[[ $rc -eq 0 && \$(marker) == '$C18' && \$(probes) -eq 0 ]]"
+
+# --- 20. A probe rollback whose old venv fails drops the marker, no reload ----
+C19=$(commit 19)
+sc_before=$(lines "$W/systemctl.log")
+FAKE_PROBE="502" FAKE_UV_FAIL_AT="$C18" run_deploy; rc=$?
+check "probe rollback, broken old venv: ROLLBACK FAILED" "[[ $rc -ne 0 ]] && grep -q 'ROLLBACK FAILED' '$W/out.log'"
+check "probe rollback, broken old venv: no marker"  "[[ \$(marker) == none ]]"
+check "probe rollback, broken old venv: no second reload" "[[ \$(( \$(lines '$W/systemctl.log') - $sc_before )) -eq 1 ]]"
+
+# --- 21. Nothing to roll back to: fail, stay, record nothing ------------------
+# HEAD is C18 and there is no marker, so the last good deploy is HEAD itself.
+sc_before=$(lines "$W/systemctl.log")
+FAKE_PROBE="502" run_deploy "$C18"; rc=$?
+check "no earlier deploy: fails, records nothing"   "[[ $rc -ne 0 && \$(marker) == none && \$(head_of) == '$C18' ]]"
+check "no earlier deploy: says so, no second reload" "grep -q 'no earlier deploy' '$W/out.log' && [[ \$(( \$(lines '$W/systemctl.log') - $sc_before )) -eq 1 ]]"
+run_deploy "$C18"; rc=$?
+check "then a passing probe records it"             "[[ $rc -eq 0 && \$(marker) == '$C18' ]]"
+
+# --- 22. --probe-only calls /relevance and changes nothing --------------------
+uv_before=$(lines "$W/uv.log"); sc_before=$(lines "$W/systemctl.log")
+run_deploy --probe-only; rc_pass=$?
+FAKE_PROBE="502" run_deploy --probe-only; rc_fail=$?
+FAKE_PROBE="429" run_deploy --probe-only; rc_inc=$?
+check "--probe-only exits 0 / 1 / 2: pass / fail / inconclusive" "[[ $rc_pass -eq 0 && $rc_fail -eq 1 && $rc_inc -eq 2 ]]"
+check "--probe-only neither fetches, syncs nor reloads" "! grep -q 'fetching' '$W/out.log' && [[ \$(lines '$W/uv.log') -eq $uv_before && \$(lines '$W/systemctl.log') -eq $sc_before && \$(marker) == '$C18' ]]"
 
 echo "== $pass passed, $fail failed =="
 [[ $fail -eq 0 ]]

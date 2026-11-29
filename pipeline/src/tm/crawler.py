@@ -28,6 +28,7 @@ from bs4 import BeautifulSoup
 from rich.console import Console
 from rich.table import Table
 
+from .article_fetch import extract_article_text
 from .article_text import BROWSER_HEADERS, extract_article_body
 from .models import CellStatus
 from .progress import load_state
@@ -182,7 +183,9 @@ def _fetch_article(url: str, pub_date: datetime, client: httpx.Client) -> Option
         logger.debug("Article fetch %s: %s", url, exc)
         return None
 
-    text = trafilatura.extract(html, include_comments=False, include_tables=False) or ""
+    # Shared extraction call (retro#1119); the fetch keeps this lane's client, its
+    # browser headers and 20 s timeout.
+    text = extract_article_text(html) or ""
     title = ""
     author = "Unknown"
     if text:

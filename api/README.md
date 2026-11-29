@@ -44,7 +44,9 @@ raw `httpx` client. Use `tm.net_guard.safe_get`, which rejects
 non-http(s) schemes and hosts that resolve to private/loopback/link-local
 addresses (including the cloud metadata IP `169.254.169.254`) and re-validates
 every redirect hop — a validated public host can still 30x-redirect to an
-internal one. This is what backs the public `/fetch-url` proxy.
+internal one. Called without a client it opens a `GuardedClient`, whose
+connections go to the address that passed the check, and it refuses a body over
+10 MiB decoded (`max_bytes`). This is what backs the public `/fetch-url` proxy.
 
 ## Run locally
 

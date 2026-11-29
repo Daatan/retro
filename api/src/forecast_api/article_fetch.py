@@ -2,9 +2,10 @@
 
 Single implementation behind both the REST `/fetch-url` route (main.py) and the
 MCP `fetch_article` tool (mcp_server.py) so the SSRF-sensitive path exists once.
-Fetches through tm.net_guard.safe_get (validates the host it actually connects to
-and re-checks every redirect hop) rather than trafilatura.fetch_url, which
-re-resolves the host independently and leaves a DNS-rebinding (TOCTOU) window.
+Fetches through tm.net_guard.safe_get (connects to the address that passed the
+public-address check, re-checks every redirect hop, caps the body at
+net_guard.MAX_BODY_BYTES) rather than trafilatura.fetch_url, which resolves the
+host on its own.
 """
 
 import asyncio

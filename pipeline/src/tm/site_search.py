@@ -25,7 +25,6 @@ from pathlib import Path
 from typing import List, Optional
 from urllib.parse import quote_plus
 
-import httpx
 from bs4 import BeautifulSoup
 from rich.console import Console
 from rich.progress import Progress, SpinnerColumn, TextColumn, BarColumn, MofNCompleteColumn
@@ -44,12 +43,12 @@ MVP_EVENTS = [
 ]
 
 from .article_text import BROWSER_HEADERS, extract_article_body
-from .net_guard import safe_get_async
+from .net_guard import GuardedAsyncClient, safe_get_async
 
 
 async def _get(url: str, timeout: int = 20) -> Optional[BeautifulSoup]:
     try:
-        async with httpx.AsyncClient(
+        async with GuardedAsyncClient(
             headers=BROWSER_HEADERS, timeout=timeout, follow_redirects=True
         ) as client:
             r = await safe_get_async(client, url)

@@ -40,7 +40,7 @@ async def test_fetch_wayback_follows_safe_response():
 async def test_search_wayback_cdx_rejects_redirect_to_private_ip(monkeypatch):
     import tm.gnews_ingest as gi_mod
 
-    monkeypatch.setattr(gi_mod.httpx, "AsyncClient",
+    monkeypatch.setattr(gi_mod, "GuardedAsyncClient",
                          lambda *a, **kw: httpx.AsyncClient(transport=_redirect_to_private_ip_transport()))
 
     result = await search_wayback_cdx(

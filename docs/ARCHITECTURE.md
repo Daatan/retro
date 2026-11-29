@@ -40,7 +40,7 @@ retro/
 │   │   ├── config.py            # Settings (models, API keys via .env)
 │   │   ├── models.py            # Pydantic models (Prediction, ExtractionOutput, CellSignal, etc.)
 │   │   ├── progress.py          # progress.json read/write helpers + rich terminal visualizer
-│   │   ├── net_guard.py         # SSRF guard: safe_get/safe_get_async/is_safe_url, re-checks redirect hops
+│   │   ├── net_guard.py         # SSRF guard: safe_get/safe_get_async/is_safe_url + Guarded(Async)Client (dial the checked address), re-checks redirect hops, 10 MiB body cap
 │   │   │
 │   │   ├── # --- Ingest ---
 │   │   ├── gnews_ingest.py      # GNews RSS → URL resolution → trafilatura + Wayback fallback

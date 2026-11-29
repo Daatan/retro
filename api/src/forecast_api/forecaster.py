@@ -8,6 +8,7 @@ Flow:
   4. Aggregate: weighted mean stance + 95% CI → return ForecastResponse
 """
 import asyncio
+import enum
 import hashlib
 import json
 import logging
@@ -206,6 +207,7 @@ from .models import (
     Voice,
 )
 from .config import settings
+from .settings_groups import grouped
 from .resolution_scorer import archetype_base_rate
 from .extraction_memo_store import ExtractionMemoStore
 from .jev_value_store import get_max_noul, put_max_noul
@@ -897,6 +899,93 @@ def _event_ids(keys: list[Optional[str]]) -> Optional[tuple[int, ...]]:
     """
     ids, _stats = cluster_by_event_key(keys)
     return ids
+
+
+class _OmitToday(enum.Enum):
+    """Marker for `build_pool_kwargs(today=...)`: leave `today` out of the kwargs."""
+
+    TOKEN = "omit"
+
+
+OMIT_TODAY = _OmitToday.TOKEN
+
+
+def build_pool_kwargs(
+    rows: Sequence[Any],
+    *,
+    question_hash: str,
+    claim_direction: Optional[str],
+    claim_deadline: Optional[str],
+    claim_created_at: Optional[str],
+    claim_archetype: Optional[str],
+    today: Optional[str] | Literal[_OmitToday.TOKEN],
+    settlement_event_dates: Sequence[Optional[str]],
+    published_dates: Sequence[Optional[str]],
+    valve_weights: Sequence[float],
+    age_adjusted_weights: Sequence[float],
+    source_ids: Sequence[Optional[str]],
+) -> dict[str, Any]:
+    """The keyword arguments `aggregate_pool` gets, for live `/forecast` and recompute
+    `/pool/aggregate` alike (retro#1120). A recompute reproduces a live number only if both
+    paths pool with the same arguments; this is the one place they are built.
+
+    `rows` are the pool's rows in the order of the per-row arrays: live `SourceSignal`s or
+    recompute `PoolSourceInput`s. `_cluster_text_of` and `_event_key_of` read either, and must
+    (retro#404). Building `cluster_ids` logs one `event=evidence_clusters` line, tagged with
+    `question_hash`.
+
+    The paths still differ in one argument, on purpose: live passes `today=req.as_of`
+    (retro#1077, `None` = wall clock), and recompute has no `as_of` and passes `OMIT_TODAY`,
+    which leaves `today` out so `aggregate_pool` keeps its default (`None`).
+    `tests/test_pool_kwargs_parity.py` pins the result for both paths.
+    """
+    grouped_settings = grouped(settings)
+    evidence, settlement = grouped_settings.evidence, grouped_settings.settlement
+    # Computed once and reused for both the Jaccard side-by-side logging
+    # (`_cluster_ids`) and the live retro#780 discount (`_event_ids`) — the two
+    # must see IDENTICAL per-row keys, or the log line would describe a
+    # different pool than the one actually collapsed.
+    event_keys = [_event_key_of(s) for s in rows]
+    kwargs: dict[str, Any] = dict(
+        relevance_weight_floor=evidence.relevance_weight_floor,
+        decisiveness_floor=evidence.decisiveness_floor,
+        thin_evidence_ci_inflation=evidence.thin_evidence_ci_inflation,
+        defer_on_thin_evidence=evidence.defer_on_thin_evidence,
+        settlement_min_sources=settlement.settlement_min_sources,
+        settlement_stance=settlement.settlement_stance,
+        logit_clamp=evidence.logit_clamp,
+        pool_dispersion_floor=evidence.pool_dispersion_floor,
+        claim_direction=claim_direction,
+        claim_deadline=claim_deadline,
+        settlement_event_dates=settlement_event_dates,
+        published_dates=published_dates,
+        claim_created_at=claim_created_at,
+        claim_archetype=claim_archetype,
+        # retro#356 shadow hazard — reporting-only, gated off by default.
+        hazard_shadow_base_rate=_hazard_shadow_base_rate(),
+        hazard_shadow_half_life_fraction=evidence.hazard_shadow_half_life_fraction,
+        settlement_revalidate=settlement.settlement_revalidate,
+        settlement_post_deadline_grace_days=settlement.settlement_post_deadline_grace_days,
+        settlement_quality_floor=settlement.settlement_quality_floor,
+        # Same clusterer, same text derivation on both paths — they must never disagree,
+        # or a recompute would re-weight rows /forecast already weighted (retro#355).
+        cluster_ids=_cluster_ids([_cluster_text_of(s) for s in rows], event_keys, question_hash),
+        cluster_downweight_exponent=evidence.cluster_downweight_exponent,
+        event_key_ids=_event_ids(event_keys),
+        event_key_dependence_collapse=evidence.event_key_dependence_collapse,
+        valve_weights=valve_weights,
+        age_adjusted_weights=age_adjusted_weights,
+        source_ids=source_ids,
+        max_source_share=evidence.max_source_share,
+        harmonic_source_discount=evidence.harmonic_source_discount,
+        source_strata_map=_SOURCE_STRATA,
+        min_stratum_share=evidence.min_stratum_share,
+        source_lineage_stratum_balance=evidence.source_lineage_stratum_balance,
+        evidence_window_lookback_days=evidence.evidence_window_lookback_days,
+    )
+    if today is not OMIT_TODAY:
+        kwargs["today"] = today
+    return kwargs
 
 
 def _settlement_votes(
@@ -3019,52 +3108,21 @@ async def _run_forecast_inner(
     # CI widening, and the settlement override — all delegated to
     # aggregate_pool() (see aggregation.py) so a future recompute over an
     # accumulated evidence pool can never silently drift from what a fresh
-    # run produces here.
-    #
-    # Computed once and reused for both the Jaccard side-by-side logging
-    # (`_cluster_ids`) and the live retro#780 discount (`_event_ids`) below
-    # — the two must see IDENTICAL per-row keys, or the log line would
-    # describe a different pool than the one actually collapsed.
-    _pool_event_keys = [_event_key_of(s) for s in source_signals]
-    _pool_kwargs: dict[str, Any] = dict(
-        relevance_weight_floor=settings.relevance_weight_floor,
-        decisiveness_floor=settings.decisiveness_floor,
-        thin_evidence_ci_inflation=settings.thin_evidence_ci_inflation,
-        defer_on_thin_evidence=settings.defer_on_thin_evidence,
-        settlement_min_sources=settings.settlement_min_sources,
-        settlement_stance=settings.settlement_stance,
-        logit_clamp=settings.logit_clamp,
-        pool_dispersion_floor=settings.pool_dispersion_floor,
+    # run produces here. The kwargs come from build_pool_kwargs(), shared with
+    # run_pool_aggregate (retro#1120).
+    _pool_kwargs = build_pool_kwargs(
+        source_signals,
+        question_hash=_question_hash(req.question),
         claim_direction=req.claim_direction,
         claim_deadline=req.claim_deadline,
-        settlement_event_dates=all_settlement_dates,
-        published_dates=all_published_dates,
         claim_created_at=req.claim_created_at,
         claim_archetype=req.claim_archetype,
         today=req.as_of,  # retro#1077 — None on live requests = wall clock
-        # retro#356 shadow hazard — reporting-only, gated off by default.
-        hazard_shadow_base_rate=_hazard_shadow_base_rate(),
-        hazard_shadow_half_life_fraction=settings.hazard_shadow_half_life_fraction,
-        settlement_revalidate=settings.settlement_revalidate,
-        settlement_post_deadline_grace_days=settings.settlement_post_deadline_grace_days,
-        settlement_quality_floor=settings.settlement_quality_floor,
-        cluster_ids=_cluster_ids(
-            [_cluster_text_of(s) for s in source_signals],
-            _pool_event_keys,
-            _question_hash(req.question),
-        ),
-        cluster_downweight_exponent=settings.cluster_downweight_exponent,
-        event_key_ids=_event_ids(_pool_event_keys),
-        event_key_dependence_collapse=settings.event_key_dependence_collapse,
+        settlement_event_dates=all_settlement_dates,
+        published_dates=all_published_dates,
         valve_weights=all_valve_weights,
         age_adjusted_weights=all_age_adjusted_weights,
         source_ids=all_source_ids,
-        max_source_share=settings.max_source_share,
-        harmonic_source_discount=settings.harmonic_source_discount,
-        source_strata_map=_SOURCE_STRATA,
-        min_stratum_share=settings.min_stratum_share,
-        source_lineage_stratum_balance=settings.source_lineage_stratum_balance,
-        evidence_window_lookback_days=settings.evidence_window_lookback_days,
     )
     # F12 residual instrumentation (retro#449 Stage A): every settlement-voting
     # row, unconditionally — mirroring event=evidence_clusters (retro#412),
@@ -3555,52 +3613,24 @@ async def run_pool_aggregate(req: PoolAggregateRequest) -> PoolAggregateResponse
         published_dates.append(s.published_date)
         source_ids.append(s.source_id)
 
-    # Computed once and reused for both the Jaccard side-by-side logging
-    # (`_cluster_ids`) and the live retro#780 discount (`_event_ids`) below —
-    # same reasoning as the live /forecast path above.
-    _pool_event_keys = [_event_key_of(s) for s in sources]
-    _pool_kwargs: dict[str, Any] = dict(
-        relevance_weight_floor=settings.relevance_weight_floor,
-        decisiveness_floor=settings.decisiveness_floor,
-        thin_evidence_ci_inflation=settings.thin_evidence_ci_inflation,
-        defer_on_thin_evidence=settings.defer_on_thin_evidence,
-        settlement_min_sources=settings.settlement_min_sources,
-        settlement_stance=settings.settlement_stance,
-        logit_clamp=settings.logit_clamp,
-        pool_dispersion_floor=settings.pool_dispersion_floor,
+    # Same builder as the live /forecast path above (retro#1120). Clustering here is
+    # the first estimator use of claims_detail, which the whitelist comment above
+    # reserved for exactly that (retro#355).
+    _pool_kwargs = build_pool_kwargs(
+        sources,
+        question_hash=_question_hash(req.question or ""),
         claim_direction=req.claim_direction,
         claim_deadline=req.claim_deadline,
-        settlement_event_dates=settlement_dates,
-        published_dates=published_dates,
         claim_created_at=req.claim_created_at,
         claim_archetype=req.claim_archetype,
-        # retro#356 shadow hazard — reporting-only, gated off by default.
-        hazard_shadow_base_rate=_hazard_shadow_base_rate(),
-        hazard_shadow_half_life_fraction=settings.hazard_shadow_half_life_fraction,
-        settlement_revalidate=settings.settlement_revalidate,
-        settlement_post_deadline_grace_days=settings.settlement_post_deadline_grace_days,
-        settlement_quality_floor=settings.settlement_quality_floor,
-        # Same clusterer, same text derivation as the live path above — the two must
-        # never disagree, or a recompute would re-weight rows /forecast already weighted.
-        # This is the first estimator use of claims_detail, which run_pool_aggregate's
-        # whitelist comment reserved for exactly this issue (retro#355).
-        cluster_ids=_cluster_ids(
-            [_cluster_text_of(s) for s in sources],
-            _pool_event_keys,
-            _question_hash(req.question or ""),
-        ),
-        cluster_downweight_exponent=settings.cluster_downweight_exponent,
-        event_key_ids=_event_ids(_pool_event_keys),
-        event_key_dependence_collapse=settings.event_key_dependence_collapse,
+        # PoolAggregateRequest has no as_of: this path has never passed `today`,
+        # so aggregate_pool keeps its default (None = wall clock).
+        today=OMIT_TODAY,
+        settlement_event_dates=settlement_dates,
+        published_dates=published_dates,
         valve_weights=valve_weights,
         age_adjusted_weights=age_adjusted_weights,
         source_ids=source_ids,
-        max_source_share=settings.max_source_share,
-        harmonic_source_discount=settings.harmonic_source_discount,
-        source_strata_map=_SOURCE_STRATA,
-        min_stratum_share=settings.min_stratum_share,
-        source_lineage_stratum_balance=settings.source_lineage_stratum_balance,
-        evidence_window_lookback_days=settings.evidence_window_lookback_days,
     )
     # F12 residual instrumentation (retro#449 Stage A) — same event as the
     # live path above, recompute-path twin.

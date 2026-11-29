@@ -79,6 +79,20 @@ class SettingsGroup:
 class GroupedSettings:
     __slots__ = tuple(GROUPS)
 
+    # For type checkers only: __init__ sets one view per name in GROUPS, and
+    # tests/test_settings_groups.py pins the two lists equal (retro#1120).
+    auth: SettingsGroup
+    jev: SettingsGroup
+    settlement: SettingsGroup
+    resolution: SettingsGroup
+    subject: SettingsGroup
+    evidence: SettingsGroup
+    extraction: SettingsGroup
+    caches: SettingsGroup
+    bots: SettingsGroup
+    search: SettingsGroup
+    core: SettingsGroup
+
     def __init__(self, source: ApiSettings) -> None:
         for group, fields in group_fields().items():
             object.__setattr__(self, group, SettingsGroup(group, {f: getattr(source, f) for f in fields}))

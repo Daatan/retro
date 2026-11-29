@@ -20,6 +20,7 @@ version heading — see `docs/ORACLE_DEPLOY.md` § Cutting a release.
 ## [Unreleased]
 
 ### Fixed
+- `api/` and `pipeline/` declare `requires-python = ">=3.12"` (was `>=3.11.5`), matching what runs them: every venv on the Oracul box is Python 3.12.3 and CI runs 3.14 (retro#1104). `tm/render_atlas.py` has used a PEP 701 f-string (3.12+) since retro#444, so under 3.11 it did not parse and two pipeline test modules failed to collect. The lockfiles only drop their cp311 wheels (no version changes), and the local-dev `pipeline/Dockerfile` moves to `python:3.12-slim`. A new `ruff-lint` step byte-compiles `api/` and `pipeline/` with the floor interpreter, so syntax newer than the floor now fails CI. No runtime change on the box.
 - The 429 body names the limit that actually tripped (e.g. `Rate limit exceeded — max 30 per 1 minute`) instead of `max 10 requests/minute` on every route; per-route limits range from 5 to 120/min, so callers throttled to the wrong number (`/llm` is 30/min) (retro#1109). Status code, CORS headers and the limits themselves are unchanged.
 
 ### Added

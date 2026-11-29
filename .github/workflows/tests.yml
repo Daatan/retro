@@ -177,6 +177,22 @@ jobs:
       - name: ruff check
         run: uvx ruff@0.8.6 check api pipeline
 
+      # Every other job runs on the runner's Python (3.14), newer than the Oracul box's 3.12.3,
+      # so syntax newer than `requires-python` passes CI and only fails on the floor version
+      # (retro#1104: a PEP 701 f-string sat under a 3.11 floor for months). Byte-compile api/
+      # and pipeline/ with the floor interpreter itself; `ast.parse(feature_version=)` misses
+      # PEP 701. The floor is read from pipeline/pyproject.toml; api/ (which path-depends on
+      # pipeline/) and the pipeline Dockerfile must declare the same one.
+      - name: api/ and pipeline/ compile on the declared Python floor
+        run: |
+          floor() { sed -nE 's/^requires-python = ">=([0-9]+\.[0-9]+)[^"]*"$/\1/p' "$1"; }
+          FLOOR=$(floor pipeline/pyproject.toml)
+          [[ -n "$FLOOR" ]] || { echo "::error::no requires-python floor in pipeline/pyproject.toml"; exit 1; }
+          [[ "$(floor api/pyproject.toml)" == "$FLOOR" ]] || { echo "::error::api/ and pipeline/ declare different requires-python floors"; exit 1; }
+          grep -qx "FROM python:${FLOOR}-slim" pipeline/Dockerfile || { echo "::error::pipeline/Dockerfile is not on python:${FLOOR}-slim"; exit 1; }
+          echo "requires-python floor: $FLOOR"
+          uv run --no-project --python "$FLOOR" python -m compileall -q -x '/\.venv/' api pipeline
+
   mypy:
     # Blocking (retro#977): type-check api/ and pipeline/ with the [tool.mypy] config in each
     # pyproject.toml. Modules that had errors when the gate landed are listed there with

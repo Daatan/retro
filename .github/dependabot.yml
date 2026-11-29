@@ -38,7 +38,7 @@ updates:
           - "minor"
           - "patch"
 
-  # python:3.11-slim is a floating tag; a 3.x bump is a deliberate runtime
+  # python:3.12-slim is a floating tag; a 3.x bump is a deliberate runtime
   # upgrade, so only patch-level/digest updates are proposed.
   - package-ecosystem: "docker"
     directory: "/pipeline"

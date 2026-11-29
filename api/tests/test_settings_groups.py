@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from forecast_api.config import ApiSettings
-from forecast_api.settings_groups import GROUPS, group_fields, group_of, grouped
+from forecast_api.settings_groups import GROUPS, GroupedSettings, group_fields, group_of, grouped
 
 SNAPSHOT = Path(__file__).parent / "fixtures" / "api_settings_fields.json"
 
@@ -52,3 +52,8 @@ def test_view_is_read_only_and_rejects_unknown_fields(monkeypatch):
         _ = g.jev.not_a_field
     assert set(GROUPS) == set(group_fields())
     assert group_of("jev_gate_enabled") == "jev" and group_of("something_new") == "core"
+
+
+def test_typed_attributes_match_the_groups():
+    """GroupedSettings declares each group for mypy; a group added to GROUP_RULES needs its line."""
+    assert tuple(GroupedSettings.__annotations__) == GROUPS

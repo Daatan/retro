@@ -1,0 +1,205 @@
+{
+  "live": {
+    "args": {
+      "relevances": [
+        0.8,
+        0.8,
+        0.8,
+        0.8
+      ],
+      "settled_flags": [
+        true,
+        true,
+        true,
+        false
+      ],
+      "stances": [
+        1.0,
+        1.0,
+        1.0,
+        -0.20000000000000004
+      ],
+      "weights": [
+        0.5250146278448883,
+        0.5250146278448883,
+        0.5250146278448883,
+        0.25841283698541234
+      ]
+    },
+    "kwargs": {
+      "age_adjusted_weights": [
+        0.64,
+        0.64,
+        0.64,
+        0.384
+      ],
+      "claim_archetype": "scheduled",
+      "claim_created_at": "2026-07-01",
+      "claim_deadline": "2026-12-31",
+      "claim_direction": "arrival",
+      "cluster_downweight_exponent": 0.29,
+      "cluster_ids": {
+        "tuple": [
+          0,
+          1,
+          2,
+          3
+        ]
+      },
+      "decisiveness_floor": 0.437,
+      "defer_on_thin_evidence": true,
+      "event_key_dependence_collapse": false,
+      "event_key_ids": {
+        "tuple": [
+          0,
+          1,
+          2,
+          3
+        ]
+      },
+      "evidence_window_lookback_days": 45,
+      "harmonic_source_discount": true,
+      "hazard_shadow_base_rate": 0.137,
+      "hazard_shadow_half_life_fraction": 0.37,
+      "logit_clamp": 0.017,
+      "max_source_share": 0.83,
+      "min_stratum_share": 0.07,
+      "pool_dispersion_floor": 0.061,
+      "published_dates": [
+        "2026-07-30",
+        "2026-07-30",
+        "2026-07-30",
+        "2026-07-28"
+      ],
+      "relevance_weight_floor": 0.031,
+      "settlement_event_dates": [
+        "2026-07-29",
+        "2026-07-29",
+        "2026-07-29",
+        null
+      ],
+      "settlement_min_sources": 3,
+      "settlement_post_deadline_grace_days": 9,
+      "settlement_quality_floor": 0.13,
+      "settlement_revalidate": false,
+      "settlement_stance": 0.91,
+      "source_ids": [
+        "oscar.example.test",
+        "papa.example.test",
+        "quebec.example.test",
+        "juliet.example.test"
+      ],
+      "source_lineage_stratum_balance": true,
+      "source_strata_map": "<forecaster._SOURCE_STRATA>",
+      "thin_evidence_ci_inflation": 0.523,
+      "today": null,
+      "valve_weights": [
+        0.5250146278448883,
+        0.5250146278448883,
+        0.5250146278448883,
+        0.25841283698541234
+      ]
+    }
+  },
+  "recompute": {
+    "args": {
+      "relevances": [
+        0.8,
+        0.8,
+        0.8,
+        0.8
+      ],
+      "settled_flags": [
+        true,
+        true,
+        true,
+        false
+      ],
+      "stances": [
+        1.0,
+        1.0,
+        1.0,
+        -0.2
+      ],
+      "weights": [
+        0.5250146278448883,
+        0.5250146278448883,
+        0.5250146278448883,
+        0.25841283698541234
+      ]
+    },
+    "kwargs": {
+      "age_adjusted_weights": [
+        0.64,
+        0.64,
+        0.64,
+        0.384
+      ],
+      "claim_archetype": "scheduled",
+      "claim_created_at": "2026-07-01",
+      "claim_deadline": "2026-12-31",
+      "claim_direction": "arrival",
+      "cluster_downweight_exponent": 0.29,
+      "cluster_ids": {
+        "tuple": [
+          0,
+          1,
+          2,
+          3
+        ]
+      },
+      "decisiveness_floor": 0.437,
+      "defer_on_thin_evidence": true,
+      "event_key_dependence_collapse": false,
+      "event_key_ids": {
+        "tuple": [
+          0,
+          1,
+          2,
+          3
+        ]
+      },
+      "evidence_window_lookback_days": 45,
+      "harmonic_source_discount": true,
+      "hazard_shadow_base_rate": 0.137,
+      "hazard_shadow_half_life_fraction": 0.37,
+      "logit_clamp": 0.017,
+      "max_source_share": 0.83,
+      "min_stratum_share": 0.07,
+      "pool_dispersion_floor": 0.061,
+      "published_dates": [
+        "2026-07-30",
+        "2026-07-30",
+        "2026-07-30",
+        "2026-07-28"
+      ],
+      "relevance_weight_floor": 0.031,
+      "settlement_event_dates": [
+        "2026-07-29",
+        "2026-07-29",
+        "2026-07-29",
+        null
+      ],
+      "settlement_min_sources": 3,
+      "settlement_post_deadline_grace_days": 9,
+      "settlement_quality_floor": 0.13,
+      "settlement_revalidate": false,
+      "settlement_stance": 0.91,
+      "source_ids": [
+        "oscar.example.test",
+        "papa.example.test",
+        "quebec.example.test",
+        "juliet.example.test"
+      ],
+      "source_lineage_stratum_balance": true,
+      "source_strata_map": "<forecaster._SOURCE_STRATA>",
+      "thin_evidence_ci_inflation": 0.523,
+      "valve_weights": [
+        0.5250146278448883,
+        0.5250146278448883,
+        0.5250146278448883,
+        0.25841283698541234
+      ]
+    }
+  }
+}

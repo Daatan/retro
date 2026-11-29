@@ -46,7 +46,7 @@ MVP_EVENTS = [
 
 
 from .utils import _is_ascii, existing_articles, save_article
-from .net_guard import safe_get_async
+from .net_guard import GuardedAsyncClient, safe_get_async
 from .article_text import extract_article_body
 
 
@@ -137,7 +137,7 @@ async def _gdelt_query(
 
 async def _fetch_text(url: str) -> str:
     try:
-        async with httpx.AsyncClient(
+        async with GuardedAsyncClient(
             timeout=20,
             headers={"User-Agent": "Mozilla/5.0 (compatible; TruthMachine/1.0)"},
             follow_redirects=True,

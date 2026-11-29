@@ -62,6 +62,14 @@ host can still 30x-redirect to an internal one. URLs here come from third-party
 search results, GDELT/GNews JSON, and scraped result pages, so they are all
 attacker-influenceable; treat a raw client as an SSRF hole.
 
+Give `safe_get` / `safe_get_async` a `tm.net_guard.GuardedClient` /
+`GuardedAsyncClient` (drop-in `httpx` clients; `safe_get` opens one itself when
+given no client). Their transport resolves the host once per connection, checks
+every address, and dials a checked one, while TLS and the `Host` header keep the
+URL's hostname. Both wrappers read the body themselves and raise
+`ResponseTooLargeError` (an `httpx.HTTPError`) past `max_bytes` decoded bytes,
+10 MiB by default.
+
 ## Setup
 
 ```bash

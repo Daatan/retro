@@ -32,7 +32,7 @@ from .article_text import BROWSER_HEADERS, extract_article_body
 from .models import CellStatus
 from .progress import load_state
 from .utils import existing_articles, save_article, KNOWN_SOURCE_IDS
-from .net_guard import safe_get
+from .net_guard import GuardedClient, safe_get
 
 console = Console()
 logger = logging.getLogger(__name__)
@@ -238,7 +238,7 @@ class SitemapCrawler:
             f" [{date_from.date()} → {date_to.date()}]"
         )
 
-        with httpx.Client(headers=BROWSER_HEADERS, follow_redirects=True) as client:
+        with GuardedClient(headers=BROWSER_HEADERS, follow_redirects=True) as client:
             sitemap_urls = _find_sitemaps(domain, client)
             candidates: list[tuple[str, datetime]] = []
             seen_urls: set[str] = set()
@@ -262,7 +262,7 @@ class SitemapCrawler:
         saved = 0
         start_idx = len(existing_articles(cell_dir))
 
-        with httpx.Client(headers=BROWSER_HEADERS, follow_redirects=True) as client:
+        with GuardedClient(headers=BROWSER_HEADERS, follow_redirects=True) as client:
             for url, pub_date in candidates:
                 if saved >= _MAX_ARTICLES_PER_CELL:
                     break

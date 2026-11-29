@@ -17,7 +17,7 @@ from .runner import run_article, ArticleInput, PipelineResult
 from .progress import update_cell, load_state
 from .utils import KNOWN_SOURCE_IDS, predates_outcome
 from .gnews_ingest import _is_stub_page
-from .net_guard import safe_get_async
+from .net_guard import GuardedAsyncClient, safe_get_async
 from .crawler import _source_domain
 from .build_info import git_sha, oracle_version
 import httpx
@@ -125,7 +125,7 @@ class Orchestrator:
     async def get_full_text(self, url: str) -> str:
         console.print(f"    [dim]Scraping full text from: {url}[/dim]")
         try:
-            async with httpx.AsyncClient(timeout=15.0) as client:
+            async with GuardedAsyncClient(timeout=15.0) as client:
                 response = await safe_get_async(client, url)
                 if response.status_code == 200:
                     soup = BeautifulSoup(response.text, "html.parser")

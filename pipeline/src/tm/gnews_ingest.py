@@ -53,7 +53,7 @@ from .models import CellStatus
 from .progress import load_state, update_cell
 from .web_search import search_articles as _web_search
 from .article_text import BROWSER_HEADERS, extract_article_body
-from .net_guard import safe_get, safe_get_async
+from .net_guard import GuardedAsyncClient, safe_get, safe_get_async
 from .utils import cell_marked_empty, existing_articles, mark_cell_empty, save_article
 
 console = Console()
@@ -610,7 +610,7 @@ async def search_gdelt(
 
     console.print(f"    [dim]GDELT: {len(articles_meta)} candidates[/dim]")
     results: List[Dict] = []
-    async with httpx.AsyncClient(headers=HEADERS, timeout=25, follow_redirects=True) as client:
+    async with GuardedAsyncClient(headers=HEADERS, timeout=25, follow_redirects=True) as client:
         for item in articles_meta:
             if len(results) >= max_results:
                 break
@@ -679,7 +679,7 @@ async def search_wayback_cdx(
     ]
 
     try:
-        async with httpx.AsyncClient(timeout=8) as client:
+        async with GuardedAsyncClient(timeout=8) as client:
             r = await safe_get_async(client, CDX_API, params=params)
         if r.status_code != 200:
             console.print(f"    [dim red]CDX error: HTTP {r.status_code}[/dim red]")
@@ -762,7 +762,7 @@ async def fetch_article_text(url: str) -> str:
        (paywall/block) → try Wayback Machine cached copy
     """
     try:
-        async with httpx.AsyncClient(
+        async with GuardedAsyncClient(
             headers=HEADERS, timeout=25, follow_redirects=True
         ) as client:
             r = await safe_get_async(client, url)

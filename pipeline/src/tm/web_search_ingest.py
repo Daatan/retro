@@ -23,7 +23,6 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import List, Optional, Tuple
 
-import httpx
 from bs4 import BeautifulSoup
 from rich.console import Console
 from rich.progress import Progress, SpinnerColumn, TextColumn, BarColumn, MofNCompleteColumn
@@ -282,14 +281,14 @@ DUEL_EVENTS = [
 
 from .utils import _is_ascii, cell_marked_empty, existing_articles, mark_cell_empty, save_article
 from .article_text import BROWSER_HEADERS, extract_article_body
-from .net_guard import safe_get_async
+from .net_guard import GuardedAsyncClient, safe_get_async
 
 
 
 async def _fetch_text(url: str) -> Tuple[str, Optional[str]]:
     """Return (visible_text, html_publish_date_or_None) for the page."""
     try:
-        async with httpx.AsyncClient(headers=BROWSER_HEADERS, timeout=25, follow_redirects=True) as c:
+        async with GuardedAsyncClient(headers=BROWSER_HEADERS, timeout=25, follow_redirects=True) as c:
             r = await safe_get_async(c, url)
             if r.status_code != 200:
                 return "", None

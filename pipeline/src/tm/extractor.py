@@ -2802,7 +2802,8 @@ def audit_scheduled_deadline_unconfirmed(
         and article is not None
         and article >= deadline
     )
-    if not eligible_run:
+    # The None checks repeat what eligible_run already implies; they narrow for mypy.
+    if not eligible_run or deadline is None or article is None:
         logger.info(
             "event=scheduled_deadline_unconfirmed_shadow claim_archetype=%s "
             "claim_deadline=%s eligible=0 fired=0 n=%d",

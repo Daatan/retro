@@ -83,7 +83,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field, fields as _dataclass_fields, replace
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import List, Optional
+from typing import Any, List, Optional
 from urllib.parse import urlencode
 
 import httpx
@@ -209,10 +209,10 @@ _log_unresolved_secrets()
 _KEY_LOADED_AT: float = time.time()
 
 # Cached BigQuery client — created lazily on first use, invalidated on key refresh.
-_BQ_CLIENT: Optional[object] = None
+_BQ_CLIENT: Optional[Any] = None
 
 
-def _get_bq_client() -> object:
+def _get_bq_client() -> Any:
     """Return a cached BigQuery client, creating it from GCP_SA_KEY_JSON if needed."""
     global _BQ_CLIENT
     if _BQ_CLIENT is not None:

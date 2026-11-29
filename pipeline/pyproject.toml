@@ -15,8 +15,6 @@ dependencies = [
     "httpx>=0.27.0",
     "rich>=13.0.0",
     "python-dotenv>=1.0.0",
-    "apscheduler>=3.10.0",
-    "lightgbm>=4.0.0",
     "numpy>=1.26.0",
     "beautifulsoup4>=4.14.3",
     "ddgs>=9.0.0",
@@ -27,6 +25,12 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# Offline only: tm/backtest.py's LightGBM leave-one-out path (retro#1116). Nothing the
+# API, the batch loop or a timer runs imports lightgbm; backtest.py falls back to the
+# weighted average without it. `uv sync --extra backtest` in pipeline/ to use it.
+backtest = [
+    "lightgbm>=4.0.0",
+]
 dev = [
     "pytest>=8.0.0",
     "pytest-asyncio>=0.23.0",

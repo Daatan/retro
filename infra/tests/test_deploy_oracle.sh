@@ -104,6 +104,7 @@ run_deploy() {  # per-run logs: out.log, probe_argv.log, probe_stdin.log, sleep.
 }
 probes()  { lines "$W/probe_argv.log"; }
 built()   { sed -n 's/.*"git_sha":"\([0-9a-f]*\)".*/\1/p' "$API/api/src/forecast_api/_build_info.json"; }
+build_no(){ sed -n 's/.*"build":\([0-9]*\).*/\1/p' "$API/api/src/forecast_api/_build_info.json"; }
 head_of() { git -C "$API" rev-parse HEAD; }
 marker()  { cat "$API/.deployed_sha" 2>/dev/null || echo none; }
 lines()   { wc -l < "$1"; }
@@ -111,12 +112,15 @@ lines()   { wc -l < "$1"; }
 echo "== deploy_oracle.sh =="
 
 # --- 1. A normal deploy syncs, reloads and records the commit ----------------
-C2=$(commit 2)
+# A committer date with a non-UTC offset: the build number is that instant in UTC
+# (retro#1116), the same value tm.build_info.build_from_commit_time gives.
+C2=$(GIT_COMMITTER_DATE="2026-11-29T16:56:09+02:00" commit 2)
 run_deploy; rc=$?
 check "first deploy exits 0"                        "[[ $rc -eq 0 ]]"
 check "first deploy records the deployed commit"    "[[ \$(marker) == '$C2' ]]"
 check "first deploy syncs at the new commit"        "grep -q '^sync $C2' '$W/uv.log'"
 check "first deploy reloads the service"            "grep -q '^reload-or-restart oracle-api' '$W/systemctl.log'"
+check "build number is the commit's UTC committer time" "[[ \$(build_no) == 20261129145609 ]]"
 
 # --- 2. Re-running with nothing new does nothing -----------------------------
 uv_before=$(lines "$W/uv.log"); sc_before=$(lines "$W/systemctl.log")

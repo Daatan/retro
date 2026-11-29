@@ -35,8 +35,6 @@ pipeline/
     sync_atlas.py          # Parses event table and syncs atlas entry JSON files
 
     # One-off scripts
-    init_db.py             # Initialize SQLite DB for progress tracking
-    migrate_cell_signals.py  # One-time: compute cell_signal.json from existing vault data
     create_real_samples.py   # Create real sample data for testing
     create_sample_data.py    # Create synthetic sample data for testing
 
@@ -141,7 +139,8 @@ The `published_at` date must fall within the prediction window (3–30 days befo
 
 ## Running the backtest
 
-After the orchestrator has populated `data/atlas/`, run:
+After the orchestrator has populated `data/atlas/`, run (LightGBM is an optional extra,
+`uv sync --extra backtest`; without it the weighted average runs):
 
 ```bash
 # Specific events

@@ -13,6 +13,10 @@ order — first hit wins for the commit fields:
 The semver always comes from the installed package metadata (single source =
 pyproject ``[project].version``); ``source`` records which tier supplied the
 commit info, for debugging "why does it say unknown".
+
+The build number is the commit's committer time, UTC, as the integer
+YYYYMMDDHHMMSS (retro#1116; it was the commit count). ``tm.build_info`` holds the
+one definition; the deploy script mirrors it.
 """
 from __future__ import annotations
 
@@ -23,6 +27,8 @@ from functools import lru_cache
 from importlib.metadata import PackageNotFoundError, version as _pkg_version
 from pathlib import Path
 from typing import Literal, Optional
+
+from tm.build_info import BUILD_GIT_ARGS, build_from_commit_time
 
 from .models import Provenance, ProvenanceModels, ProvenanceOracle
 
@@ -71,7 +77,7 @@ def _from_git() -> dict | None:
     if not sha:
         return None
     return {"git_sha": sha, "git_branch": _git("rev-parse", "--abbrev-ref", "HEAD"),
-            "built_at": None, "build": _coerce_build(_git("rev-list", "--count", "HEAD")),
+            "built_at": None, "build": build_from_commit_time(_git(*BUILD_GIT_ARGS)),
             "source": "git"}
 
 
@@ -90,9 +96,9 @@ def build_info() -> dict:
     Return {version, base_version, build, git_sha, git_branch, built_at, source}.
 
     ``base_version`` is the human-set semver from pyproject; ``build`` is the
-    auto-incrementing commit count; ``version`` composes them as
-    ``"{base}+build.{n}"`` (PEP 440 local version) when a build number is known,
-    else just the base. Never raises.
+    commit's committer time as YYYYMMDDHHMMSS (UTC; monotonic along main);
+    ``version`` composes them as ``"{base}+build.{n}"`` (PEP 440 local version)
+    when a build number is known, else just the base. Never raises.
     """
     info = _from_file() or _from_git() or _from_env() or {
         "git_sha": "unknown", "git_branch": None, "built_at": None,
@@ -102,7 +108,7 @@ def build_info() -> dict:
     build = _coerce_build(info.get("build"))
     # Backfill the build number from git if the chosen tier didn't carry one
     # (e.g. a _build_info.json written by an older deploy script). Per-field
-    # fallback so the autoincrement still works without waiting for a redeploy.
+    # fallback so a build number still shows without waiting for a redeploy.
     if build is None and info.get("source") != "git":
         g = _from_git()
         if g:

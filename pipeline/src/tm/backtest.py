@@ -9,7 +9,8 @@ Polymarket head-to-head is a separate project (the Duel, duel_report.py).
 Prediction window: 3 to 30 days before event resolution.
 Output: per-event Brier scores and per-source contribution breakdown.
 
-Usage:
+Usage (LightGBM is an optional extra: `uv sync --extra backtest` first, or the
+weighted-average fallback runs):
     uv run python -m tm.backtest --events A01 A02 B01 --output data/backtest/
     uv run python -m tm.backtest --all-resolved --output data/backtest/
 """
@@ -217,7 +218,7 @@ def train_and_predict_lgbm(
     Returns list of probabilities.
     """
     if not HAS_LGB:
-        raise ImportError("lightgbm not installed. Run: uv add lightgbm")
+        raise ImportError("lightgbm not installed. Run: uv sync --extra backtest (in pipeline/)")
 
     X_train, y_train = [], []
     first_feat = None

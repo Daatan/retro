@@ -25,10 +25,10 @@ Blend:
 
 Writes corr + blend + CI fields back to bayesoracle/edge_weights.json.
 
-Usage:
+Usage (in bayesoracle's own venv, which declares scipy; pipeline/'s venv only had it
+through lightgbm, now an optional extra, retro#1116):
     cd /home/mark/projects/retro
-    source pipeline/.venv/bin/activate
-    python bayesoracle/compute_edge_probs.py
+    uv run --project bayesoracle python bayesoracle/compute_edge_probs.py
 """
 
 import json

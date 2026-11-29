@@ -70,8 +70,6 @@ retro/
 │   │   ├── sync_atlas.py        # Parses event table and syncs atlas entry JSON files
 │   │   │
 │   │   ├── # --- One-off scripts ---
-│   │   ├── init_db.py           # Initialize SQLite DB for progress tracking
-│   │   ├── migrate_cell_signals.py # One-time: compute cell_signal.json from existing vault data
 │   │   ├── create_real_samples.py  # Create real sample data for testing
 │   │   └── create_sample_data.py   # Create synthetic sample data for testing
 │   ├── scripts/

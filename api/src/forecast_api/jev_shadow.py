@@ -12,9 +12,15 @@ This module runs that design next to the live Haiku extraction and logs one
 `event=jev_shadow` line per article with both sides, so the cutover decision is made on live
 traffic rather than a 150-article sample. It never touches the response: it is fired as a
 background task after the extractor returns, every error is swallowed and logged, and it is
-off unless JEV_SHADOW_ENABLED is set. The key is TYPESAFE_API_KEY or, failing that, the SSM
-SecureString `/retro/prod/secrets/TYPESAFE_API_KEY` (same store and fallback as the search
-providers' keys); a missing key logs `skip=no_key` on every article rather than going quiet.
+off unless JEV_SHADOW_ENABLED is set. URL, model and key come from the provider
+`resolve_provider()` picks (retro#901): JEV_PROVIDER (env), else SSM
+`/retro/prod/secrets/JEV_PROVIDER`, else the legacy JEV_SHADOW_API_URL / JEV_MODEL /
+JEV_API_KEY_SSM_NAME settings. Each provider reads its own key from its env var, else its SSM
+SecureString (same store and fallback as the search providers' keys). Prod runs the
+`openrouter` preset, key `OPENROUTER_JEV_API_KEY`; `TYPESAFE_API_KEY` is the direct-TypeSafe
+key. Hazard: a non-empty TYPESAFE_API_KEY env var outranks the active provider's key and is
+sent to whichever provider is active (prod leaves it unset). A missing key logs
+`skip=no_key` on every article rather than going quiet.
 
 Two known gaps the log is built to measure, not to paper over:
 - Jev ignores negation INSIDE a score ("X will NOT happen" is scored as X), but detects a

@@ -5,7 +5,7 @@ Calibrate Bayesian edge weights using live news search + LLM.
 For each edge A→B in the PM analysis graph:
   1. Search Brave News for 3 queries covering the causal relationship
   2. Fetch full article text (≥4 articles)
-  3. Ask the LLM (Bedrock Nova Lite, via tm.llm) to estimate P(B|A=1) and P(B|A=0), anchored to live PM prices
+  3. Ask the LLM (CALIBRATE_EDGES_MODEL, default Claude Haiku 4.5 on Bedrock, via tm.llm) to estimate P(B|A=1) and P(B|A=0), anchored to live PM prices
   4. Save to edge_weights.json (resumable — already-done edges are skipped)
 
 Usage:

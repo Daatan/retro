@@ -65,8 +65,8 @@ async def main() -> int:
     ap.add_argument("cases", type=Path)
     # Must match what the live gate resolves to, or the replay measures a
     # different model than production runs: settlement_verifier_model is unset,
-    # so the gate follows extractor_model, which prod's committed systemd
-    # drop-in (infra/oracle-api.service.d/extractor-model.conf) pins to this.
+    # so the gate follows `judge_model` (api config.py, retro#911), which is this
+    # id. It no longer follows extractor_model, which is Haiku 5.5.
     # The `eu.` inference profile this defaulted to does not exist in the
     # account — every call returned "The provided model identifier is invalid",
     # and because the gate fails open that surfaced as a clean all-`errored`

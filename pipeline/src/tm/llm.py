@@ -1,7 +1,11 @@
 """Shared LLM dispatch helpers for the TruthMachine pipeline.
 
 The structured-extraction callers — gatekeeper, extractor, aggregator — all talk
-to the same litellm/instructor backend (Bedrock Nova by default). Previously each
+to the same litellm/instructor backend. Each stage picks its own model in
+``tm.config`` (gatekeeper Nova Micro, extractor Haiku 5.5, aggregator Haiku 4.5,
+all on Bedrock); the API's ``/relevance`` runs the gatekeeper on Gemini via
+Vertex AI in prod. There is no OpenRouter route: the ``litellm.api_key`` set
+below is ignored for ``bedrock/*`` and ``vertex_ai/*`` models. Previously each
 module copy-pasted four identical pieces:
 
   * the import-time ``litellm.api_key`` + instructor client construction,

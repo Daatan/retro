@@ -159,9 +159,10 @@ class ForecastRequest(BaseModel):
     question: str = Field(..., min_length=5, max_length=500, description="Binary question to forecast")
     max_articles: Optional[int] = Field(default=None, ge=1, le=30)
     # retro#652: opt-in litellm model id override for the extractor stage of THIS live
-    # request, and the premise verifier (retro#575), which shares the same
-    # settings.premise_verifier_model-or-extractor_model fallback and runs within the
-    # same request. Deliberately does NOT reach the settlement-verifier gate or the
+    # request. It also reaches the premise verifier (retro#575), event decomposition and
+    # the subject card, each after its own *_model setting and before `judge_model`
+    # (retro#911; the subject card also after settlement_verifier_model), since all
+    # three run within the same request. Deliberately does NOT reach the settlement-verifier gate or the
     # batch-pipeline aggregator: both are shared with pool recompute / offline runs that
     # have no per-request override to thread, and the settlement gate in particular
     # judges already-settled facts, not a live extraction where more effort helps.

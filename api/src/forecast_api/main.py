@@ -594,6 +594,9 @@ async def llm_proxy(
             max_tokens=1024,
             temperature=body.temperature,
             timeout=55,
+            # Raw proxy: the caller picked the model and gets its default behaviour. The
+            # Haiku 5.x thinking-off default (retro#1101) is for the fixed-cap internal judges.
+            thinking=True,
         )
     except Exception as exc:  # noqa: BLE001 - logged, fail-open
         logger.warning("llm proxy failed model=%s err=%s", model, exc)

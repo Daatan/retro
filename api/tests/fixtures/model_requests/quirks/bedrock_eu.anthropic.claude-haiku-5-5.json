@@ -97,6 +97,9 @@
   ],
   "text": [
     {
+      "allowed_openai_params": [
+        "thinking"
+      ],
       "aws_region_name": "us-east-1",
       "max_tokens": 100,
       "messages": [
@@ -111,6 +114,9 @@
       ],
       "model": "bedrock/eu.anthropic.claude-haiku-5-5",
       "path": "text",
+      "thinking": {
+        "type": "disabled"
+      },
       "timeout": 30
     }
   ]

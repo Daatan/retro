@@ -98,6 +98,25 @@ def _set_temperature(kwargs: dict, model: str, temperature: float | None) -> Non
     if any(marker in model for marker in _TEMPERATURE_ALLOWLISTED_MARKERS):
         _allow_param(kwargs, "temperature")
 
+
+def _set_thinking(kwargs: dict, model: str, thinking: bool) -> None:
+    """Turn Haiku 5.x adaptive thinking off unless the caller opted in.
+
+    Haiku 5.5 thinks by default and the thinking block counts against ``max_tokens``: on a
+    small cap the reply body comes back empty (retro#921 on the structured path, retro#1101
+    on the text path, where a 200-token verifier call returned nothing on 46 of 59 cases).
+    A caller with a cap sized for reasoning passes ``thinking=True`` and the key is simply
+    omitted, leaving the model default. Other models: no-op.
+    """
+    if "claude-haiku-5" not in model or thinking:
+        return
+    kwargs["thinking"] = {"type": "disabled"}
+    # litellm validates `thinking` against its model cost map; when the remote map
+    # can't be fetched it falls back to a bundled copy that predates Haiku 5.5 and
+    # raises UnsupportedParamsError (seen live 2026-10-12). Allow it explicitly.
+    _allow_param(kwargs, "thinking")
+
+
 # litellm reads this global for OpenAI-compatible backends. For ``bedrock/*``
 # models (the default) litellm ignores it and authenticates with AWS
 # credentials, so on the normal path this is a no-op; it only matters when
@@ -432,15 +451,7 @@ async def complete_structured(
         max_retries=1,
     )
     _set_temperature(call_kwargs, model, temperature)
-    if "claude-haiku-5" in model and not thinking:
-        # Haiku 5.5 thinks adaptively by default; on a long structured prompt the
-        # thinking block ate max_tokens and returned an empty body (retro#921). A caller
-        # with a cap sized for it passes thinking=True and the key is simply omitted.
-        call_kwargs["thinking"] = {"type": "disabled"}
-        # litellm validates `thinking` against its model cost map; when the remote map
-        # can't be fetched it falls back to a bundled copy that predates Haiku 5.5 and
-        # raises UnsupportedParamsError (seen live 2026-10-12). Allow it explicitly.
-        _allow_param(call_kwargs, "thinking")
+    _set_thinking(call_kwargs, model, thinking)
     kwargs = apply_routing(call_kwargs)
     if flex and _model_supports_flex(model):
         output, completion = await _create_with_flex(kwargs, model, flex_timeout)
@@ -463,6 +474,7 @@ async def complete_text_once_with_usage(
     temperature: float | None = None,
     response_format: dict | None = None,
     timeout: int | None = None,
+    thinking: bool = False,
 ) -> tuple[str, dict]:
     """Make one plain-text LLM call and return ``(text, usage)``.
 
@@ -470,6 +482,9 @@ async def complete_text_once_with_usage(
     (:func:`extract_usage`; ``{}`` when the backend reports none) — for callers
     that surface spend, e.g. the Oracul API's ``token_usage`` response field
     (docs#57 item 3).
+
+    ``thinking`` works as in :func:`complete_structured`: Haiku 5.x reasoning is off unless
+    the caller opts in, because it is spent out of ``max_tokens``.
     """
     if messages is None:
         messages = []
@@ -478,6 +493,7 @@ async def complete_text_once_with_usage(
         messages.append({"role": "user", "content": prompt})
     kwargs = apply_routing(dict(model=model, messages=messages, max_tokens=max_tokens))
     _set_temperature(kwargs, model, temperature)
+    _set_thinking(kwargs, model, thinking)
     if response_format is not None:
         kwargs["response_format"] = response_format
     if timeout is not None:
@@ -496,6 +512,7 @@ async def complete_text_once(
     temperature: float | None = None,
     response_format: dict | None = None,
     timeout: int | None = None,
+    thinking: bool = False,
 ) -> str:
     """Make one plain-text LLM call (no structured-output schema) and return the text.
 
@@ -522,6 +539,7 @@ async def complete_text_once(
         temperature=temperature,
         response_format=response_format,
         timeout=timeout,
+        thinking=thinking,
     )
     return text
 

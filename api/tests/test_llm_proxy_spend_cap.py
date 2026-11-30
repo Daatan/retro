@@ -30,6 +30,14 @@ class TestLlmProxyDeniedToCappedClients:
             r = client.post("/llm", json=self.BODY, headers={"x-api-key": "test-key"})
         assert r.status_code == 200
 
+    def test_proxy_keeps_the_model_default_thinking(self):
+        """retro#1101: the Haiku 5.x thinking-off default is for the fixed-cap internal judges;
+        the raw proxy leaves the caller's model on its own default."""
+        llm = AsyncMock(return_value=("hello", {}))
+        with patch("forecast_api.main.complete_text_once_with_usage", new=llm):
+            client.post("/llm", json=self.BODY, headers={"x-api-key": "test-key"})
+        assert llm.await_args.kwargs["thinking"] is True
+
 
 class TestLlmMessageSizeLimits:
     HEADERS = {"x-api-key": "test-key"}

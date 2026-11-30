@@ -323,6 +323,28 @@ class TestCompleteText:
         assert out == "recovered"
         assert calls["n"] == 2  # retried once
 
+    async def test_haiku_5_text_call_disables_thinking(self, monkeypatch):
+        """retro#1101: the settlement verifier's 200-token text call came back empty on 46 of
+        59 replayed cases under Haiku 5.5, because adaptive thinking spent the whole cap."""
+        acompletion = AsyncMock(return_value=self._resp("x"))
+        monkeypatch.setattr(llm.litellm, "acompletion", acompletion)
+
+        await llm.complete_text_once("bedrock/us.anthropic.claude-haiku-5-5", "p", max_tokens=200)
+        kw = acompletion.await_args.kwargs
+        assert kw["thinking"] == {"type": "disabled"}
+        assert "thinking" in kw["allowed_openai_params"]
+
+        await llm.complete_text_once("bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0", "p", max_tokens=200)
+        assert "thinking" not in acompletion.await_args.kwargs
+
+    async def test_haiku_5_text_thinking_opt_in_omits_the_disable_flag(self, monkeypatch):
+        acompletion = AsyncMock(return_value=self._resp("x"))
+        monkeypatch.setattr(llm.litellm, "acompletion", acompletion)
+
+        await llm.complete_text_once_with_usage("bedrock/us.anthropic.claude-haiku-5-5", "p",
+                                                max_tokens=1000, thinking=True)
+        assert "thinking" not in acompletion.await_args.kwargs
+
 
 class TestModelSupportsPromptCache:
     """retro#650 — allowlist, not denylist: an unrecognized model must default to

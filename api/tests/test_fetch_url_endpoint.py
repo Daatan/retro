@@ -2,6 +2,7 @@
 ``safe_get`` (not trafilatura.fetch_url, which re-resolves the host and reopened
 a TOCTOU/DNS-rebinding window) and rejects non-public targets."""
 
+import logging
 import socket
 from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
@@ -185,3 +186,55 @@ def test_extract_metadata_gets_the_utc_plus_one_ceiling(monkeypatch):
     assert em.call_args.kwargs["date_config"] == {
         "original_date": True, "extensive_search": True, "max_date": "2026-11-06",
     }
+
+
+# ── Request log (one line per call, rejections included) ──────────────────────
+
+_LOGGER = "forecast_api.article_fetch"
+
+
+def _fetch_lines(caplog) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.name == _LOGGER]
+
+
+def test_fetch_url_logs_rejection_with_caller_and_url(caplog):
+    caplog.set_level(logging.INFO, logger=_LOGGER)
+    with patch("tm.article_fetch.safe_get") as sg:
+        r = client.post("/fetch-url", json={"url": "http://127.0.0.1/x"})
+    assert r.status_code == 422
+    sg.assert_not_called()
+    [line] = _fetch_lines(caplog)
+    assert "caller=rest:testclient" in line
+    assert "outcome=rejected status=422 reason=unsafe_url" in line
+    assert line.endswith("url=http://127.0.0.1/x")
+
+
+def test_fetch_url_logs_upstream_status(origin, caplog):
+    caplog.set_level(logging.INFO, logger=_LOGGER)
+    origin(403, _PAGE)
+    r = client.post("/fetch-url", json={"url": "https://news.example.com/a"})
+    assert r.status_code == 422
+    assert r.json()["detail"] == "Could not fetch URL"  # the reason stays out of the response
+    [line] = _fetch_lines(caplog)
+    assert "reason=upstream_status:403" in line
+
+
+def test_fetch_url_logs_success(origin, caplog):
+    caplog.set_level(logging.INFO, logger=_LOGGER)
+    origin(200, _PAGE)
+    r = client.post("/fetch-url", json={"url": "https://news.example.com/a"})
+    assert r.status_code == 200
+    [line] = _fetch_lines(caplog)
+    assert "caller=rest:testclient outcome=ok" in line
+    assert "title=True" in line
+    assert line.endswith("url=https://news.example.com/a")
+
+
+def test_fetch_url_log_line_is_single_line_and_bounded(caplog):
+    caplog.set_level(logging.INFO, logger=_LOGGER)
+    url = "http://127.0.0.1/a\r\nFAKE LOG LINE\x1b[31m" + "x" * 1000
+    client.post("/fetch-url", json={"url": url})
+    [line] = _fetch_lines(caplog)
+    assert "\n" not in line and "\r" not in line and "\x1b" not in line
+    assert line.endswith("…")
+    assert len(line) < 500

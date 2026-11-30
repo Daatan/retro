@@ -20,6 +20,9 @@ version heading — see `docs/ORACLE_DEPLOY.md` § Cutting a release.
 
 ## [Unreleased]
 
+### Added
+- `/fetch-url` and the MCP `fetch_article` tool log one line per call: `article fetch caller=<rest:client-ip|mcp> outcome=<ok|rejected> status=… reason=… ms=… url=…`. Rejections are logged too: the up-front public-address check (`reason=unsafe_url`), a blocked redirect or host (`unsafe_redirect_or_host`), a failed GET (`fetch_error:<exception class>`), a non-200 upstream status (`upstream_status:<code>`) and an empty body (`empty_body`). The URL is caller-supplied, so the log line holds at most 300 characters of it, with non-printable characters replaced by `?`. Responses are unchanged: the reason stays out of the 422 body.
+
 ### Fixed
 - MCP spend controls (retro#1080): the DCR façade's `/oauth2/authorize` answers 400 `invalid_request` unless the request carries a PKCE `code_challenge` with `code_challenge_method=S256` (the Claude client is public, and Cognito accepts an authorize without one), and the `forecast` tool caps `max_articles` at the server default (`settings.max_articles`, 10): a caller can ask for fewer articles, not more. The matching `terraform/cognito.tf` change (Claude client without the Google IdP or the localhost callback, pool deletion protection) is applied by hand, not by deploy.
 - Batch loop: `infra/ec2_run.sh` now runs `deploy_oracle.sh`'s ownership guard on `~/truthmachine` at the top of every cycle and once at startup (retro#1118). Any entry not owned by `ubuntu`, such as a file left by a root SSM command, is handed back with `sudo -n chown -R` before git or uv touch the tree. If the recount still finds one, the cycle is skipped and the loop sleeps its interval; it never exits, so systemd cannot crash-loop it. It goes live through the loop's own self-sync and re-exec, not through a deploy.

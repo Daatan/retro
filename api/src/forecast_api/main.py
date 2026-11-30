@@ -613,8 +613,9 @@ async def fetch_url(request: Request, body: FetchUrlRequest):
     Extraction logic lives in article_fetch.fetch_and_extract, shared with the
     MCP `fetch_article` tool so the SSRF-sensitive path has one implementation.
     """
+    caller = f"rest:{request.client.host if request.client else '-'}"
     try:
-        return await fetch_and_extract(body.url)
+        return await fetch_and_extract(body.url, caller=caller)
     except ArticleFetchError as exc:
         return JSONResponse({"detail": exc.detail}, status_code=exc.status)
 

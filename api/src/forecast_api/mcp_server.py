@@ -156,7 +156,7 @@ async def fetch_article(url: str) -> dict:
     """
     enforce(FETCH_LIMIT, "fetch_article")
     try:
-        return (await fetch_and_extract(url)).model_dump()
+        return (await fetch_and_extract(url, caller="mcp")).model_dump()
     except ArticleFetchError as exc:
         raise ValueError(exc.detail) from exc
 

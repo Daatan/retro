@@ -23,8 +23,8 @@ Three widening paths were considered; two are dead:
     prod pool, pinned or not.
 
 The labeller is Claude Sonnet 5 on Bedrock. Prod's verifier runs Claude Haiku
-4.5 (`settlement_verifier_model` falls through to `extractor_model`, which the
-oracle-api drop-in pins to Haiku), so the labeller is a strictly stronger and
+4.5 (`settlement_verifier_model` is unset and falls through to `judge_model`,
+pinned to Haiku 4.5 since retro#911), so the labeller is a strictly stronger and
 different model — not the graded system grading itself.
 
 It is also deliberately BLIND to every field the gates consume: no stance, no

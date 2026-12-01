@@ -702,11 +702,14 @@ class ApiSettings(BaseSettings):
     # `*_model` setting still wins. Until retro#911 these fell back to
     # `tm.config.extractor_model`, so switching EXTRACTOR_MODEL silently moved six
     # stages nobody had A/B'd on the new model. Now the extractor can move alone.
-    # Same Haiku ID the extractor drop-in pins, so the split is a no-op on the box today.
+    # Pinned to Haiku 4.5 while the extractor moved to Haiku 5.5 (retro#921, code default and
+    # the extractor-model.conf drop-in), so these stages and the extractor differ on the box.
     judge_model: str = "bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0"
     # retro#911 — stages that used to share the gatekeeper's model. None = the
     # gatekeeper's (`tm` GATEKEEPER_MODEL, Nova Micro), so unset changes nothing.
-    # `relevance_model`: the standalone /relevance endpoint news-indexer's judge calls.
+    # `relevance_model`: the standalone /relevance endpoint news-indexer's judge calls. Prod
+    # sets it to vertex_ai/gemini-3.5-flash-lite via the relevance-model-vertex.conf drop-in
+    # (retro#1038); the Nova Micro fallback applies only where that drop-in is absent.
     # `query_distill_model`: /forecast's 4-6 search keywords from the question.
     relevance_model: Optional[str] = None
     # retro#1098 — send /relevance to Vertex AI Flex PayGo: the same model and prompt at half the
@@ -843,10 +846,12 @@ class ApiSettings(BaseSettings):
     # Jev shadow extraction (retro#840) — shadow/log-only, off by default. After the
     # Haiku extractor returns, runs TypeSafe's Jev on the same article in the background
     # (pass 1: one noul per sentence; pass 2: stance/settled/claim_strength on the top
-    # `min_top` sentences plus any at noul >= select_bar) and logs `event=jev_shadow` with both sides. The key comes
-    # from TYPESAFE_API_KEY, else SSM `/retro/prod/secrets/TYPESAFE_API_KEY` (looked up once
-    # per process); with neither, every article logs `skip=no_key`. `api_url` also accepts
-    # OpenRouter's identical System One endpoint (with an OpenRouter key). Candidates are
+    # `min_top` sentences plus any at noul >= select_bar) and logs `event=jev_shadow` with both sides. The key
+    # is the active provider's (see `jev_provider` below; prod: the `openrouter` preset, SSM
+    # `/retro/prod/secrets/OPENROUTER_JEV_API_KEY`), read from its env var, else its SSM
+    # parameter (looked up once per process); with neither, every article logs `skip=no_key`.
+    # A non-empty `typesafe_api_key` (TYPESAFE_API_KEY, the direct-TypeSafe key) outranks the
+    # provider's key and is sent to whichever provider is active; prod leaves it unset. Candidates are
     # rank-based (retro#845): on 165 live pairs the absolute bar 0.5 passed ~3.6 sentences/article
     # and covered 42% of Haiku's quoted sentences; top-3 ∪ noul >= 0.3 covers 74% at ~10.
     # Rewording the selection question only rescaled nouls, it did not rank better.
@@ -857,9 +862,11 @@ class ApiSettings(BaseSettings):
     jev_segment_v2: bool = False
     typesafe_api_key: str = ""
     jev_shadow_api_url: str = "https://api.typesafe.ai/v1/systemone"
-    # SSM SecureString the key is read from when TYPESAFE_API_KEY is unset. Point it at an
-    # OpenRouter key together with JEV_SHADOW_API_URL=https://openrouter.ai/api/v1/systemone
-    # (and the OpenRouter model slug in JEV_MODEL) to bill Jev through OpenRouter.
+    # Legacy provider path only (no JEV_PROVIDER in env or SSM): the SSM SecureString the key
+    # is read from when TYPESAFE_API_KEY is unset. jev-openrouter.conf points it at the
+    # OpenRouter key together with JEV_SHADOW_API_URL and JEV_MODEL, as the fallback for an
+    # unreadable JEV_PROVIDER. A named preset (retro#901) carries its own key parameter and
+    # ignores this.
     jev_api_key_ssm_name: str = "/retro/prod/secrets/TYPESAFE_API_KEY"
     # retro#901: provider switch. One of jev_shadow.PROVIDERS (typesafe, openrouter, clef-flash,
     # clef): sets URL, model and key together. JEV_PROVIDER (env) wins; else the SSM parameter

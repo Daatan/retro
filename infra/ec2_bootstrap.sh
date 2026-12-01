@@ -51,6 +51,12 @@ get_ssm_secret() {
     --query Parameter.Value --output text 2>/dev/null
 }
 
+# KNOWN BREAK (retro#1093, Daatan/docs#262): neither Secrets Manager entry read below
+# (daatan/openrouter-api-key, daatan/github-pat) exists any more in eu-central-1 or
+# us-east-1, so on a fresh box this script stops at the first `exit 1` below. No retro
+# code path needs the OpenRouter key: it only sets litellm.api_key, which litellm ignores
+# for bedrock/* and vertex_ai/*. The GitHub PAT is still used below: the clone URL embeds
+# it so ec2_run.sh can push atlas commits. Fix both before relying on this script.
 OPENROUTER_KEY=$(get_secret "daatan/openrouter-api-key") || true
 BRAVE_KEY=$(get_ssm_secret "/retro/prod/secrets/BRAVE_API_KEY") || true
 SERPAPI_KEY=$(get_ssm_secret "/retro/prod/secrets/SERPAPI_API_KEY") || true

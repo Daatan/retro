@@ -481,9 +481,13 @@ async def relevance(
     """
     Judge one (claim, article) pair with the gatekeeper — the same claim-aware
     screener `/forecast` already runs on every article it aggregates
-    (`tm.gatekeeper.check_is_prediction`, Nova Micro). Same prompt, same model:
-    this endpoint only exposes it standalone, so a caller can ask "does this
-    article bear on this claim?" without paying for a whole `/forecast` run.
+    (`tm.gatekeeper.check_is_prediction`). This endpoint exposes it standalone, so
+    a caller can ask "does this article bear on this claim?" without paying for a
+    whole `/forecast` run. Two differences from `/forecast`'s gatekeeper: the model
+    is `relevance_model` (prod: Gemini 3.5 Flash-Lite on Vertex AI via the
+    relevance-model-vertex.conf drop-in, retro#1038; unset, it falls back to the
+    gatekeeper's Nova Micro), and the prompt adds the numeric-bar exception
+    (`RELEVANCE_PROMPT_PREFIX`, retro#1054).
 
     Why it exists: news-indexer gates forecast↔article matching on embedding
     cosine, which *misranks* — a tangential article can outscore an on-topic one,

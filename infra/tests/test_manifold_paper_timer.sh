@@ -63,6 +63,17 @@ check "bot project has no dependency beyond httpx" \
   "[[ \$(sed -n '/^dependencies = \[/,/^\]/p' '$DIR/../manifold_paper/pyproject.toml' | grep -c '\"') -eq 1 ]]"
 check "no Manifold key in the unit" "! grep -qiE '^Environment=MANIFOLD_[A-Z_]*(KEY|TOKEN)' '$SERVICE'"
 
+# Retired after the pre-registered 150-market checkpoint (retro#918). The deploy
+# runs this installer on every deploy, so the installer itself keeps the timer off.
+retire_line=$(grep -n 'systemctl disable --now manifold-paper.timer' "$INSTALLER" | head -1 | cut -d: -f1)
+first_install=$(grep -n 'install -m 0644' "$INSTALLER" | head -1 | cut -d: -f1)
+check "installer is retired and disables the timer" \
+  "grep -q '^RETIRED=1$' '$INSTALLER' && [[ -n '$retire_line' ]]"
+check "retire step runs before any unit is installed or enabled" \
+  "[[ -n '$retire_line' && -n '$first_install' && '$retire_line' -lt '$first_install' ]]"
+check "retire step cannot fail the deploy (disable is || true, block ends in exit 0)" \
+  "grep -q 'systemctl disable --now manifold-paper.timer >/dev/null 2>&1 || true' '$INSTALLER' && sed -n '/^if (( RETIRED )); then/,/^fi/p' '$INSTALLER' | grep -q '^  exit 0$'"
+
 # Must not collide with polymarket-paper's :30 slot on the same box.
 check "timer offset differs from polymarket-paper" \
   "! diff -q <(grep -oP '^OnCalendar=.*' '$TIMER') <(grep -oP '^OnCalendar=.*' '$DIR/polymarket-paper.timer') >/dev/null"

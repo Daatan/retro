@@ -1,5 +1,12 @@
 # Manifold paper bot (retro#918)
 
+> **Retired.** The pre-registered checkpoint at 150 scored markets did not meet
+> its bar: Oracul's Brier was 0.063 above the market's, against a 0.01 margin
+> (results on retro#918). The timer is off, and
+> `infra/install_manifold_paper_timer.sh`, which every deploy runs, keeps it
+> off. The ledger and `GET /manifold/paper` stay as the record. The text below
+> describes the bot as it ran.
+
 A calibration arena, not a trading bot. Every six hours it asks Oracul for a
 probability on liquid, public-interest binary markets on
 [Manifold Markets](https://manifold.markets), records Manifold's price next to

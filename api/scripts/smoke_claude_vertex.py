@@ -25,11 +25,14 @@ is never a Bedrock call):
              production, so a failure (a timeout included) shows up as `errored` / `None`, not an
              exception; either is a FAIL here, with the error printed.
   aggregator `aggregate_article_predictions` once on two disagreeing claims: the batch lane's
-             only other Claude stage. Its model is AGGREGATOR_MODEL, which no drop-in sets: pass it
-             on the command line, with a drop-in for the project, credential and location:
-               sudo -u ubuntu HOME=/home/ubuntu AGGREGATOR_MODEL=vertex_ai/claude-haiku-4-5@20251001 \
-                 .venv/bin/python scripts/smoke_claude_vertex.py \
-                 --dropin ../infra/oracle-api.service.d/vertex-claude-extractor.conf --roles aggregator
+             only other Claude stage. Its model is AGGREGATOR_MODEL, which only the batch lane's
+             drop-in sets (infra/truthmachine.service.d/vertex-claude-batch.conf). Run it with
+             the batch lane's own interpreter, which also checks the batch environment:
+               cd /home/ubuntu/truthmachine && sudo -u ubuntu HOME=/home/ubuntu pipeline/.venv/bin/python \
+                 api/scripts/smoke_claude_vertex.py \
+                 --dropin infra/truthmachine.service.d/vertex-claude-batch.conf --roles extractor,aggregator
+             That interpreter has no fastapi, so the `judge` and `sonnet` roles run only under
+             api/.venv.
   sonnet     `resolve_request_model` on daatan's Bedrock Sonnet id (REQUEST_MODEL_MAP), then the
              extractor twice with the mapped model, as /forecast would run it. Same PASS rule as
              `extractor`.
@@ -243,7 +246,6 @@ async def run_aggregator(log: CallLog) -> tuple[bool, str]:
 async def main_async(roles: list[str]) -> int:
     import litellm
 
-    from forecast_api.forecaster import resolve_request_model
     from tm import llm
     from tm.config import settings as tm_settings
 
@@ -262,6 +264,11 @@ async def main_async(roles: list[str]) -> int:
         if role == "extractor":
             model = tm_settings.extractor_model
         elif role == "sonnet":
+            # Imported here, not at the top: forecast_api needs fastapi, which the batch lane's
+            # interpreter (pipeline/.venv) does not have, and the extractor/aggregator roles run
+            # there too.
+            from forecast_api.forecaster import resolve_request_model
+
             model = resolve_request_model(DAATAN_SONNET_ID, route="smoke") or DAATAN_SONNET_ID
         elif role == "aggregator":
             model = tm_settings.aggregator_model

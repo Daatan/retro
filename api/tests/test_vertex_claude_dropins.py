@@ -1,5 +1,8 @@
 """Daatan/platform#69: the committed vertex-claude-*.conf drop-ins parse as intended.
 
+That covers the three oracle-api ones and the batch lane's
+infra/truthmachine.service.d/vertex-claude-batch.conf.
+
 They are hand-synced to the box, so a quoting or ordering mistake would surface only when someone
 installs one on production. These tests read the committed files the way systemd does
 (`effective_config.parse_dropins`: lexical order, last assignment wins, shlex quoting) and feed the
@@ -19,13 +22,18 @@ from tm.config import Settings as PipelineSettings
 DROPIN_DIR = Path(__file__).resolve().parents[2] / "infra" / "oracle-api.service.d"
 VERTEX_FILES = ("vertex-claude-extractor.conf", "vertex-claude-judge.conf", "vertex-claude-sonnet.conf")
 WIF_CONFIG = "/home/ubuntu/.config/gcloud/oracul-wif.json"
+# The batch lane's drop-in lives under its own unit's directory, so oracle-api's lexical-order and
+# deploy drift checks (deploy_oracle.sh) never see it.
+BATCH_DROPIN_DIR = Path(__file__).resolve().parents[2] / "infra" / "truthmachine.service.d"
+BATCH_FILE = "vertex-claude-batch.conf"
+SHARED_VERTEX_VARS = ("CLAUDE_VERTEX_LOCATION", "VERTEXAI_PROJECT", "GOOGLE_APPLICATION_CREDENTIALS")
 
 
-def _env_of(tmp_path: Path, names) -> dict[str, tuple[str, str]]:
+def _env_of(tmp_path: Path, names, src: Path = DROPIN_DIR) -> dict[str, tuple[str, str]]:
     d = tmp_path / "oracle-api.service.d"
     d.mkdir()
     for name in names:
-        shutil.copy(DROPIN_DIR / name, d / name)
+        shutil.copy(src / name, d / name)
     env, unreadable = parse_dropins(d)
     assert unreadable == []
     return env
@@ -47,14 +55,37 @@ def test_no_file_sets_the_process_wide_vertex_location(tmp_path, name):
 
 def test_the_files_agree_on_the_shared_vertex_variables(tmp_path):
     """One process-wide value each, and the lexically last installed file wins: if the files
-    differed, installing a second one would silently change the first one's location."""
-    shared = ("CLAUDE_VERTEX_LOCATION", "VERTEXAI_PROJECT", "GOOGLE_APPLICATION_CREDENTIALS")
+    differed, installing a second one would silently change the first one's location. The batch
+    lane's file is a different process but the same project, credential and location, so the
+    live and batch lanes cannot drift apart either."""
     values = set()
-    for name in VERTEX_FILES:
+    for src, name in [(DROPIN_DIR, n) for n in VERTEX_FILES] + [(BATCH_DROPIN_DIR, BATCH_FILE)]:
         (tmp_path / name).mkdir()
-        env = _env_of(tmp_path / name, [name])
-        values.add(tuple(env[k][0] for k in shared))
+        env = _env_of(tmp_path / name, [name], src)
+        values.add(tuple(env[k][0] for k in SHARED_VERTEX_VARS))
     assert len(values) == 1
+
+
+def test_batch_file_moves_both_batch_claude_stages_and_nothing_else(tmp_path, monkeypatch):
+    env = _env_of(tmp_path, [BATCH_FILE], BATCH_DROPIN_DIR)
+    assert set(env) == {"EXTRACTOR_MODEL", "AGGREGATOR_MODEL", *SHARED_VERTEX_VARS}
+    assert env["GOOGLE_APPLICATION_CREDENTIALS"][0] == WIF_CONFIG
+    for k, (v, _f) in env.items():
+        monkeypatch.setenv(k, v)
+    s = PipelineSettings(_env_file=None)
+    assert s.extractor_model == "vertex_ai/claude-haiku-5-5@default"
+    assert s.aggregator_model == "vertex_ai/claude-haiku-4-5@20251001"
+    assert s.claude_vertex_location == env["CLAUDE_VERTEX_LOCATION"][0]
+    assert s.threshold_extractor_model == ""
+
+
+def test_batch_and_live_lanes_run_the_same_extractor(tmp_path):
+    """The two lanes converged on one extractor (retro CLAUDE.md); moving them to Vertex keeps it."""
+    (tmp_path / "batch").mkdir()
+    (tmp_path / "live").mkdir()
+    batch = _env_of(tmp_path / "batch", [BATCH_FILE], BATCH_DROPIN_DIR)
+    live = _env_of(tmp_path / "live", ["vertex-claude-extractor.conf"])
+    assert batch["EXTRACTOR_MODEL"][0] == live["EXTRACTOR_MODEL"][0]
 
 
 def test_extractor_file_sets_a_vertex_claude_extractor(tmp_path, monkeypatch):
@@ -109,7 +140,7 @@ def test_the_smoke_script_reads_each_file_as_systemd_does(tmp_path):
     assert spec is not None and spec.loader is not None
     smoke = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(smoke)
-    for name in VERTEX_FILES:
+    for src, name in [(DROPIN_DIR, n) for n in VERTEX_FILES] + [(BATCH_DROPIN_DIR, BATCH_FILE)]:
         (tmp_path / name).mkdir()
-        expected = {k: v for k, (v, _f) in _env_of(tmp_path / name, [name]).items()}
-        assert smoke.load_dropin(DROPIN_DIR / name) == expected
+        expected = {k: v for k, (v, _f) in _env_of(tmp_path / name, [name], src).items()}
+        assert smoke.load_dropin(src / name) == expected

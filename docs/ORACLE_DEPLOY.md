@@ -89,8 +89,8 @@ grep 'event=effective_config ' /home/ubuntu/truthmachine/oracle_log.txt | tail -
 | `pool-shadow-a.conf` | `POOL_SHADOW_A_ENABLED=true` (log-only Jev-weighted pool shadow; live since 2026-10-17) | retro#955 |
 | `relevance-model-vertex.conf` | `RELEVANCE_MODEL` = Gemini 3.5 Flash-Lite on Vertex + `VERTEXAI_PROJECT`/`VERTEXAI_LOCATION`/`GOOGLE_APPLICATION_CREDENTIALS` (WIF config, no key). `/relevance` only. **Live since 2026-10-30 11:15 UTC.** WIF config at `/home/ubuntu/.config/gcloud/oracul-wif.json`. | retro#1038 |
 | `relevance-flex.conf` | `RELEVANCE_FLEX_ENABLED=true` + `RELEVANCE_FLEX_TIMEOUT_SECONDS=25`: `/relevance`'s Vertex calls on `short_form` requests go to Flex PayGo (half price, ~7–10 s), falling back to one standard call on any Flex failure; other `/relevance` requests keep the standard tier. Needs `relevance-model-vertex.conf`. **Not applied yet** (as of 2026-11-22, retro#1100): apply only after news-indexer's lane concurrency (ni#547) is live. | retro#1098 |
-| `vertex-claude-sonnet.conf` | `REQUEST_MODEL_MAP` = daatan's Bedrock Sonnet 5.5 id → `vertex_ai/claude-sonnet-5-5@default`, + `CLAUDE_VERTEX_LOCATION`/`VERTEXAI_PROJECT`/`GOOGLE_APPLICATION_CREDENTIALS`. Moves daatan's evidence second opinion (a `/forecast` body `model`) to Vertex AI. **Not applied** (Daatan/platform#69). | Daatan/platform#69 |
-| `vertex-claude-extractor.conf` | `EXTRACTOR_MODEL=vertex_ai/claude-haiku-5-5@default` + the same three Vertex variables. Sorts after `extractor-model.conf`, so it wins over the Bedrock pin. **Not applied** (Daatan/platform#69). | Daatan/platform#69 |
+| `vertex-claude-sonnet.conf` | `REQUEST_MODEL_MAP` = daatan's Bedrock Sonnet 5.5 id → `vertex_ai/claude-sonnet-5-5@default`, + `CLAUDE_VERTEX_LOCATION`/`VERTEXAI_PROJECT`/`GOOGLE_APPLICATION_CREDENTIALS`. Moves daatan's evidence second opinion (a `/forecast` body `model`) to Vertex AI. **Applied 2026-12-03 14:12 UTC** (Daatan/platform#69). | Daatan/platform#69 |
+| `vertex-claude-extractor.conf` | `EXTRACTOR_MODEL=vertex_ai/claude-haiku-5-5@default` + the same three Vertex variables. Sorts after `extractor-model.conf`, so it wins over the Bedrock pin. **Live since 2026-12-03 14:39 UTC** (Daatan/platform#69). | Daatan/platform#69 |
 | `vertex-claude-judge.conf` | `JUDGE_MODEL=vertex_ai/claude-haiku-4-5@20251001` + the same three Vertex variables. **Not applied**; apply last (fail-open judges, verdict-store re-roll: see its header). | Daatan/platform#69 |
 
 ## Claude on Vertex AI (Daatan/platform#69)
@@ -114,29 +114,30 @@ Apply them one at a time, each only after the previous one has run cleanly:
    caches it re-fills are keyed on its own model, so no other request is affected.
 2. `vertex-claude-extractor.conf`: the live extractor. Watch `token_usage.cache_read_tokens` and
    extraction errors on `/forecast` responses.
-3. The batch lane (`truthmachine.service`) has no drop-in directory: `ec2_run.sh` sources
-   `/home/ubuntu/truthmachine/.env` once at start. To move its Claude stages, add
-   `EXTRACTOR_MODEL=vertex_ai/claude-haiku-5-5@default`,
-   `AGGREGATOR_MODEL=vertex_ai/claude-haiku-4-5@20251001` and the three Vertex variables from
-   `vertex-claude-extractor.conf` there, then restart `truthmachine` **and** `oracle-api`. That
-   file is `oracle-api`'s `EnvironmentFile` too and outranks every drop-in, so do this only after
-   step 2, with the same extractor id and the same Vertex values. The startup log then shows
-   `dropin_overridden` only if the values differ. From here on those `.env` lines, not the
-   drop-ins, decide the extractor and the Vertex location for **both** services: deleting
-   `vertex-claude-extractor.conf` no longer rolls the live extractor back, and a location change
-   must be made in `.env`. Check the aggregator first with the smoke script's `aggregator` role:
-   `AGGREGATOR_MODEL=vertex_ai/claude-haiku-4-5@20251001` on its command line, plus
-   `--dropin ../infra/oracle-api.service.d/vertex-claude-extractor.conf --roles aggregator` for
-   the project, credential and location.
+3. The batch lane (`truthmachine.service`): `infra/truthmachine.service.d/vertex-claude-batch.conf`
+   sets `EXTRACTOR_MODEL=vertex_ai/claude-haiku-5-5@default`,
+   `AGGREGATOR_MODEL=vertex_ai/claude-haiku-4-5@20251001` and the same three Vertex variables
+   (a test keeps them equal to the oracle-api files). It is a drop-in on the batch unit, not lines
+   in `/home/ubuntu/truthmachine/.env`. `ec2_run.sh` runs `set -a; source .env`, which overrides
+   only what `.env` sets, so a unit variable survives whenever `.env` does not set it. That keeps
+   the secrets file unedited. It also leaves `oracle-api` alone: `.env` is its `EnvironmentFile`
+   too and outranks every oracle-api drop-in. Install it from the truthmachine checkout,
+   `/etc/systemd/system/truthmachine.service.d/`, `daemon-reload`, then restart `truthmachine`
+   **between two cycles** (`pipeline_log.txt` ends with `Cycle done. Sleeping 300s`). Before
+   that, `.env` must set none of its five variables, and the smoke script must pass with the batch
+   lane's own interpreter: `pipeline/.venv/bin/python api/scripts/smoke_claude_vertex.py --dropin
+   infra/truthmachine.service.d/vertex-claude-batch.conf --roles extractor,aggregator`. The file
+   header has the exact commands, verification and the one-time cost: `gate_rejected` markers
+   stamped with the Bedrock id re-run through the gatekeeper once.
 4. `vertex-claude-judge.conf`, last. The settlement verifier and subject card fail open, and the
    settlement verdict store is keyed on the model id, so the switch re-decides cached verdicts
    against daatan's one-way `settled` latch. Whether to accept that re-roll is a decision for
    Daatan/platform#69 before this step.
 
 Not covered: the Nova stages (gatekeeper, a caller's Nova `/llm` model, the Jev gate A/B) and
-`CALIBRATE_EDGES_MODEL` (offline, env per run). Rollback of steps 1, 2 and 4 is deleting that
-drop-in, `daemon-reload`, restart. Rollback of step 3, and of the extractor once step 3 is done,
-is removing those `.env` lines and restarting both services.
+`CALIBRATE_EDGES_MODEL` (offline, env per run). Rollback of any step is deleting that
+drop-in, `daemon-reload` and a restart of its service (step 3: `truthmachine`, between two
+cycles). No step edits `.env`.
 
 ## Switching the Jev provider (retro#901)
 

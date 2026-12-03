@@ -157,6 +157,7 @@ from .aggregation import (
     PoolAggregateResult,
     aggregate_pool,
     claim_weighted_stance,
+    classify_evidence_mechanism,
     conditional_attenuation_coefficient,
     event_date_state,
     evidence_class_weight,
@@ -168,10 +169,12 @@ from .aggregation import (
 from .cache import forecast_cache, search_cache
 from .antecedent import antecedent_keep_mask, filter_pool_by_antecedent
 from .clustering import (
+    cluster_burst_and_parent,
     cluster_by_event_key,
     cluster_text_for_claims,
     cluster_texts_with_stats,
     event_key_for_row,
+    extract_parent_signature,
 )
 from .confusion_flags import log_confusion_flags, question_threshold
 from .dedup import dedupe_syndicated
@@ -180,6 +183,7 @@ from .models import (
     ArticleDebug,
     ClaimDetail,
     DebugInfo,
+    Diagnostics,
     ForecastRequest,
     ForecastResponse,
     PoolAggregateRequest,
@@ -966,10 +970,54 @@ def build_pool_kwargs(
         min_stratum_share=evidence.min_stratum_share,
         source_lineage_stratum_balance=evidence.source_lineage_stratum_balance,
         evidence_window_lookback_days=evidence.evidence_window_lookback_days,
+        burst_cluster_ids=None,
+        burst_collapse_enabled=evidence.burst_collapse_enabled,
+        mechanism_categories=None,
+        diversity_extremize_eta=evidence.diversity_extremize_eta,
+        diversity_scale_s0=evidence.diversity_scale_s0,
+        diversity_alpha_max=evidence.diversity_alpha_max,
     )
+    if evidence.burst_collapse_enabled or evidence.diversity_extremize_eta > 0.0:
+        lookback = (
+            evidence.evidence_window_lookback_days
+            if evidence.evidence_window_lookback_days > 0
+            else 30
+        )
+        mech_categories = [
+            classify_evidence_mechanism(
+                getattr(s, "claims_detail", None),
+                evidence_class=getattr(s, "evidence_class", None),
+                verified=getattr(s, "verified", None),
+                is_occurrence=getattr(s, "is_occurrence", None),
+                claim_created_at=claim_created_at,
+                claim_deadline=claim_deadline,
+                lookback_days=lookback,
+            )
+            for s in rows
+        ]
+        burst_ids, _burst_stats = cluster_burst_and_parent(
+            [float(getattr(s, "stance", 0.0)) for s in rows],
+            published_dates,
+            parent_signatures=[extract_parent_signature(getattr(s, "claims_detail", None)) for s in rows],
+            event_keys=event_keys,
+            categories=mech_categories,
+            embeddings=[getattr(s, "embedding", None) for s in rows],
+            burst_cluster_ids=[getattr(s, "burst_cluster_id", None) for s in rows],
+            semantic_threshold=evidence.burst_semantic_threshold,
+            burst_window_hours=evidence.burst_window_hours,
+        )
+        kwargs["burst_cluster_ids"] = burst_ids
+        kwargs["mechanism_categories"] = mech_categories
     if today is not OMIT_TODAY:
         kwargs["today"] = today
     return kwargs
+
+
+def _diagnostics_from_agg(agg: PoolAggregateResult) -> Diagnostics:
+    return Diagnostics(
+        n_eff_event=round(agg.n_eff_event, 4) if agg.n_eff_event is not None else None,
+        echo_ratio=round(agg.echo_ratio, 4) if agg.echo_ratio is not None else None,
+    )
 
 
 def _settlement_votes(
@@ -3241,6 +3289,7 @@ async def _run_forecast_inner(
         evidence_mass=round(agg.evidence_mass, 4),
         n_eff=round(agg.n_eff, 4),
         age_adjusted_mass=round(agg.age_adjusted_mass, 4),
+        diagnostics=_diagnostics_from_agg(agg),
         provenance=build_provenance(
             method="live",
             chain=provider_chain,
@@ -3330,7 +3379,7 @@ async def run_pool_aggregate(req: PoolAggregateRequest) -> PoolAggregateResponse
     changed, which is the whole point of recomputing over an accumulated
     pool rather than trusting a stale weight from first extraction.
     """
-    ref_date = datetime.now().strftime("%Y-%m-%d")
+    ref_date = req.as_of or datetime.now().strftime("%Y-%m-%d")
     # Collapse syndicated near-duplicates BEFORE the per-source loop below builds
     # the pooled arrays — mirrors the /forecast path's Step 1b (this file, above)
     # so a wire story re-hosted across aggregators can't triple its weight here
@@ -3477,9 +3526,10 @@ async def run_pool_aggregate(req: PoolAggregateRequest) -> PoolAggregateResponse
         claim_deadline=req.claim_deadline,
         claim_created_at=req.claim_created_at,
         claim_archetype=req.claim_archetype,
-        # PoolAggregateRequest has no as_of: this path has never passed `today`,
-        # so aggregate_pool keeps its default (None = wall clock).
-        today=OMIT_TODAY,
+        # Pass `as_of` through when supplied (mirroring /forecast's retro#1077
+        # replay support); omit `today` when `req.as_of is None` so wall-clock
+        # recomputes keep exact parity with existing pool_kwargs fixtures.
+        today=req.as_of if req.as_of is not None else OMIT_TODAY,
         settlement_event_dates=settlement_dates,
         published_dates=published_dates,
         valve_weights=valve_weights,
@@ -3606,6 +3656,7 @@ async def run_pool_aggregate(req: PoolAggregateRequest) -> PoolAggregateResponse
         evidence_mass=round(agg.evidence_mass, 4),
         n_eff=round(agg.n_eff, 4),
         age_adjusted_mass=round(agg.age_adjusted_mass, 4),
+        diagnostics=_diagnostics_from_agg(agg),
         provenance=build_provenance(method="pool"),
     )
 

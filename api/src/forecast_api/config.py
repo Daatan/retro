@@ -368,6 +368,15 @@ class ApiSettings(BaseSettings):
     # existing forecasts.
     min_stratum_share: float = 0.0
     source_lineage_stratum_balance: bool = False
+    # ── Unified burst & parent-source collapse + concave excess-info extremizing ──
+    # All ship OFF / inert (0.0 / False) so existing estimates and R8 fixtures are
+    # bit-identical until offline validation approves flipping them on.
+    burst_collapse_enabled: bool = False
+    burst_semantic_threshold: float = 0.82
+    burst_window_hours: float = 48.0
+    diversity_extremize_eta: float = 0.0
+    diversity_scale_s0: float = 1.0
+    diversity_alpha_max: float = 2.2
     # When a caller supplies a gatekeeper verdict on an ArticleInput (relevance +
     # is_prediction — news-indexer's POST /relevance result, threaded through daatan),
     # reuse it instead of re-running check_is_prediction. The SAME claim-aware judge already

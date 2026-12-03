@@ -115,7 +115,7 @@ retro/
 │   ├── oracle-api.service.d/    # systemd drop-ins (Environment= flag overrides), hand-synced — see docs/ORACLE_DEPLOY.md
 │   ├── metaculus-sync.{service,timer} + install_metaculus_timer.sh             # sidecar timer (re-installed by deploy_oracle.sh)
 │   ├── polymarket-paper.{service,timer} + install_polymarket_paper_timer.sh    # sidecar timer (re-installed by deploy_oracle.sh)
-│   ├── manifold-paper.{service,timer} + install_manifold_paper_timer.sh        # sidecar timer (re-installed by deploy_oracle.sh)
+│   ├── manifold-paper.{service,timer} + install_manifold_paper_timer.sh        # retired sidecar (retro#918): the installer now disables the timer
 │   ├── iam/                     # IAM policy templates (GH Actions OIDC, S3 snapshots) — see infra/iam/README.md
 │   └── nginx/                   # Nginx configs (oracle.daatan.com + bayes.daatan.com vhosts, base/SSL configs)
 ├── bayesoracle/                 # BayesOracle (bayes.daatan.com) + GitHub Pages viewers

@@ -22,6 +22,28 @@ log() { echo "[install_manifold_paper_timer $(date '+%H:%M:%S')] $*"; }
 
 [[ $EUID -eq 0 ]] || { echo "must run as root (systemctl + /etc/systemd)"; exit 1; }
 
+# ── Retired (retro#918) ──────────────────────────────────────────────────────
+# The pre-registered 150-market checkpoint did not meet its bar (Oracul Brier
+# 0.063 above the market's, against a 0.01 margin). deploy_oracle.sh runs this
+# installer on every real deploy, from the freshly reset checkout, so this block
+# is what keeps the timer off: a manual `systemctl disable` lasts only until the
+# next deploy, and an edit to deploy_oracle.sh lands one deploy late. The units,
+# the ledger and GET /manifold/paper stay as the record. RETIRED=0 installs the
+# bot again. This block never exits non-zero: deploy_oracle.sh calls it under
+# `set -e`, so a failure here would abort the whole deploy.
+RETIRED=1
+if (( RETIRED )); then
+  log "retired (retro#918): disabling manifold-paper.timer; the ledger and scorecard stay"
+  systemctl disable --now manifold-paper.timer >/dev/null 2>&1 || true
+  if systemctl is-enabled --quiet manifold-paper.timer 2>/dev/null \
+     || systemctl is-active --quiet manifold-paper.timer 2>/dev/null; then
+    log "WARN: manifold-paper.timer is still enabled or active; disable it by hand"
+  else
+    log "manifold-paper.timer is disabled and inactive"
+  fi
+  exit 0
+fi
+
 for unit in manifold-paper.service manifold-paper.timer; do
   src="$API_DIR/infra/$unit"
   [[ -f "$src" ]] || { echo "missing $src — is the checkout up to date?"; exit 1; }

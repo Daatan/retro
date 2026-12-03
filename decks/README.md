@@ -1,0 +1,19 @@
+# decks
+
+Unlisted explainer slide decks, published to GitHub Pages at
+`https://daatan.github.io/retro/decks/<slug>/` by `.github/workflows/deploy-atlas.yml`.
+
+- **Unlisted, not secret.** Nothing on the site links to a deck. Each page carries
+  `<meta name="robots" content="noindex, nofollow">`. Anyone with the URL can open it, and
+  this repo is public, so do not put anything here that could not be public.
+- **Self-contained.** Each `<slug>/index.html` inlines its CSS, its slides and a small viewer
+  (← → keys, click, swipe, `#<n>` links to a slide, Ctrl+P prints one slide per page). Only the
+  web fonts load from Google Fonts.
+- **Source.** `<slug>/src/project/` holds the slide files of the claude.ai Slides artifact the
+  deck was made from (`deck.json`, `deck.css`, `slides/<id>.html`). Edit those, then rebuild:
+  `python3 decks/build_pages.py decks/<slug>/src decks/<slug>/index.html`.
+  The workflow publishes only `index.html`; `src/` and the builder stay in the repo.
+
+| Deck | About | Source of the facts | Built |
+|---|---|---|---|
+| [`ai-estimate/`](ai-estimate/) | The AI estimate (Oracul), in plain words: path, extraction, pooling, glide, scoring people, known gaps | `Daatan/docs` `ai-estimate.md`, rechecked against the code on 2026-12-03 | 2026-12-03 |

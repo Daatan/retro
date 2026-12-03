@@ -3389,3 +3389,31 @@ Haiku 5.x model it sends `thinking: disabled`, so a small `max_tokens` is not ea
 thinking block. Rollback to 4.5 is one line in `extractor-model.conf` (see its header) plus the
 config default; thinking is ignored for 4.5. The CloudWatch extractor alarms
 (`terraform/monitoring.tf`) are keyed on `extractor_model_id`, which still names 4.5 (retro#1008).
+
+## 2026-12-03 — Claude on Vertex AI, by config only (Daatan/platform#69)
+
+Part of the move off AWS. Any Claude role can run on Vertex AI instead of Bedrock by changing its
+model id to a `vertex_ai/claude-*` id; the drop-ins `vertex-claude-{extractor,judge,sonnet}.conf`
+do that per role (`docs/ORACLE_DEPLOY.md`). Nothing changes until one is installed: both new
+settings default to empty, and no default model id moved.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `claude_vertex_location` (`CLAUDE_VERTEX_LOCATION`, `tm`) | empty | Vertex AI location for `vertex_ai/claude-*` calls only, sent as litellm's per-call `vertex_location`. Empty adds nothing, so litellm falls back to the process-wide `VERTEXAI_LOCATION`, which `relevance-model-vertex.conf` sets to `global` for `/relevance`'s Gemini. A separate knob so a regional Claude endpoint cannot move Gemini 3.5 Flash-Lite, which is served from `global` only. |
+| `request_model_map` (`REQUEST_MODEL_MAP`, API, `core` group) | `{}` | JSON object, exact-match: rewrites a caller's request-body `model` on `/forecast` and `/llm` before anything uses it, so the extractor, premise verifier, event decomposition, subject card, response-cache key, provenance and `/llm`'s reported `model` all see the mapped id. Logs `event=request_model_mapped route=… from=… to=…`. For daatan's evidence second opinion, which sends `bedrock/us.anthropic.claude-sonnet-5-5`: moving it needs no daatan release. |
+
+What carries over unchanged, checked against litellm 1.110.2 (no bump needed): the Vertex Claude ids
+are in litellm's cost map; `temperature` is still omitted for Haiku 5.x / Sonnet 5.x and still `0`
+for Haiku 4.5; `thinking: disabled` is still sent to Haiku 5.x callers that do not opt in, and
+the extractor's adaptive thinking still works; instructor's `MD_JSON` parse reads replies that
+carry a thinking block. Prompt caching needed one change: `llm.py`'s cache allowlist gained
+`vertex_ai/claude-` (`docs/PROMPT_CACHING.md`). `api/tests/test_model_request_goldens.py` pins the
+three Vertex ids' requests next to their Bedrock twins.
+
+**Caches keyed on the model id re-fill once per switched role:** the extraction memo, the
+response cache, the subject-card and event-decomposition stores and the settlement verdict store.
+The last one matters: switching the judge re-decides every cached settlement verdict on that
+forecast's next recompute (see the judge drop-in's header).
+
+**Alarms:** the CloudWatch extractor alarms (`terraform/monitoring.tf`) read `AWS/Bedrock`
+metrics, so they see no traffic once the extractor runs on Vertex AI.

@@ -223,10 +223,12 @@ def _spy(role: str, fn):
 
 # ── settings: repo defaults, then the two prod overrides ─────────────────────
 
-_TM_FIELDS = re.compile(r"_model$|^extractor_|^enable_prompt_cache$|^prompt_cache_ttl$|^model_api_|^aws_region$")
+_TM_FIELDS = re.compile(
+    r"_model$|^extractor_|^enable_prompt_cache$|^prompt_cache_ttl$|^model_api_|^aws_region$|^claude_vertex_location$"
+)
 _API_FIELDS = re.compile(
     r"_model$|_timeout_seconds$|^relevance_flex_|^jev_provider$|^jev_shadow_api_url$"
-    r"|^settlement_verifier_votes$|^subject_gate_languages$"
+    r"|^settlement_verifier_votes$|^subject_gate_languages$|^request_model_map$"
 )
 
 
@@ -506,6 +508,12 @@ QUIRK_MODELS = [
     "openrouter/google/gemini-3.5-flash-lite",
     # Neither cache nor any quirk (retro#650).
     "bedrock/qwen.qwen3-32b-v1:0",
+    # Claude on Vertex AI (Daatan/platform#69): the ids the vertex-claude-*.conf drop-ins set. Same
+    # quirks as their Bedrock twins, plus the prompt cache via the "vertex_ai/claude-" marker. No
+    # vertex_location kwarg here: claude_vertex_location is empty by default.
+    "vertex_ai/claude-haiku-5-5@default",
+    "vertex_ai/claude-haiku-4-5@20251001",
+    "vertex_ai/claude-sonnet-5-5@default",
 ]
 
 

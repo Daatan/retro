@@ -2223,10 +2223,32 @@ def build_claim_meta(req: ForecastRequest) -> Optional[str]:
     return "|".join(parts) if any(parts) else None
 
 
+def resolve_request_model(model: Optional[str], *, route: str) -> Optional[str]:
+    """A caller's request-body ``model`` after ``request_model_map`` (Daatan/platform#69).
+
+    Exact match only; a model not in the map, and ``None``, pass through unchanged, so with the
+    default empty map every request is untouched. One INFO line per rewrite: the callers that
+    send a body ``model`` are a twice-weekly cron and /llm's fallback leg, so the line is rare.
+    """
+    if not model:
+        return model
+    mapped = grouped(settings).core.request_model_map.get(model)
+    if not mapped or mapped == model:
+        return model
+    logger.info("event=request_model_mapped route=%s from=%s to=%s", route, model, mapped)
+    return mapped
+
+
 async def run_forecast(
     req: ForecastRequest,
     client: Optional[ApiKeyClient] = None,
 ) -> ForecastResponse:
+    # Daatan/platform#69: rewrite the body `model` first, so the cache key, every stage it
+    # reaches and the provenance all carry the model that actually runs. Assigned in place, like
+    # the per-key `req.articles` cap below.
+    mapped_model = resolve_request_model(req.model, route="forecast")
+    if mapped_model != req.model:
+        req.model = mapped_model
     limit = req.max_articles or settings.max_articles
     # Per-key ceiling (docs#57 item 1): clamps the search/extract limit AND the
     # caller-supplied articles list, which used to bypass every cap. Applied

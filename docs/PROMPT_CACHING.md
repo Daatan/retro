@@ -38,6 +38,12 @@ Later additions to the same path:
 - **Model allowlist (retro#650).** `llm.py` sends cache blocks only to model IDs containing
   `.anthropic.` or `.amazon.nova`; any other model gets the flat string (prefix still
   included) and logs `event=prompt_cache_skipped_unsupported_model`.
+- **Claude on Vertex AI (Daatan/platform#69).** The allowlist also matches `vertex_ai/claude-`:
+  Vertex takes the same Anthropic `cache_control` block, and litellm 1.110 passes it through
+  unchanged. Without it a switch to a `vertex_ai/claude-*` extractor would send the ~22.8k-token
+  prefix at full price on every call. Other `vertex_ai/` models (Gemini) still get the flat
+  string. Not yet measured against live Vertex AI: `api/scripts/smoke_claude_vertex.py` checks
+  the write-then-read on the box before a `vertex-claude-*.conf` drop-in is installed.
 - **Single-article requests (retro#564, retro#876).** A lone article has no second call
   inside the cache TTL to read the write, so the extractor prepends `PROMPT_PREFIX` to the
   prompt uncached (`cached_prefix=None`). The prefix is still sent — from 2026-08-21 to

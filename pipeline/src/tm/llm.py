@@ -44,7 +44,17 @@ logger = logging.getLogger(__name__)
 # only the cache-read cost saving is skipped. Allowlist, not denylist: an
 # unrecognized model is assumed NOT to support it, so a new model family added
 # to the fleet degrades to "full price" rather than to "every call fails".
-_PROMPT_CACHE_MODEL_MARKERS = (".anthropic.", ".amazon.nova")
+#
+# `vertex_ai/claude-` (Daatan/platform#69): Claude on Vertex AI takes the same Anthropic
+# `cache_control` block. litellm 1.110 sends it unchanged in the rawPredict body and lists
+# prompt caching for the Vertex Haiku 4.5 / Haiku 5.5 / Sonnet 5.5 ids. Without this marker a
+# switch to Vertex would silently drop the extractor's ~22.8k-token cached prefix to full price.
+# No live model id starts with it until a vertex-claude-*.conf drop-in is installed.
+_PROMPT_CACHE_MODEL_MARKERS = (".anthropic.", ".amazon.nova", "vertex_ai/claude-")
+
+# Claude on Vertex AI (Daatan/platform#69). The location for these comes from
+# `settings.claude_vertex_location` when it is set; see `apply_routing`.
+_VERTEX_CLAUDE_PREFIX = "vertex_ai/claude-"
 
 
 def _model_supports_prompt_cache(model: str) -> bool:
@@ -210,12 +220,24 @@ def apply_routing(kwargs: dict) -> dict:
     Mutates and returns ``kwargs``. When ``model_api_base`` is set we route to an
     OpenAI-compatible server; otherwise the ``bedrock/*`` model in
     ``kwargs["model"]`` is dispatched to AWS Bedrock under ``aws_region_name``.
+
+    A ``vertex_ai/claude-*`` model also gets ``vertex_location`` when
+    ``settings.claude_vertex_location`` is set (Daatan/platform#69). litellm prefers that
+    per-call kwarg to the process-wide ``VERTEXAI_LOCATION``, so Claude can use a different
+    Vertex location from /relevance's Gemini. Unset, nothing is added.
     """
     if settings.model_api_base:
         kwargs["api_base"] = settings.model_api_base
         kwargs["api_key"] = settings.model_api_key
     if settings.aws_region:
         kwargs["aws_region_name"] = settings.aws_region
+    model = kwargs.get("model")
+    if (
+        settings.claude_vertex_location
+        and isinstance(model, str)
+        and model.startswith(_VERTEX_CLAUDE_PREFIX)
+    ):
+        kwargs["vertex_location"] = settings.claude_vertex_location
     return kwargs
 
 

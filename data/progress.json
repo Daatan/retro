@@ -15443,8 +15443,8 @@
     "D07:toi": {
       "event_id": "D07",
       "source_id": "toi",
-      "status": "no_predictions",
-      "prediction_count": 0,
+      "status": "done",
+      "prediction_count": 1,
       "error": null,
       "failed_attempts": 0
     },
@@ -15459,8 +15459,8 @@
     "D07:ynet": {
       "event_id": "D07",
       "source_id": "ynet",
-      "status": "no_predictions",
-      "prediction_count": 0,
+      "status": "done",
+      "prediction_count": 1,
       "error": null,
       "failed_attempts": 0
     },
@@ -16073,5 +16073,5 @@
       "failed_attempts": 0
     }
   },
-  "last_updated": "2026-12-03T23:41:29.986126"
+  "last_updated": "2026-12-03T23:50:48.487056"
 }

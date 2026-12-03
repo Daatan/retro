@@ -91,7 +91,7 @@ grep 'event=effective_config ' /home/ubuntu/truthmachine/oracle_log.txt | tail -
 | `relevance-flex.conf` | `RELEVANCE_FLEX_ENABLED=true` + `RELEVANCE_FLEX_TIMEOUT_SECONDS=25`: `/relevance`'s Vertex calls on `short_form` requests go to Flex PayGo (half price, ~7–10 s), falling back to one standard call on any Flex failure; other `/relevance` requests keep the standard tier. Needs `relevance-model-vertex.conf`. **Not applied yet** (as of 2026-11-22, retro#1100): apply only after news-indexer's lane concurrency (ni#547) is live. | retro#1098 |
 | `vertex-claude-sonnet.conf` | `REQUEST_MODEL_MAP` = daatan's Bedrock Sonnet 5.5 id → `vertex_ai/claude-sonnet-5-5@default`, + `CLAUDE_VERTEX_LOCATION`/`VERTEXAI_PROJECT`/`GOOGLE_APPLICATION_CREDENTIALS`. Moves daatan's evidence second opinion (a `/forecast` body `model`) to Vertex AI. **Applied 2026-12-03 14:12 UTC** (Daatan/platform#69). | Daatan/platform#69 |
 | `vertex-claude-extractor.conf` | `EXTRACTOR_MODEL=vertex_ai/claude-haiku-5-5@default` + the same three Vertex variables. Sorts after `extractor-model.conf`, so it wins over the Bedrock pin. **Live since 2026-12-03 14:39 UTC** (Daatan/platform#69). | Daatan/platform#69 |
-| `vertex-claude-judge.conf` | `JUDGE_MODEL=vertex_ai/claude-haiku-4-5@20251001` + the same three Vertex variables. **Not applied**; apply last (fail-open judges, verdict-store re-roll: see its header). | Daatan/platform#69 |
+| `vertex-claude-judge.conf` | `JUDGE_MODEL=vertex_ai/claude-haiku-4-5@20251001` + the same three Vertex variables. **Not applied**; apply last (fail-open judges: see its header). The judge-keyed stores alias this id to the Bedrock one (`cache_model_id.py`), so cached verdicts carry over. | Daatan/platform#69 |
 
 ## Claude on Vertex AI (Daatan/platform#69)
 
@@ -114,7 +114,7 @@ Apply them one at a time, each only after the previous one has run cleanly:
    caches it re-fills are keyed on its own model, so no other request is affected.
 2. `vertex-claude-extractor.conf`: the live extractor. Watch `token_usage.cache_read_tokens` and
    extraction errors on `/forecast` responses.
-3. The batch lane (`truthmachine.service`): `infra/truthmachine.service.d/vertex-claude-batch.conf`
+3. The batch lane (`truthmachine.service`), **applied 2026-12-03 23:38 UTC**: `infra/truthmachine.service.d/vertex-claude-batch.conf`
    sets `EXTRACTOR_MODEL=vertex_ai/claude-haiku-5-5@default`,
    `AGGREGATOR_MODEL=vertex_ai/claude-haiku-4-5@20251001` and the same three Vertex variables
    (a test keeps them equal to the oracle-api files). It is a drop-in on the batch unit, not lines
@@ -127,12 +127,17 @@ Apply them one at a time, each only after the previous one has run cleanly:
    that, `.env` must set none of its five variables, and the smoke script must pass with the batch
    lane's own interpreter: `pipeline/.venv/bin/python api/scripts/smoke_claude_vertex.py --dropin
    infra/truthmachine.service.d/vertex-claude-batch.conf --roles extractor,aggregator`. The file
-   header has the exact commands, verification and the one-time cost: `gate_rejected` markers
-   stamped with the Bedrock id re-run through the gatekeeper once.
-4. `vertex-claude-judge.conf`, last. The settlement verifier and subject card fail open, and the
-   settlement verdict store is keyed on the model id, so the switch re-decides cached verdicts
-   against daatan's one-way `settled` latch. Whether to accept that re-roll is a decision for
-   Daatan/platform#69 before this step.
+   header has the exact commands, verification and the one-time cost: every negative marker
+   (`gate_rejected` and `no_predictions`) stamped with the Bedrock id re-runs once, gatekeeper
+   first, then the extractor for those that pass.
+4. `vertex-claude-judge.conf`, last. The settlement verifier and subject card fail open, so watch
+   `event=settlement_verifier_error` / `event=subject_card_error` after the restart. The settlement
+   verdict, subject card and event decomposition stores hash the model id into their keys;
+   `api/src/forecast_api/cache_model_id.py` maps the Vertex id of Haiku 4.5 to the Bedrock one for
+   the key only, so the switch keeps every cached verdict instead of re-deciding it against
+   daatan's one-way `settled` latch (Mark's choice on Daatan/platform#69, 2026-12-03). Install it
+   only after that alias is deployed. A cache hit shows as `cached=` on the
+   `event=settlement_verifier` line.
 
 Not covered: the Nova stages (gatekeeper, a caller's Nova `/llm` model, the Jev gate A/B) and
 `CALIBRATE_EDGES_MODEL` (offline, env per run). Rollback of any step is deleting that

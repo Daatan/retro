@@ -47,6 +47,8 @@ from typing import Optional
 
 import diskcache
 
+from .cache_model_id import cache_model_id
+
 logger = logging.getLogger(__name__)
 
 _stores: dict[str, diskcache.Cache] = {}
@@ -71,8 +73,9 @@ def verdict_key(prompt: str, *, model: str, samples: int, config_fingerprint: st
     parts) means anything that changes what the model is asked — the
     question, the direction, a vote's claim/quote/outlet/date, the prefix
     text itself — changes the key, with no separate prompt-version constant
-    to forget to bump."""
-    payload = "\x1f".join((model, str(samples), config_fingerprint, prompt))
+    to forget to bump. The model goes through ``cache_model_id``, so the same model on
+    another cloud keeps its verdicts (Daatan/platform#69)."""
+    payload = "\x1f".join((cache_model_id(model), str(samples), config_fingerprint, prompt))
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 

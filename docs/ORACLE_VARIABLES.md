@@ -763,7 +763,9 @@ decision samples the model `settlement_verifier_votes` times (default 3, keep it
 the majority; the result is stored (`settlement_verdict_store.py` — diskcache under `data_dir`,
 cross-worker, survives deploys) keyed on the **built prompt** (question, direction, votes,
 prefix text — so editing the prompt invalidates naturally) plus model, sample count and the
-settlement-config fingerprint. Both directions are sticky: a YES and a NO are equally durable
+settlement-config fingerprint. The model is the key's id, not always the call's: the same model
+under another provider's id shares one key (`cache_model_id.py`, Daatan/platform#69; the
+subject card and event decomposition stores use it too). Both directions are sticky: a YES and a NO are equally durable
 until the vote-set, config, model or prompt changes — determinism is the property being bought,
 and a veto that could be out-rolled by recomputing until it flips would be no latch at all.
 Never stored: **errored** verdicts (fail-open must stay transient — caching one would turn a

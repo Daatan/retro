@@ -21,6 +21,7 @@ from typing import Optional
 
 import diskcache
 
+from .cache_model_id import cache_model_id
 from .subject_card import SUBJECT_CARD_PROMPT_VERSION, SubjectCard
 
 logger = logging.getLogger(__name__)
@@ -42,8 +43,11 @@ def _get_store(path: Path) -> diskcache.Cache:
 
 def subject_card_key(question: str, resolution_criteria: Optional[str], *, model: str) -> str:
     """Hash the exact inputs — an edited question or criteria naturally invalidates the
-    entry; the prompt version is in the key so a prompt change does too."""
-    payload = "\x1f".join((SUBJECT_CARD_PROMPT_VERSION, model, question, resolution_criteria or ""))
+    entry; the prompt version is in the key so a prompt change does too. The model goes
+    through ``cache_model_id`` (Daatan/platform#69)."""
+    payload = "\x1f".join(
+        (SUBJECT_CARD_PROMPT_VERSION, cache_model_id(model), question, resolution_criteria or "")
+    )
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 

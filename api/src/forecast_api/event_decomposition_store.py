@@ -26,6 +26,8 @@ from typing import Optional
 
 import diskcache
 
+from .cache_model_id import cache_model_id
+
 logger = logging.getLogger(__name__)
 
 _stores: dict[str, diskcache.Cache] = {}
@@ -47,8 +49,9 @@ def _get_store(path: Path) -> diskcache.Cache:
 def decomposition_key(question: str, resolution_criteria: Optional[str], *, model: str) -> str:
     """One question's identity. Hashing the exact inputs (rather than a separate
     question id) means an edited question or resolution_criteria naturally
-    invalidates the cache — no version constant to remember to bump."""
-    payload = "\x1f".join((model, question, resolution_criteria or ""))
+    invalidates the cache — no version constant to remember to bump. The model goes
+    through ``cache_model_id`` (Daatan/platform#69)."""
+    payload = "\x1f".join((cache_model_id(model), question, resolution_criteria or ""))
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 

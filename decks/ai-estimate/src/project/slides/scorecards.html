@@ -1,0 +1,15 @@
+<section id="scorecards" class="light" style="justify-content:space-between" data-transition="fade">
+<div style="display:flex; flex-direction:column; gap:16px">
+<p class="eyebrow">Scoring people</p>
+<h2>Three separate scorecards</h2>
+</div>
+<table class="fade" style="--i:1; font-family:'Inter', Arial, sans-serif; font-size:28px; color:#111C2B">
+<tr><th style="width:22%"></th><th style="width:26%">Sources board</th><th style="width:26%">Pundit ratings</th><th style="width:26%">Credibility shadow</th></tr>
+<tr><td>Shown at</td><td>/leaderboard/sources</td><td>elections site, /pundits</td><td>not shown: a future weight</td></tr>
+<tr><td>Reads</td><td>author_lean</td><td>stance</td><td>stance</td></tr>
+<tr><td>Opinion pieces</td><td>included</td><td>included, certainty ≥ 0.3</td><td>excluded</td></tr>
+<tr><td>Scored with</td><td>Brier, bits vs coin flip, OpenSkill</td><td>Brier, ELO, Glicko-2</td><td>Brier, shrunk to a weight 0.25–2.0</td></tr>
+<tr><td>Moves the estimate</td><td>no</td><td>no</td><td>no, switched off</td></tr>
+</table>
+<p class="text fade" style="--i:2">Both public boards rank by a cautious score, rating minus three times its uncertainty (OpenSkill for sources, Glicko-2 for pundits), and show a row only after 4 resolved forecasts. Pundit ratings cover one tag, israeli-elections-2026, are recalculated daily, and count only forecasts with an approved outcome cutoff.</p>
+</section>

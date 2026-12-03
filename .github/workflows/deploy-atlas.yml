@@ -10,6 +10,7 @@ on:
       - oracle-mcp-test.html
       - 'bayesoracle/**'
       - 'studies/**'
+      - 'decks/**'
       - .github/workflows/deploy-atlas.yml
 
   # Allow manual trigger from GitHub UI
@@ -59,6 +60,14 @@ jobs:
 
           # Hand-built retro case studies (studies/<slug>/index.html + CSV)
           if [ -d studies ]; then cp -r studies _site/studies && rm -f _site/studies/README.md; fi
+
+          # Unlisted explainer decks (decks/<slug>/index.html, self-contained, noindex).
+          # Nothing links to them; they are shared by URL only.
+          # Only each deck's index.html is published; its src/ and the builder stay in the repo.
+          if [ -d decks ]; then
+            cp -r decks _site/decks
+            rm -rf _site/decks/README.md _site/decks/build_pages.py _site/decks/*/src
+          fi
 
       - name: Setup Pages
         uses: actions/configure-pages@v6

@@ -1,0 +1,32 @@
+<section id="glide" class="light" style="justify-content:space-between" data-transition="fade">
+<div style="display:flex; flex-direction:column; gap:16px">
+<p class="eyebrow">The number · time</p>
+<h2>Quiet days count too</h2>
+</div>
+<div style="display:flex; gap:64px; align-items:center">
+<div class="fade" style="--i:1; position:relative; width:880px; height:580px">
+<svg aria-label="Two curves from 50% at the last anchor to the deadline: ‘will X happen by D’ glides down toward 3%, ‘will X still hold at D’ glides up toward 97%" style="position:absolute; left:0; top:0" width="880" height="520" viewBox="0 0 880 520">
+<line x1="40" y1="500" x2="840" y2="500" stroke="#C9C2B2" stroke-width="2"/>
+<line x1="40" y1="260" x2="840" y2="260" stroke="#C9C2B2" stroke-width="2" stroke-dasharray="10 10"/>
+<line x1="840" y1="20" x2="840" y2="500" stroke="#C9C2B2" stroke-width="2"/>
+<path d="M 40 260 L 65 255 L 90 249 L 115 244 L 140 238 L 165 233 L 190 227 L 215 221 L 240 215 L 265 208 L 290 202 L 315 195 L 340 189 L 365 182 L 390 175 L 415 168 L 440 161 L 465 153 L 490 146 L 515 138 L 540 130 L 565 122 L 590 113 L 615 105 L 640 96 L 665 88 L 690 78 L 715 69 L 740 60 L 765 50 L 790 40 L 815 34 L 840 34" fill="none" stroke="#8C540A" stroke-width="6" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M 40 260 L 65 265 L 90 271 L 115 276 L 140 282 L 165 287 L 190 293 L 215 299 L 240 305 L 265 312 L 290 318 L 315 325 L 340 331 L 365 338 L 390 345 L 415 352 L 440 359 L 465 367 L 490 374 L 515 382 L 540 390 L 565 398 L 590 407 L 615 415 L 640 424 L 665 432 L 690 442 L 715 451 L 740 460 L 765 470 L 790 480 L 815 486 L 840 486" fill="none" stroke="#2B62A6" stroke-width="6" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="40" cy="260" r="12" fill="#111C2B"/>
+</svg>
+<p style="position:absolute; left:280px; top:20px; width:360px; font-size:24px; font-weight:600; color:#8C540A">Will X still hold at D?</p>
+<p style="position:absolute; left:280px; top:456px; width:360px; font-size:24px; font-weight:600; color:#2B62A6">Will X happen by D?</p>
+<p style="position:absolute; left:0px; top:192px; width:90px; font-size:24px; font-weight:600; color:#111C2B">50%</p>
+<p style="position:absolute; left:0px; top:536px; width:300px; font-size:24px; color:#626879">last anchor</p>
+<p style="position:absolute; left:640px; top:536px; width:240px; font-size:24px; color:#626879; text-align:right">deadline</p>
+</div>
+<div style="flex:1; display:flex; flex-direction:column; gap:28px">
+<div class="rise" style="--i:2; display:flex; flex-direction:column; gap:8px">
+<p class="formula" style="font-size:40px">P = 1 − (1 − P_last)^c</p>
+<p class="text">c is the share of the remaining time still left since the last anchor. “Still holds at D” questions use P_last^c and drift up.</p>
+</div>
+<p class="text-lg rise" style="--i:3; border-top:2px solid #E2DDD0; padding-top:24px">A daily job re-quotes the number. Published values stay within 3–97%.</p>
+<p class="text-lg rise" style="--i:4">Only open-ended questions glide. One that resolves on a scheduled date, like an election, holds its level.</p>
+<p class="text-lg rise" style="--i:5">New evidence restarts the glide only if it moves the number by 3 points or more.</p>
+</div>
+</div>
+</section>

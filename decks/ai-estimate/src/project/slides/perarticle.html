@@ -1,0 +1,33 @@
+<section id="perarticle" class="light" style="justify-content:space-between" data-transition="fade">
+<div style="display:flex; flex-direction:column; gap:16px">
+<p class="eyebrow">What we extract</p>
+<h2>What each article carries</h2>
+</div>
+<div class="row">
+<div class="card rise" style="--i:1; flex:1; justify-content:space-between; gap:24px">
+<div style="display:flex; flex-direction:column; gap:16px">
+<p class="field">author_lean</p>
+<p class="text-lg">What the byline author personally expects, −1…+1. Empty when the author only reports facts or relays others.</p>
+</div>
+<p class="tag" style="border-top:2px solid #E2DDD0; padding-top:20px">Used to score the author</p>
+</div>
+<div class="card rise" style="--i:2; flex:1; justify-content:space-between; gap:24px">
+<div style="display:flex; flex-direction:column; gap:16px">
+<p class="field">fact_signal</p>
+<p class="text-lg">What the reported facts alone imply, with the framing stripped. Kept per claim too.</p>
+</div>
+<p class="tag" style="border-top:2px solid #E2DDD0; padding-top:20px">A guardrail and audits only</p>
+</div>
+<div class="card rise" style="--i:3; flex:1; justify-content:space-between; gap:24px">
+<div style="display:flex; flex-direction:column; gap:16px">
+<p class="field">event_actors<br>event_target</p>
+<p class="text-lg">Who acts, and on whom, in the main reported fact. With the day, they form an event key.</p>
+</div>
+<p class="tag" style="border-top:2px solid #E2DDD0; padding-top:20px">Used for same-event collapse</p>
+</div>
+</div>
+<div class="fade" style="--i:4; display:flex; gap:32px; align-items:baseline; border-top:2px solid #E2DDD0; padding-top:24px">
+<p class="tag">Kept for later, read by nothing yet</p>
+<p class="mono" style="font-size:24px; color:#4A5163">consensus_view · voice</p>
+</div>
+</section>

@@ -1,0 +1,80 @@
+{
+ "v": 5,
+ "createdOnFiles": {
+  "v": 1,
+  "at": "2026-12-03T11:23:42Z"
+ },
+ "lists": "css",
+ "format": {
+  "v": 1,
+  "shared": [
+   "project/deck.css"
+  ]
+ },
+ "title": "The AI estimate, in plain words",
+ "cover": "cover",
+ "order": [
+  "cover",
+  "inshort",
+  "part1",
+  "path",
+  "part2",
+  "perclaim",
+  "perarticle",
+  "part3",
+  "weight",
+  "classes",
+  "average",
+  "guards",
+  "valves",
+  "glide",
+  "notmove",
+  "part4",
+  "resolution",
+  "scorecards",
+  "versus",
+  "gaps",
+  "readnext"
+ ],
+ "sections": {
+  "s0": {
+   "description": "What the AI estimate is, in four points",
+   "start": "cover"
+  },
+  "s1": {
+   "description": "How an article reaches a forecast",
+   "start": "part1"
+  },
+  "s2": {
+   "description": "What the extractor takes from each article",
+   "start": "part2"
+  },
+  "s3": {
+   "description": "How claims become a probability, and what does not move it",
+   "start": "part3"
+  },
+  "s4": {
+   "description": "How authors, outlets and the Oracul itself are scored",
+   "start": "part4"
+  },
+  "s5": {
+   "description": "Known gaps and further reading",
+   "start": "gaps"
+  }
+ },
+ "faces": {
+  "space-grotesk": {
+   "family": "Space Grotesk",
+   "href": "https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400..700&display=swap"
+  },
+  "inter": {
+   "family": "Inter",
+   "href": "https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap"
+  },
+  "jetbrains-mono": {
+   "family": "JetBrains Mono",
+   "href": "https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&display=swap"
+  }
+ },
+ "designSystems": []
+}

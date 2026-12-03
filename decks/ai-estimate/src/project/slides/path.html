@@ -1,0 +1,51 @@
+<section id="path" class="light" style="justify-content:space-between" data-transition="fade">
+<div style="display:flex; flex-direction:column; gap:16px">
+<p class="eyebrow">The path</p>
+<h2>From a news feed to a forecast</h2>
+</div>
+<div style="display:flex; gap:16px">
+<div class="card rise" style="--i:1; flex:1; padding:28px 24px">
+<p class="num">1</p>
+<h3>Discover</h3>
+<p class="text">news-indexer reads RSS feeds, sitemaps and Telegram channels, translates non-English text and embeds every article.</p>
+</div>
+<x-shape kind="arrow-right" style="width:40px; height:24px; align-self:center; background:#8C540A"></x-shape>
+<div class="card rise" style="--i:2; flex:1; padding:28px 24px">
+<p class="num">2</p>
+<h3>Match</h3>
+<p class="text">The five nearest open forecasts at cosine ≥ 0.25. Short posts are checked against all of them.</p>
+</div>
+<x-shape kind="arrow-right" style="width:40px; height:24px; align-self:center; background:#8C540A"></x-shape>
+<div class="card rise" style="--i:3; flex:1; padding:28px 24px">
+<p class="num">3</p>
+<h3>Judge</h3>
+<p class="text">A small, fast model rules on each pair: does this article really bear on this question?</p>
+</div>
+<x-shape kind="arrow-right" style="width:40px; height:24px; align-self:center; background:#8C540A"></x-shape>
+<div class="card rise" style="--i:4; flex:1; padding:28px 24px">
+<p class="num">4</p>
+<h3>Read</h3>
+<p class="text">The extractor, a larger Claude model, reads the article together with the question.</p>
+</div>
+<x-shape kind="arrow-right" style="width:40px; height:24px; align-self:center; background:#8C540A"></x-shape>
+<div class="card rise" style="--i:5; flex:1; padding:28px 24px">
+<p class="num">5</p>
+<h3>Pool</h3>
+<p class="text">The row joins the forecast’s evidence pool, and the whole pool is recomputed.</p>
+</div>
+</div>
+<div style="display:flex; gap:32px">
+<div class="fade" style="--i:6; flex:1; display:flex; flex-direction:column; gap:8px; border-top:2px solid #E2DDD0; padding-top:24px">
+<p class="tag">Most pairs stop at step 3</p>
+<p class="text">Only pairs above the judge’s bar are delivered to the Oracul.</p>
+</div>
+<div class="fade" style="--i:7; flex:1; display:flex; flex-direction:column; gap:8px; border-top:2px solid #E2DDD0; padding-top:24px">
+<p class="tag">A new forecast looks back once</p>
+<p class="text">The 20 nearest articles from the last 30 days are judged for it, the same way.</p>
+</div>
+<div class="fade" style="--i:8; flex:1; display:flex; flex-direction:column; gap:8px; border-top:2px solid #E2DDD0; padding-top:24px">
+<p class="tag">Recompute, not nudge</p>
+<p class="text">Every new row rebuilds the estimate from the whole pool.</p>
+</div>
+</div>
+</section>

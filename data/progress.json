@@ -14691,8 +14691,8 @@
     "A20:walla": {
       "event_id": "A20",
       "source_id": "walla",
-      "status": "no_predictions",
-      "prediction_count": 0,
+      "status": "done",
+      "prediction_count": 1,
       "error": null,
       "failed_attempts": 0
     },
@@ -16073,5 +16073,5 @@
       "failed_attempts": 0
     }
   },
-  "last_updated": "2026-11-18T23:30:28.093164"
+  "last_updated": "2026-12-03T23:41:29.986126"
 }

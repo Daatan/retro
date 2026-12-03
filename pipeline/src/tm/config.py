@@ -247,6 +247,14 @@ class Settings(BaseSettings):
 
     aws_region: str = "us-east-1"
 
+    # Daatan/platform#69: Vertex AI location for Claude models (`vertex_ai/claude-*`) only. Empty
+    # (the default) adds nothing to any request, so litellm uses VERTEXAI_LOCATION, which the
+    # relevance-model-vertex.conf drop-in sets to `global` for Gemini. A separate knob because
+    # VERTEXAI_LOCATION is process-wide: pointing it at a regional endpoint for Claude would move
+    # /relevance's Gemini with it, and 3.5 Flash-Lite is served from `global` only. Set by the
+    # vertex-claude-*.conf drop-ins (infra/oracle-api.service.d/), not by any code default.
+    claude_vertex_location: str = ""
+
     data_dir: Path = Path("/app/data")
     vault_dir: Path = Path("")  # empty = data_dir/vault2 (avoids root-owned vault/)
 

@@ -21,6 +21,7 @@ version heading — see `docs/ORACLE_DEPLOY.md` § Cutting a release.
 ## [Unreleased]
 
 ### Added
+- Claude on Vertex AI by config (Daatan/platform#69), inert until a drop-in is installed: the prompt-cache allowlist matches `vertex_ai/claude-`; `CLAUDE_VERTEX_LOCATION` (default empty) sets `vertex_location` on `vertex_ai/claude-*` calls only; `REQUEST_MODEL_MAP` (default `{}`) rewrites a caller's body `model` on `/forecast` and `/llm` exactly, logging `event=request_model_mapped`. New, not-installed drop-ins `vertex-claude-{sonnet,extractor,judge}.conf` and the smoke script `api/scripts/smoke_claude_vertex.py`. No request changes with the defaults; no existing request golden moved.
 - `/fetch-url` and the MCP `fetch_article` tool log one line per call: `article fetch caller=<rest:client-ip|mcp> outcome=<ok|rejected> status=… reason=… ms=… url=…`. Rejections are logged too: the up-front public-address check (`reason=unsafe_url`), a blocked redirect or host (`unsafe_redirect_or_host`), a failed GET (`fetch_error:<exception class>`), a non-200 upstream status (`upstream_status:<code>`) and an empty body (`empty_body`). The URL is caller-supplied, so the log line holds at most 300 characters of it, with non-printable characters replaced by `?`. Responses are unchanged: the reason stays out of the 422 body.
 
 ### Fixed

@@ -205,6 +205,52 @@ class TestApplyRouting:
         assert "aws_region_name" not in out
 
 
+class TestClaudeVertexLocation:
+    """Daatan/platform#69: `claude_vertex_location` puts `vertex_location` on Claude-on-Vertex
+    calls only. Empty by default, so no request changes until a vertex-claude-*.conf drop-in
+    sets it; Gemini keeps the process-wide VERTEXAI_LOCATION (`global` for 3.5 Flash-Lite)."""
+
+    def test_default_adds_nothing(self, monkeypatch):
+        monkeypatch.setattr(llm.settings, "claude_vertex_location", "")
+        out = llm.apply_routing({"model": "vertex_ai/claude-haiku-5-5@default"})
+        assert "vertex_location" not in out
+
+    def test_set_location_reaches_vertex_claude(self, monkeypatch):
+        monkeypatch.setattr(llm.settings, "claude_vertex_location", "us-east5")
+        out = llm.apply_routing({"model": "vertex_ai/claude-sonnet-5-5@default"})
+        assert out["vertex_location"] == "us-east5"
+
+    @pytest.mark.parametrize("model", [
+        "vertex_ai/gemini-3.5-flash-lite",          # /relevance: must stay on VERTEXAI_LOCATION
+        "bedrock/us.anthropic.claude-haiku-5-5",    # Bedrock Claude: region is aws_region_name
+        "openrouter/anthropic/claude-haiku-5-5",
+    ])
+    def test_other_models_never_get_it(self, monkeypatch, model):
+        monkeypatch.setattr(llm.settings, "claude_vertex_location", "us-east5")
+        out = llm.apply_routing({"model": model})
+        assert "vertex_location" not in out
+
+    async def test_structured_and_text_paths_both_carry_it(self, monkeypatch):
+        monkeypatch.setattr(llm.settings, "claude_vertex_location", "europe-west1")
+        captured: dict = {}
+
+        async def fake_create(**kwargs):
+            captured["structured"] = kwargs
+            return ("OUT", SimpleNamespace(usage=None))
+
+        async def fake_acompletion(**kwargs):
+            captured["text"] = kwargs
+            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="x"))], usage=None)
+
+        monkeypatch.setattr(llm.client.chat.completions, "create_with_completion", fake_create)
+        monkeypatch.setattr(llm.litellm, "acompletion", fake_acompletion)
+        model = "vertex_ai/claude-haiku-4-5@20251001"
+        await llm.complete_structured(model, dict, "P", max_tokens=10, timeout=5)
+        await llm.complete_text_once_with_usage(model, "P", max_tokens=10)
+        assert captured["structured"]["vertex_location"] == "europe-west1"
+        assert captured["text"]["vertex_location"] == "europe-west1"
+
+
 # ── extract_usage ────────────────────────────────────────────────────────────
 
 class TestExtractUsage:
@@ -356,6 +402,10 @@ class TestModelSupportsPromptCache:
         "bedrock/us.anthropic.claude-sonnet-4-5-20250929-v1:0",
         "bedrock/us.amazon.nova-micro-v1:0",
         "bedrock/us.amazon.nova-2-lite-v1:0",
+        # Daatan/platform#69: Claude on Vertex AI takes the same Anthropic cache_control block.
+        "vertex_ai/claude-haiku-5-5@default",
+        "vertex_ai/claude-haiku-4-5@20251001",
+        "vertex_ai/claude-sonnet-5-5@default",
     ])
     def test_known_supported_families(self, model):
         assert llm._model_supports_prompt_cache(model) is True
@@ -365,6 +415,8 @@ class TestModelSupportsPromptCache:
         "bedrock/zai.glm-4.7-flash",
         "bedrock/us.meta.llama4-scout-17b-instruct-v1:0",
         "bedrock/us.deepseek.r1-v1:0",
+        # Vertex is not cache-capable as a whole: only its Claude ids carry the marker.
+        "vertex_ai/gemini-3.5-flash-lite",
     ])
     def test_unrecognized_families_default_to_unsupported(self, model):
         assert llm._model_supports_prompt_cache(model) is False
@@ -613,6 +665,21 @@ class TestCompleteStructuredPromptCaching:
 
         await llm.complete_structured(
             "bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0", dict, "SUFFIX",
+            max_tokens=10, timeout=5, cached_prefix="PREFIX ",
+        )
+        assert captured["messages"] == [{"role": "user", "content": [
+            {"type": "text", "text": "PREFIX ", "cache_control": {"type": "ephemeral"}},
+            {"type": "text", "text": "SUFFIX"},
+        ]}]
+
+    async def test_vertex_claude_gets_the_cache_marked_blocks(self, monkeypatch):
+        """Daatan/platform#69: without the "vertex_ai/claude-" marker the extractor's prefix
+        would go out as one flat string on Vertex, at full input price on every call."""
+        monkeypatch.setattr(llm.settings, "enable_prompt_cache", True)
+        captured = self._patch_client(monkeypatch)
+
+        await llm.complete_structured(
+            "vertex_ai/claude-haiku-5-5@default", dict, "SUFFIX",
             max_tokens=10, timeout=5, cached_prefix="PREFIX ",
         )
         assert captured["messages"] == [{"role": "user", "content": [

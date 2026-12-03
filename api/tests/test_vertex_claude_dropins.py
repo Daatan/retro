@@ -1,0 +1,115 @@
+"""Daatan/platform#69: the committed vertex-claude-*.conf drop-ins parse as intended.
+
+They are hand-synced to the box, so a quoting or ordering mistake would surface only when someone
+installs one on production. These tests read the committed files the way systemd does
+(`effective_config.parse_dropins`: lexical order, last assignment wins, shlex quoting) and feed the
+result to the real settings classes.
+"""
+
+import importlib.util
+import shutil
+from pathlib import Path
+
+import pytest
+
+from forecast_api.config import ApiSettings
+from forecast_api.effective_config import parse_dropins
+from tm.config import Settings as PipelineSettings
+
+DROPIN_DIR = Path(__file__).resolve().parents[2] / "infra" / "oracle-api.service.d"
+VERTEX_FILES = ("vertex-claude-extractor.conf", "vertex-claude-judge.conf", "vertex-claude-sonnet.conf")
+WIF_CONFIG = "/home/ubuntu/.config/gcloud/oracul-wif.json"
+
+
+def _env_of(tmp_path: Path, names) -> dict[str, tuple[str, str]]:
+    d = tmp_path / "oracle-api.service.d"
+    d.mkdir()
+    for name in names:
+        shutil.copy(DROPIN_DIR / name, d / name)
+    env, unreadable = parse_dropins(d)
+    assert unreadable == []
+    return env
+
+
+@pytest.mark.parametrize("name", VERTEX_FILES)
+def test_each_file_parses_and_carries_the_vertex_env(tmp_path, name):
+    env = _env_of(tmp_path, [name])
+    assert env["CLAUDE_VERTEX_LOCATION"][0]
+    assert env["VERTEXAI_PROJECT"][0]
+    assert env["GOOGLE_APPLICATION_CREDENTIALS"][0] == WIF_CONFIG
+
+
+@pytest.mark.parametrize("name", VERTEX_FILES)
+def test_no_file_sets_the_process_wide_vertex_location(tmp_path, name):
+    """VERTEXAI_LOCATION moves /relevance's Gemini too (relevance-model-vertex.conf sets `global`)."""
+    assert "VERTEXAI_LOCATION" not in _env_of(tmp_path, [name])
+
+
+def test_the_files_agree_on_the_shared_vertex_variables(tmp_path):
+    """One process-wide value each, and the lexically last installed file wins: if the files
+    differed, installing a second one would silently change the first one's location."""
+    shared = ("CLAUDE_VERTEX_LOCATION", "VERTEXAI_PROJECT", "GOOGLE_APPLICATION_CREDENTIALS")
+    values = set()
+    for name in VERTEX_FILES:
+        (tmp_path / name).mkdir()
+        env = _env_of(tmp_path / name, [name])
+        values.add(tuple(env[k][0] for k in shared))
+    assert len(values) == 1
+
+
+def test_extractor_file_sets_a_vertex_claude_extractor(tmp_path, monkeypatch):
+    env = _env_of(tmp_path, ["vertex-claude-extractor.conf"])
+    for k, (v, _f) in env.items():
+        monkeypatch.setenv(k, v)
+    s = PipelineSettings(_env_file=None)
+    assert s.extractor_model == "vertex_ai/claude-haiku-5-5@default"
+    assert s.claude_vertex_location == env["CLAUDE_VERTEX_LOCATION"][0]
+
+
+def test_judge_file_sets_a_vertex_claude_judge(tmp_path, monkeypatch):
+    env = _env_of(tmp_path, ["vertex-claude-judge.conf"])
+    for k, (v, _f) in env.items():
+        monkeypatch.setenv(k, v)
+    assert ApiSettings(_env_file=None).judge_model == "vertex_ai/claude-haiku-4-5@20251001"
+
+
+def test_sonnet_file_map_is_valid_json_that_settings_accept(tmp_path, monkeypatch):
+    env = _env_of(tmp_path, ["vertex-claude-sonnet.conf"])
+    for k, (v, _f) in env.items():
+        monkeypatch.setenv(k, v)
+    assert ApiSettings(_env_file=None).request_model_map == {
+        "bedrock/us.anthropic.claude-sonnet-5-5": "vertex_ai/claude-sonnet-5-5@default",
+    }
+
+
+def test_installed_beside_every_committed_dropin_the_vertex_values_win(tmp_path):
+    """Lexical order: vertex-claude-extractor.conf must sort after extractor-model.conf (the
+    Bedrock pin) so its EXTRACTOR_MODEL is the one systemd applies; and adding all three must
+    leave relevance-model-vertex.conf's VERTEXAI_LOCATION and RELEVANCE_MODEL as they were."""
+    committed = sorted(p.name for p in DROPIN_DIR.glob("*.conf"))
+    (tmp_path / "before").mkdir()
+    (tmp_path / "after").mkdir()
+    without = _env_of(tmp_path / "before", [n for n in committed if n not in VERTEX_FILES])
+    with_all = _env_of(tmp_path / "after", committed)
+
+    assert with_all["EXTRACTOR_MODEL"] == ("vertex_ai/claude-haiku-5-5@default", "vertex-claude-extractor.conf")
+    assert with_all["JUDGE_MODEL"][1] == "vertex-claude-judge.conf"
+    for key in ("VERTEXAI_LOCATION", "RELEVANCE_MODEL"):
+        assert with_all[key] == without[key]
+    # The shared project / credential values agree with the relevance drop-in's.
+    for key in ("VERTEXAI_PROJECT", "GOOGLE_APPLICATION_CREDENTIALS"):
+        assert with_all[key][0] == without[key][0]
+
+
+def test_the_smoke_script_reads_each_file_as_systemd_does(tmp_path):
+    """scripts/smoke_claude_vertex.py has its own one-file parser (it runs before any settings
+    import); it must agree with parse_dropins, or the smoke test checks a different config."""
+    path = Path(__file__).resolve().parents[1] / "scripts" / "smoke_claude_vertex.py"
+    spec = importlib.util.spec_from_file_location("smoke_claude_vertex", path)
+    assert spec is not None and spec.loader is not None
+    smoke = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(smoke)
+    for name in VERTEX_FILES:
+        (tmp_path / name).mkdir()
+        expected = {k: v for k, (v, _f) in _env_of(tmp_path / name, [name]).items()}
+        assert smoke.load_dropin(DROPIN_DIR / name) == expected

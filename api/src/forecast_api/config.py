@@ -705,6 +705,14 @@ class ApiSettings(BaseSettings):
     # Pinned to Haiku 4.5 while the extractor moved to Haiku 5.5 (retro#921, code default and
     # the extractor-model.conf drop-in), so these stages and the extractor differ on the box.
     judge_model: str = "bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0"
+    # Daatan/platform#69 — rewrites a caller's request-body `model` (/forecast's `model`, /llm's
+    # `model`) before anything uses it: the response-cache key, the extractor, the premise
+    # verifier, event decomposition, the subject card, provenance. Exact-match keys, JSON in the
+    # env, e.g. {"bedrock/us.anthropic.claude-sonnet-5-5": "vertex_ai/claude-sonnet-5-5@default"},
+    # so daatan's evidence second-opinion cron can move off Bedrock with no daatan release.
+    # Empty (the default) leaves every request untouched. Set by the vertex-claude-sonnet.conf
+    # drop-in, never by a code default. A model not in the map passes through unchanged.
+    request_model_map: dict[str, str] = {}
     # retro#911 — stages that used to share the gatekeeper's model. None = the
     # gatekeeper's (`tm` GATEKEEPER_MODEL, Nova Micro), so unset changes nothing.
     # `relevance_model`: the standalone /relevance endpoint news-indexer's judge calls. Prod

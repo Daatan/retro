@@ -2,6 +2,8 @@
 
 - infra/oracle-api.service.d/query-distill-vertex.conf: /forecast's query distillation only.
 - infra/truthmachine.service.d/gatekeeper-vertex-batch.conf: the batch lane's gatekeeper only.
+- infra/oracle-api.service.d/gatekeeper-shadow-vertex.conf: a log-only shadow of /forecast's live
+  gatekeeper; the live gate itself stays on Nova.
 
 Both are hand-synced, so a quoting or scope mistake would surface only on the box. These read the
 committed files the way systemd does (`effective_config.parse_dropins`) and feed the result to the
@@ -21,6 +23,7 @@ API_DIR = ROOT / "infra" / "oracle-api.service.d"
 BATCH_DIR = ROOT / "infra" / "truthmachine.service.d"
 DISTILL_FILE = "query-distill-vertex.conf"
 GATE_FILE = "gatekeeper-vertex-batch.conf"
+SHADOW_FILE = "gatekeeper-shadow-vertex.conf"
 RELEVANCE_FILE = "relevance-model-vertex.conf"
 FLASH_LITE = "vertex_ai/gemini-3.5-flash-lite"
 NOVA_MICRO = "bedrock/us.amazon.nova-micro-v1:0"
@@ -112,8 +115,25 @@ def test_the_smoke_script_reads_both_files_as_systemd_does(tmp_path):
     assert spec is not None and spec.loader is not None
     smoke = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(smoke)
-    assert {"gatekeeper", "distill"} <= set(smoke.ROLES)
-    for src, name in ((API_DIR, DISTILL_FILE), (BATCH_DIR, GATE_FILE)):
+    assert {"gatekeeper", "gatekeeper_shadow", "distill"} <= set(smoke.ROLES)
+    for src, name in ((API_DIR, DISTILL_FILE), (BATCH_DIR, GATE_FILE), (API_DIR, SHADOW_FILE)):
         (tmp_path / name).mkdir()
         expected = {k: v for k, (v, _f) in _env_of(tmp_path / name, src, [name]).items()}
         assert smoke.load_dropin(src / name) == expected
+
+
+def test_shadow_file_sets_only_the_shadow_model(tmp_path, monkeypatch):
+    """Mark's pick (2026-12-04): shadow + keep Nova. The file must not move the live gate."""
+    env = _env_of(tmp_path, API_DIR, [SHADOW_FILE])
+    assert set(env) == {"GATEKEEPER_SHADOW_MODEL"}
+    _apply(monkeypatch, env)
+    assert ApiSettings(_env_file=None).gatekeeper_shadow_model == FLASH_LITE
+    assert PipelineSettings(_env_file=None).gatekeeper_model == NOVA_MICRO
+
+
+def test_shadow_runs_on_the_model_relevance_already_runs(tmp_path):
+    """It borrows /relevance's Vertex variables, so it must name the same model."""
+    rel = _env_of(tmp_path, API_DIR, [RELEVANCE_FILE])
+    (tmp_path / "shadow").mkdir()
+    shadow = _env_of(tmp_path / "shadow", API_DIR, [SHADOW_FILE])
+    assert shadow["GATEKEEPER_SHADOW_MODEL"][0] == rel["RELEVANCE_MODEL"][0]

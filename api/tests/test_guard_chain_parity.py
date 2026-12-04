@@ -115,6 +115,7 @@ async def _run_live(monkeypatch, **overrides) -> list[tuple[str, dict[str, Any]]
                  "jev_gate_ab_enabled", "extraction_memo_enabled"):
         monkeypatch.setattr(api_settings, flag, False)
     monkeypatch.setattr(api_settings, "extractor_shadow_model", "")
+    monkeypatch.setattr(api_settings, "gatekeeper_shadow_model", "")
     monkeypatch.setattr(forecaster, "check_is_prediction", AsyncMock(return_value=(
         GatekeeperOutput(is_prediction=True, reason="judged", relevance_score=0.9), {})))
     monkeypatch.setattr(forecaster, "extract_predictions", AsyncMock(return_value=(
@@ -230,6 +231,7 @@ async def test_live_lane_now_logs_fact_signal_sign_mismatch(monkeypatch, caplog)
                  "jev_gate_ab_enabled", "extraction_memo_enabled"):
         monkeypatch.setattr(api_settings, flag, False)
     monkeypatch.setattr(api_settings, "extractor_shadow_model", "")
+    monkeypatch.setattr(api_settings, "gatekeeper_shadow_model", "")
     pred = PredictionExtraction(quote="q", claim="the vote failed", stance=0.9, certainty=0.9,
                                 fact_signal=-0.8, verified=True)
     monkeypatch.setattr(forecaster, "check_is_prediction", AsyncMock(return_value=(

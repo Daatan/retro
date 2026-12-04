@@ -932,6 +932,15 @@ class ApiSettings(BaseSettings):
     # e.g. bedrock/us.anthropic.claude-haiku-5-5 (needs the temperature/thinking handling in llm.py).
     extractor_shadow_model: str = ""
     extractor_shadow_timeout_seconds: float = 90.0
+    # Daatan/platform#69: gatekeeper MODEL shadow, same contract as the extractor shadow above.
+    # When non-empty, every /forecast article the live gate judges itself (no caller-supplied
+    # verdict, an LLM call actually made) is judged again on this model in a background task.
+    # One `event=gatekeeper_shadow` line per article logs both verdicts and relevance scores;
+    # where they differ, the inputs go to `data_dir/gatekeeper_shadow` (diskcache) for blind
+    # labelling. Log-only: the live gate keeps deciding. Empty = off.
+    # e.g. vertex_ai/gemini-3.5-flash-lite (needs relevance-model-vertex.conf's Vertex env).
+    gatekeeper_shadow_model: str = ""
+    gatekeeper_shadow_timeout_seconds: float = 30.0
 
     jev_gate_ab_enabled: bool = False
     jev_gate_ab_model: str = "bedrock/us.amazon.nova-micro-v1:0"

@@ -32,7 +32,9 @@ default today) and ``RELEVANCE_MODEL``. ``VERTEXAI_LOCATION`` is read by litellm
 environment and never passes through our kwargs, so no golden shows it. Every setting a request
 reads is reset to its class default first, so a developer's shell or ``.env`` cannot leak in.
 
-**Not covered here.** The extractor shadow call (``extractor_shadow_model``, off by default).
+**Not covered here.** The extractor shadow call (``extractor_shadow_model``, off by default) and
+the gatekeeper shadow call (``gatekeeper_shadow_model``, off by default; its kwargs are the live
+gate's plus ``model=``, pinned in ``test_gatekeeper_shadow.py``).
 Jev requests other than pass 1: the per-sentence scoring and date requests in ``run_jev_shadow``
 and the evidence_class corrector in ``jev_class.py`` (off by default). They share ``_ask``/``_post``
 with pass 1, so URL, headers and model are pinned; their question shapes are not. Offline A/B,

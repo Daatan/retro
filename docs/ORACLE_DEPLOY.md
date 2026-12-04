@@ -160,7 +160,10 @@ drop-in so each rolls back alone. The smoke script has a role for each (`--roles
    on `gatekeeper_model`, so every Nova-stamped one re-runs once on the switch (and on a rollback).
 
 Still on Nova Micro: `/forecast`'s live gatekeeper (oracle-api `GATEKEEPER_MODEL`, for articles
-whose caller supplies no verdict) until it is measured on live articles, and the Jev gate A/B
+whose caller supplies no verdict) until it is measured on live articles. The measurement is a
+log-only shadow: `infra/oracle-api.service.d/gatekeeper-shadow-vertex.conf` sets
+`GATEKEEPER_SHADOW_MODEL` (smoke role `gatekeeper_shadow`), which judges the same inputs again on
+Flash-Lite and logs `event=gatekeeper_shadow` (`docs/ORACLE_VARIABLES.md`). Also on Nova: the Jev gate A/B
 rewrite (`JEV_GATE_AB_MODEL`). Also on Bedrock: a caller's own `/llm` model (daatan's Nova Pro leg)
 and `CALIBRATE_EDGES_MODEL` (offline, env per run).
 

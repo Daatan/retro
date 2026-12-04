@@ -34,6 +34,8 @@
 "extractor_shadow_timeout_seconds",
 "forecast_relevance_bar",
 "forecast_timeout_seconds",
+"gatekeeper_shadow_model",
+"gatekeeper_shadow_timeout_seconds",
 "harmonic_source_discount",
 "hazard_shadow_enabled",
 "hazard_shadow_half_life_fraction",

@@ -93,7 +93,7 @@ grep 'event=effective_config ' /home/ubuntu/truthmachine/oracle_log.txt | tail -
 | `vertex-claude-extractor.conf` | `EXTRACTOR_MODEL=vertex_ai/claude-haiku-5-5@default` + the same three Vertex variables. Sorts after `extractor-model.conf`, so it wins over the Bedrock pin. **Live since 2026-12-03 14:39 UTC** (Daatan/platform#69). | Daatan/platform#69 |
 | `vertex-claude-judge.conf` | `JUDGE_MODEL=vertex_ai/claude-haiku-4-5@20251001` + the same three Vertex variables. **Applied 2026-12-03 23:46 UTC**, last (fail-open judges: see its header). The judge-keyed stores alias this id to the Bedrock one (`cache_model_id.py`), so cached verdicts carry over. | Daatan/platform#69 |
 | `query-distill-vertex.conf` | `QUERY_DISTILL_MODEL=vertex_ai/gemini-3.5-flash-lite`: `/forecast`'s search-keyword distillation moves off Nova Micro to `/relevance`'s model. The model only; needs `relevance-model-vertex.conf` for the Vertex variables. The live gatekeeper (`GATEKEEPER_MODEL`) is not touched. **Applied 2026-12-04 08:41 UTC.** | Daatan/platform#69 |
-| `gatekeeper-shadow-vertex.conf` | `GATEKEEPER_SHADOW_MODEL=vertex_ai/gemini-3.5-flash-lite`: a log-only second verdict on every article `/forecast`'s live gate judges itself (`event=gatekeeper_shadow`; disagreements stored under `data_dir/gatekeeper_shadow` for labelling). The live gate stays on Nova Micro and keeps deciding. The model only; needs `relevance-model-vertex.conf`. **Not installed.** | Daatan/platform#69 |
+| `gatekeeper-shadow-vertex.conf` | `GATEKEEPER_SHADOW_MODEL=vertex_ai/gemini-3.5-flash-lite`: a log-only second verdict on every article `/forecast`'s live gate judges itself (`event=gatekeeper_shadow`; disagreements stored under `data_dir/gatekeeper_shadow` for labelling). The live gate stays on Nova Micro and keeps deciding. The model only; needs `relevance-model-vertex.conf`. **Live since 2026-12-04 10:21 UTC.** | Daatan/platform#69 |
 
 ## Claude on Vertex AI (Daatan/platform#69)
 
@@ -153,16 +153,18 @@ drop-in so each rolls back alone. The smoke script has a role for each (`--roles
 1. `/forecast`'s query distillation: `infra/oracle-api.service.d/query-distill-vertex.conf` sets
    `QUERY_DISTILL_MODEL` only. Unset, it follows `GATEKEEPER_MODEL`. On the 30 most recent
    questions both models answered every call; Flash-Lite kept to 4–6 words where Nova ran to 9.
-2. The batch lane's gatekeeper: `infra/truthmachine.service.d/gatekeeper-vertex-batch.conf` sets
+2. The batch lane's gatekeeper, **applied 2026-12-04 10:21 UTC**: `infra/truthmachine.service.d/gatekeeper-vertex-batch.conf` sets
    `GATEKEEPER_MODEL` and `VERTEXAI_LOCATION=global` (Flash-Lite is served from `global` only),
    plus the project and credential `vertex-claude-batch.conf` carries. On 303 batch vault
    articles, judged against blind Claude Sonnet 5.5 labels from the same prompt: Nova Micro 15
    false rejects and 55 false passes as recorded, Flash-Lite 13 and 15. Negative markers are keyed
    on `gatekeeper_model`, so every Nova-stamped one re-runs once on the switch (and on a rollback).
+   Gemini's context window is 1,048,576 tokens; an article over it is recorded as unprocessable
+   (`no_predictions`, not `failed`), as Nova's overflow already was (retro#1152).
 
 Still on Nova Micro: `/forecast`'s live gatekeeper (oracle-api `GATEKEEPER_MODEL`, for articles
 whose caller supplies no verdict) until it is measured on live articles. The measurement is a
-log-only shadow: `infra/oracle-api.service.d/gatekeeper-shadow-vertex.conf` sets
+log-only shadow, live since 2026-12-04 10:21 UTC: `infra/oracle-api.service.d/gatekeeper-shadow-vertex.conf` sets
 `GATEKEEPER_SHADOW_MODEL` (smoke role `gatekeeper_shadow`), which judges the same inputs again on
 Flash-Lite and logs `event=gatekeeper_shadow` (`docs/ORACLE_VARIABLES.md`). Also on Nova: the Jev gate A/B
 rewrite (`JEV_GATE_AB_MODEL`). Also on Bedrock: a caller's own `/llm` model (daatan's Nova Pro leg)

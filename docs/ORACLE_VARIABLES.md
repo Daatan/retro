@@ -3375,7 +3375,7 @@ Why: Mark kept `/forecast`'s gate on Nova Micro until it is measured on live inp
 (2026-12-04). 55% of them are text no log keeps (caller-supplied text, `t.me` title + snippet,
 the title + snippet fallback), so an offline re-fetch could not reproduce them. The drop-in
 `infra/oracle-api.service.d/gatekeeper-shadow-vertex.conf` sets Gemini 3.5 Flash-Lite. It is
-hand-synced and not installed by deploy.
+hand-synced and not installed by deploy; it was installed on the box on 2026-12-04 at 10:21 UTC.
 
 ## 2026-10-16 — `quantity` corrected in code, not in the prompt (retro#935, PR#952/#953)
 

@@ -51,6 +51,8 @@ NON_STAGE_ENABLED_FLAGS = frozenset(
         "extraction_memo_enabled",
         # billing-tier switch with a built-in fallback, no shadow lane (retro#1098)
         "relevance_flex_enabled",
+        # aggregation switch gated by offline benchmark script (measure_bursts_and_diversity.py), no shadow lane
+        "burst_collapse_enabled",
     }
 )
 

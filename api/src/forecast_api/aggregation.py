@@ -25,7 +25,7 @@ from __future__ import annotations
 import logging
 import math
 from datetime import date, datetime, timedelta
-from typing import NamedTuple, Optional, Sequence
+from typing import Any, NamedTuple, Optional, Sequence
 
 logger = logging.getLogger(__name__)
 
@@ -1017,6 +1017,13 @@ class PoolAggregateResult(NamedTuple):
     # reports how dependent its pre-pin needle was on one outlet.
     max_swing: Optional[float] = None
     dominant_source: Optional[str] = None
+    # Unified burst collapse & concave excess-information diagnostics.
+    # None when burst_collapse_enabled is False and diversity_extremize_eta == 0.0
+    # so default responses keep exact compatibility with TestDiagnosticsStub.
+    n_eff_event: Optional[float] = None
+    echo_ratio: Optional[float] = None
+    delta_i_eff: Optional[float] = None
+    extremize_alpha: Optional[float] = None
 
 
 # Layer C's weight, per relevance band (retro#394).
@@ -1159,6 +1166,294 @@ def event_key_collapse_factors(
         for i in members:
             factors[i] = factor
     return factors
+
+
+# ── Evidence mechanism classification & concave excess-info extremizing ──────
+
+MECH_QUANT = 1
+MECH_OBSERVED_FACT = 2
+MECH_OFFICIAL_VOICE = 3
+MECH_REPORTING = 4
+
+_SECONDARY_MEDIA_PHRASES = (
+    "amid reports",
+    "according to reports",
+    "media reports",
+    "reports say",
+    "לפי פרסומים",
+    "על פי פרסומים",
+    "בעקבות פרסומים",
+    "לפי דיווחים",
+)
+
+
+def _claim_attr(obj: Any, name: str) -> Any:
+    v = getattr(obj, name, None)
+    if v is None and isinstance(obj, dict):
+        v = obj.get(name)
+    return v
+
+
+def _dominant_claim_for_mech(claims_detail: Optional[Sequence[Any]]) -> Optional[Any]:
+    if not claims_detail:
+        return None
+    best = None
+    best_rank = None
+    for i, c in enumerate(claims_detail):
+        try:
+            strength = float(_claim_attr(c, "claim_strength") or 0.0)
+        except (TypeError, ValueError):
+            strength = 0.0
+        rank = (-strength, i)
+        if best_rank is None or rank < best_rank:
+            best_rank = rank
+            best = c
+    return best
+
+
+def _date_in_claim_window(
+    associated_date: Optional[str],
+    claim_created_at: Optional[str],
+    claim_deadline: Optional[str],
+    lookback_days: int = 30,
+) -> bool:
+    """Return False only when an explicit associated date sits outside [created - lookback, deadline]."""
+    d = _parse_date(associated_date)
+    if d is None:
+        return True
+    created = _parse_date(claim_created_at)
+    if created is not None and d < created - timedelta(days=lookback_days):
+        return False
+    deadline = _parse_date(claim_deadline)
+    if deadline is not None and d > deadline:
+        return False
+    return True
+
+
+def classify_evidence_mechanism(
+    claims_detail: Optional[Sequence[Any]],
+    *,
+    evidence_class: Optional[str] = None,
+    verified: Optional[bool] = None,
+    is_occurrence: Optional[bool] = None,
+    claim_created_at: Optional[str] = None,
+    claim_deadline: Optional[str] = None,
+    lookback_days: int = 30,
+) -> Optional[int]:
+    """Deterministically classify a row into {1: QUANT, 2: OBSERVED_FACT, 3: OFFICIAL_VOICE, 4: REPORTING}
+    or ``None`` for pure opinion (excluded from corroborating set S_ev).
+
+    Reads directly from ``claims_detail`` (never from article-level ``SourceSignal.voice``,
+    which ``reduce_article`` nulls whenever ``fact_signal is None``).
+    """
+    if claims_detail:
+        classes = [_claim_attr(c, "evidence_class") for c in claims_detail]
+        if classes and all(ec == "opinion" for ec in classes):
+            return None
+
+    dom = _dominant_claim_for_mech(claims_detail)
+    ev_class = (_claim_attr(dom, "evidence_class") if dom is not None else None) or evidence_class
+    if ev_class == "opinion":
+        return None
+
+    voice = _claim_attr(dom, "voice") if dom is not None else None
+    voice_kind = _claim_attr(voice, "kind") if voice is not None else None
+    dom_verified = _claim_attr(dom, "verified") if dom is not None else None
+    eff_verified = dom_verified if dom_verified is not None else verified
+    dom_occ = _claim_attr(dom, "is_occurrence") if dom is not None else None
+    eff_occ = dom_occ if dom_occ is not None else is_occurrence
+    absent_reason = _claim_attr(dom, "fact_signal_absent_reason") if dom is not None else None
+    facet = _claim_attr(dom, "facet") if dom is not None else None
+    quote = str(_claim_attr(dom, "quote") or "").lower() if dom is not None else ""
+
+    quantity = _claim_attr(dom, "quantity") if dom is not None else None
+    assoc_date = (
+        (_claim_attr(quantity, "as_of") if quantity is not None else None)
+        or (_claim_attr(dom, "event_date") if dom is not None else None)
+    )
+    in_window = _date_in_claim_window(assoc_date, claim_created_at, claim_deadline, lookback_days=lookback_days)
+    is_opinion_precursor = eff_occ is False and absent_reason == "opinion"
+
+    if ev_class in ("cited_probability", "cited_share") and in_window and not is_opinion_precursor:
+        return MECH_QUANT
+
+    if (
+        ev_class == "reported_fact"
+        and eff_verified is not False
+        and voice_kind != "quoted_person"
+        and in_window
+        and not is_opinion_precursor
+    ):
+        return MECH_OBSERVED_FACT
+
+    has_secondary_media_ref = any(phrase in quote for phrase in _SECONDARY_MEDIA_PHRASES)
+    if (
+        (voice_kind in ("institution", "quoted_person") or facet in ("announcement", "denial"))
+        and not has_secondary_media_ref
+    ):
+        return MECH_OFFICIAL_VOICE
+
+    return MECH_REPORTING
+
+
+class ExcessCorroborationResult(NamedTuple):
+    """Output of anchored concave excess-information corroboration (Delta I_eff)."""
+
+    delta_i_eff: float
+    alpha: float
+    c_agree: float
+    g_mass: float
+    n_ev_clusters: int
+    bucket_masses: tuple[float, float, float, float]
+
+
+def compute_excess_corroboration(
+    stances: Sequence[float],
+    post_collapse_weights: Sequence[float],
+    cluster_ids: Sequence[int],
+    mechanism_categories: Sequence[Optional[int]],
+    *,
+    eta: float,
+    scale_s0: float = 1.0,
+    alpha_max: float = 2.2,
+    mass_floor: float = 0.5,
+    clamp_eps: float = 0.01,
+) -> ExcessCorroborationResult:
+    """Compute anchored concave excess corroborative information Delta I_eff and extremizing factor alpha.
+
+    Groups rows by post-collapse ``cluster_ids`` so each collapsed cluster B_g contributes
+    its total post-collapse weight W_{B_g} (== max_{i in B_g} w_i^raw) and weighted mean logit l_{B_g}.
+    Pure opinion clusters (category is None) participate in C_agree's denominator / mean
+    but are strictly excluded from the corroborating set S_ev.
+
+    Invariants guaranteed mathematically:
+      - |S_ev| <= 1 => Delta I_eff == 0.0 => alpha == 1.0.
+      - Removing the heaviest anchor cluster g* before summing M_k^{corr} guarantees
+        strict monotonicity whenever ANY independent positive corroborating cluster is added.
+      - Common scale s_0 > 0 respects evidence-class weight while ln(1 + M_k^{corr}/s_0)
+        saturates within any single mechanism bucket.
+    """
+    n = len(stances)
+    if n == 0 or len(post_collapse_weights) != n or len(cluster_ids) != n:
+        return ExcessCorroborationResult(0.0, 1.0, 0.0, 0.0, 0, (0.0, 0.0, 0.0, 0.0))
+
+    groups: dict[int, list[int]] = {}
+    for i, cid in enumerate(cluster_ids):
+        groups.setdefault(cid, []).append(i)
+
+    # Build per-cluster summaries: (weight, weighted_logit, category)
+    cluster_summaries: list[tuple[float, float, Optional[int]]] = []
+    for members in groups.values():
+        w_sum = sum(post_collapse_weights[i] for i in members)
+        if w_sum <= 0.0:
+            continue
+        l_num = 0.0
+        for i in members:
+            p = clamp(stance_to_prob(stances[i]), clamp_eps, 1.0 - clamp_eps)
+            l_num += post_collapse_weights[i] * logit(p)
+        l_mean = l_num / w_sum
+
+        # Cluster category: heaviest member's non-None category (ties broken by smallest category id).
+        best_cat: Optional[int] = None
+        best_rank: Optional[tuple[float, int]] = None
+        for i in members:
+            cat = mechanism_categories[i] if i < len(mechanism_categories) else None
+            if cat is None:
+                continue
+            rank = (-post_collapse_weights[i], cat)
+            if best_rank is None or rank < best_rank:
+                best_rank = rank
+                best_cat = cat
+        cluster_summaries.append((w_sum, l_mean, best_cat))
+
+    total_w = sum(w for w, _, _ in cluster_summaries)
+    if total_w <= 0.0:
+        return ExcessCorroborationResult(0.0, 1.0, 0.0, 0.0, 0, (0.0, 0.0, 0.0, 0.0))
+
+    signed_sum = sum(
+        w * (1.0 if l_val > 0.0 else -1.0 if l_val < 0.0 else 0.0)
+        for w, l_val, _ in cluster_summaries
+    )
+    c_agree = (abs(signed_sum) / total_w) ** 2
+
+    s_ev = [(w, cat) for w, _, cat in cluster_summaries if cat is not None and w > 0.0]
+    ev_mass = sum(w for w, _ in s_ev)
+    g_mass = min(1.0, ev_mass / mass_floor) if mass_floor > 0.0 else 1.0
+
+    if len(s_ev) <= 1 or scale_s0 <= 0.0:
+        return ExcessCorroborationResult(0.0, 1.0, c_agree, g_mass, len(s_ev), (0.0, 0.0, 0.0, 0.0))
+
+    # Anchor g* = argmax (W_{B_g}, -m(B_g)): heaviest weight, tie-break smallest category index.
+    anchor_idx = min(range(len(s_ev)), key=lambda idx: (-s_ev[idx][0], s_ev[idx][1]))
+    buckets = [0.0, 0.0, 0.0, 0.0]
+    for idx, (w, cat) in enumerate(s_ev):
+        if idx == anchor_idx:
+            continue
+        if 1 <= cat <= 4:
+            buckets[cat - 1] += w
+
+    delta_i_eff = sum(math.log1p(m_k / scale_s0) for m_k in buckets)
+    raw_alpha = 1.0 + max(0.0, eta) * delta_i_eff * c_agree * g_mass
+    alpha = min(max(1.0, alpha_max), raw_alpha)
+    return ExcessCorroborationResult(
+        delta_i_eff=delta_i_eff,
+        alpha=alpha,
+        c_agree=c_agree,
+        g_mass=g_mass,
+        n_ev_clusters=len(s_ev),
+        bucket_masses=(buckets[0], buckets[1], buckets[2], buckets[3]),
+    )
+
+
+def extremize_pooled_estimate(
+    mean: float,
+    ci_low: float,
+    ci_high: float,
+    std: float,
+    *,
+    alpha: float,
+    clamp_eps: float = 0.01,
+) -> tuple[float, float, float, float]:
+    """Scale pooled log-odds by alpha >= 1.0 (bit-identical no-op when alpha <= 1.0)."""
+    if alpha <= 1.0:
+        return mean, ci_low, ci_high, std
+
+    p_mean = clamp(stance_to_prob(mean), clamp_eps, 1.0 - clamp_eps)
+    l_mean = logit(p_mean)
+    l_star = alpha * l_mean
+    p_star = clamp(sigmoid(l_star), clamp_eps, 1.0 - clamp_eps)
+    mean_star = prob_to_stance(p_star)
+
+    # Shift CI in logit space by (l_star - l_mean) so CI stays centered on mean_star
+    # and never inverts across [clamp_eps, 1 - clamp_eps].
+    delta_l = l_star - l_mean
+    p_lo = clamp(stance_to_prob(ci_low), clamp_eps, 1.0 - clamp_eps)
+    p_hi = clamp(stance_to_prob(ci_high), clamp_eps, 1.0 - clamp_eps)
+    lo_star = prob_to_stance(clamp(sigmoid(logit(p_lo) + delta_l), clamp_eps, 1.0 - clamp_eps))
+    hi_star = prob_to_stance(clamp(sigmoid(logit(p_hi) + delta_l), clamp_eps, 1.0 - clamp_eps))
+    lo_star = min(lo_star, mean_star)
+    hi_star = max(hi_star, mean_star)
+    return mean_star, lo_star, hi_star, std
+
+
+def compute_event_diagnostics(
+    cluster_ids: Sequence[int],
+    pre_collapse_weights: Sequence[float],
+    post_collapse_weights: Sequence[float],
+) -> tuple[float, float]:
+    """Compute (n_eff_event, echo_ratio) from pre- and post-collapse weights."""
+    pre_total = sum(w for w in pre_collapse_weights if w > 0.0)
+    post_total = sum(w for w in post_collapse_weights if w > 0.0)
+    if pre_total <= 0.0 or post_total <= 0.0:
+        return 0.0, 0.0
+
+    cluster_weights: dict[int, float] = {}
+    for cid, w in zip(cluster_ids, post_collapse_weights):
+        if w > 0.0:
+            cluster_weights[cid] = cluster_weights.get(cid, 0.0) + w
+    n_eff_event = effective_sample_size(list(cluster_weights.values()))
+    echo_ratio = clamp(1.0 - (post_total / pre_total), 0.0, 1.0)
+    return n_eff_event, echo_ratio
 
 
 def harmonic_source_discount_factors(
@@ -1639,6 +1934,12 @@ def aggregate_pool(
     cluster_downweight_exponent: float = 0.0,
     event_key_ids: Optional[Sequence[int]] = None,
     event_key_dependence_collapse: bool = False,
+    burst_cluster_ids: Optional[Sequence[int]] = None,
+    burst_collapse_enabled: bool = False,
+    mechanism_categories: Optional[Sequence[Optional[int]]] = None,
+    diversity_extremize_eta: float = 0.0,
+    diversity_scale_s0: float = 1.0,
+    diversity_alpha_max: float = 2.2,
     valve_weights: Optional[Sequence[float]] = None,
     age_adjusted_weights: Optional[Sequence[float]] = None,
     source_ids: Optional[Sequence[str]] = None,
@@ -1742,11 +2043,32 @@ def aggregate_pool(
     # function — changing already-published pool weights needs the
     # republish sweep this repo's CLAUDE.md requires before it counts as
     # live for existing forecasts.
-    event_key_factors = event_key_collapse_factors(
-        event_key_ids, weights, event_key_dependence_collapse,
-    )
-    if event_key_factors is not None and len(event_key_factors) == len(weights):
-        weights = [w * f for w, f in zip(weights, event_key_factors)]
+    pre_collapse_weights = list(weights)
+    if burst_collapse_enabled and burst_cluster_ids is not None and len(burst_cluster_ids) == len(weights):
+        # Unified burst & parent-source collapse subsumes event_key_collapse_factors
+        # so overlapping clusters are never double-collapsed.
+        collapse_factors = event_key_collapse_factors(burst_cluster_ids, weights, True)
+        if collapse_factors is not None and len(collapse_factors) == len(weights):
+            weights = [w * f for w, f in zip(weights, collapse_factors)]
+        active_collapse_ids: Sequence[int] = burst_cluster_ids
+    else:
+        event_key_factors = event_key_collapse_factors(
+            event_key_ids, weights, event_key_dependence_collapse,
+        )
+        if event_key_factors is not None and len(event_key_factors) == len(weights):
+            weights = [w * f for w, f in zip(weights, event_key_factors)]
+        active_collapse_ids = (
+            event_key_ids
+            if (event_key_dependence_collapse and event_key_ids is not None and len(event_key_ids) == len(weights))
+            else tuple(range(len(weights)))
+        )
+
+    n_eff_event: Optional[float] = None
+    echo_ratio: Optional[float] = None
+    if burst_collapse_enabled or diversity_extremize_eta > 0.0:
+        n_eff_event, echo_ratio = compute_event_diagnostics(
+            active_collapse_ids, pre_collapse_weights, weights,
+        )
 
     # Correlated-evidence discount (retro#355), applied FIRST of the
     # Jaccard-keyed mechanisms so that every downstream consumer —
@@ -2018,6 +2340,29 @@ def aggregate_pool(
         clamp_eps=logit_clamp,
     )
 
+    # Concave excess-information extremizing (inert when diversity_extremize_eta <= 0.0).
+    delta_i_eff: Optional[float] = None
+    extremize_alpha: Optional[float] = None
+    if diversity_extremize_eta > 0.0 and mechanism_categories is not None:
+        corr = compute_excess_corroboration(
+            stances,
+            weights,
+            active_collapse_ids,
+            mechanism_categories,
+            eta=diversity_extremize_eta,
+            scale_s0=diversity_scale_s0,
+            alpha_max=diversity_alpha_max,
+            mass_floor=decisiveness_floor if decisiveness_floor > 0.0 else 0.5,
+            clamp_eps=logit_clamp,
+        )
+        delta_i_eff = corr.delta_i_eff
+        extremize_alpha = corr.alpha
+        mean, ci_low, ci_high, std = extremize_pooled_estimate(
+            mean, ci_low, ci_high, std,
+            alpha=corr.alpha,
+            clamp_eps=logit_clamp,
+        )
+
     # Settlement override: pooling is bounded by its most confident member, so
     # a decided event can never read as decided from averaging alone (the
     # Knicks "82% the day after the title" case). settled_flags[i] is already
@@ -2049,4 +2394,8 @@ def aggregate_pool(
         hazard_shadow_mean=_hazard(mean),
         max_swing=max_swing,
         dominant_source=dominant_source,
+        n_eff_event=n_eff_event,
+        echo_ratio=echo_ratio,
+        delta_i_eff=delta_i_eff,
+        extremize_alpha=extremize_alpha,
     )

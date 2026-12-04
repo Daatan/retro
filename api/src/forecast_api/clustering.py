@@ -25,10 +25,12 @@ miss the pairwise bar.
 
 from __future__ import annotations
 
+import math
 import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass
-from typing import Optional, Sequence
+from datetime import datetime, timezone
+from typing import Any, Optional, Sequence
 
 #: Words carry the signal; punctuation and case do not. Digits are kept — dates,
 #: counts and place numbers are often exactly what makes two reports the same story.
@@ -516,3 +518,313 @@ def cluster_text_for_claims(
     if not parts:
         return fallback
     return " ".join(parts)
+
+
+# ── unified burst & parent-source clustering ─────────────────────────────────
+
+_VOICE_PARENT_KINDS = frozenset({"quoted_person", "institution", "wire"})
+_QUANT_CLASSES = frozenset({"cited_probability", "cited_share"})
+
+
+def _field_of(obj: Any, name: str) -> Any:
+    v = getattr(obj, name, None)
+    if v is None and isinstance(obj, dict):
+        v = obj.get(name)
+    return v
+
+
+def dominant_claim(claims_detail: Optional[Sequence[Any]]) -> Optional[Any]:
+    """Return the claim with highest ``claim_strength`` (ties broken by index).
+
+    Always reads per-claim fields from ``claims_detail`` rather than article-level
+    rollups (``reduce_article`` nulls ``SourceSignal.voice`` whenever
+    ``fact_signal is None``).
+    """
+    if not claims_detail:
+        return None
+    best = None
+    best_rank = None
+    for i, c in enumerate(claims_detail):
+        try:
+            strength = float(_field_of(c, "claim_strength") or 0.0)
+        except (TypeError, ValueError):
+            strength = 0.0
+        rank = (-strength, i)
+        if best_rank is None or rank < best_rank:
+            best_rank = rank
+            best = c
+    return best
+
+
+def extract_parent_signature(claims_detail: Optional[Sequence[Any]]) -> Optional[tuple[Any, ...]]:
+    """Derive explicit parent-source signature pi(i) strictly from ``claims_detail``.
+
+    - If dominant claim has ``voice.kind in {"quoted_person", "institution", "wire"}``
+      and non-empty ``voice.attributed_to`` -> ``("voice", canon(attributed_to))``.
+    - Else if dominant claim is ``cited_probability`` / ``cited_share`` or carries
+      a ``quantity`` with both a canonical source/pollster name and numeric value ->
+      ``("quant", canon(source), round(val, 2))``.
+    - Otherwise -> ``None`` (no explicit parent signature).
+    """
+    claim = dominant_claim(claims_detail)
+    if claim is None:
+        return None
+
+    voice = _field_of(claim, "voice")
+    voice_kind = _field_of(voice, "kind") if voice is not None else None
+    attributed_to = _field_of(voice, "attributed_to") if voice is not None else None
+    canon_attr = _normalise_entity(attributed_to) if attributed_to else None
+
+    if voice_kind in _VOICE_PARENT_KINDS and canon_attr:
+        return ("voice", canon_attr)
+
+    ev_class = _field_of(claim, "evidence_class")
+    quantity = _field_of(claim, "quantity")
+    if ev_class in _QUANT_CLASSES or quantity is not None:
+        q_val = _field_of(quantity, "value") if quantity is not None else None
+        q_src = _field_of(quantity, "source") if quantity is not None else None
+        if q_val is None:
+            q_val = _field_of(claim, "quantitative_estimate")
+        src_name = _normalise_entity(q_src) if q_src else canon_attr
+        if src_name and q_val is not None:
+            try:
+                return ("quant", src_name, round(float(q_val), 2))
+            except (TypeError, ValueError):
+                pass
+    return None
+
+
+def _parse_timestamp_seconds(value: Optional[str]) -> Optional[float]:
+    """Parse an ISO-8601 datetime or YYYY-MM-DD date to UTC epoch seconds."""
+    if not value:
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    try:
+        if len(text) == 10 and text[4] == "-" and text[7] == "-":
+            dt = datetime(int(text[0:4]), int(text[5:7]), int(text[8:10]), tzinfo=timezone.utc)
+            return dt.timestamp()
+        norm = text[:-1] + "+00:00" if text.endswith("Z") else text
+        dt = datetime.fromisoformat(norm)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.timestamp()
+    except (TypeError, ValueError):
+        return None
+
+
+def cosine_similarity(a: Sequence[float], b: Sequence[float]) -> float:
+    """Pure-Python cosine similarity between two numeric vectors."""
+    if not a or not b or len(a) != len(b):
+        return 0.0
+    dot = 0.0
+    na = 0.0
+    nb = 0.0
+    for x, y in zip(a, b):
+        dot += x * y
+        na += x * x
+        nb += y * y
+    denom = math.sqrt(na * nb)
+    if denom <= 0.0:
+        return 0.0
+    return max(-1.0, min(1.0, dot / denom))
+
+
+@dataclass(frozen=True)
+class BurstClusterStats:
+    """Summary of one unified burst & parent-source clustering pass."""
+
+    rows: int
+    clusters: int
+    echoed_rows: int
+    largest: int
+    parent_merges: int
+    semantic_merges: int
+    event_key_merges: int
+
+
+@dataclass
+class _BurstCluster:
+    members: list[int]
+    sign: int
+    t_root: Optional[float]
+    parent_sigs: set[tuple[Any, ...]]
+    event_keys: set[str]
+    categories: set[int]
+    precomputed_ids: set[str]
+
+
+def _stance_sign(stance: float) -> int:
+    if stance > 0.0:
+        return 1
+    if stance < 0.0:
+        return -1
+    return 0
+
+
+def cluster_burst_and_parent(
+    stances: Sequence[float],
+    published_dates: Sequence[Optional[str]],
+    *,
+    parent_signatures: Sequence[Optional[tuple[Any, ...]]],
+    event_keys: Sequence[Optional[str]],
+    categories: Optional[Sequence[Optional[int]]] = None,
+    embeddings: Optional[Sequence[Optional[Sequence[float]]]] = None,
+    burst_cluster_ids: Optional[Sequence[Optional[str]]] = None,
+    semantic_threshold: float = 0.82,
+    burst_window_hours: float = 48.0,
+) -> tuple[tuple[int, ...], BurstClusterStats]:
+    """Build a single unified partition {B_1, ..., B_G} that subsumes event_key.
+
+    Rows are processed in deterministic chronological order. Two same-sign rows
+    merge unless they carry conflicting non-empty parent-source signatures pi(i) != pi(j):
+      1. Cross-time explicit parent-source match: pi(i) == pi(j) != None.
+      2. Pre-computed ingest burst id match (within burst_window_hours of t_root when dated).
+      3. Semantic-temporal burst around t_root = min_{m in B_g} t_m (prevents multi-day
+         chaining): 0 <= t_j - t_root <= burst_window_hours and exists m in B_g with
+         cosine(e_m, e_j) >= semantic_threshold.
+      4. Deterministic event_key fallback (subsuming event_key_collapse_factors so no
+         double-collapse occurs).
+
+    Cluster IDs are assigned in first-appearance order of the input indices (0..N-1).
+    """
+    n = len(stances)
+    if n == 0:
+        return (), BurstClusterStats(0, 0, 0, 0, 0, 0, 0)
+
+    timestamps = [_parse_timestamp_seconds(d) for d in published_dates]
+    window_secs = max(0.0, burst_window_hours) * 3600.0
+    order = sorted(range(n), key=lambda i: (timestamps[i] is None, timestamps[i] or 0.0, i))
+
+    clusters: list[_BurstCluster] = []
+    parent_merges = 0
+    semantic_merges = 0
+    event_key_merges = 0
+
+    for j in order:
+        sign_j = _stance_sign(stances[j])
+        t_j = timestamps[j]
+        pi_j = parent_signatures[j] if j < len(parent_signatures) else None
+        ek_j = event_keys[j] if j < len(event_keys) else None
+        cat_j = categories[j] if (categories is not None and j < len(categories)) else None
+        emb_j = embeddings[j] if (embeddings is not None and j < len(embeddings)) else None
+        bcid_j = (
+            burst_cluster_ids[j]
+            if (burst_cluster_ids is not None and j < len(burst_cluster_ids))
+            else None
+        )
+
+        if sign_j == 0:
+            clusters.append(_BurstCluster(
+                members=[j],
+                sign=0,
+                t_root=t_j,
+                parent_sigs={pi_j} if pi_j is not None else set(),
+                event_keys={ek_j} if ek_j is not None else set(),
+                categories={cat_j} if cat_j is not None else set(),
+                precomputed_ids={bcid_j} if bcid_j is not None else set(),
+            ))
+            continue
+
+        matched_cluster: Optional[_BurstCluster] = None
+        match_kind: Optional[str] = None
+
+        for cl in clusters:
+            if cl.sign != sign_j:
+                continue
+            # Explicit parent-source contradiction guard: never merge two distinct named parents.
+            if pi_j is not None and cl.parent_sigs and pi_j not in cl.parent_sigs:
+                continue
+
+            # 1. Cross-time parent-source merge
+            if pi_j is not None and pi_j in cl.parent_sigs:
+                matched_cluster = cl
+                match_kind = "parent"
+                break
+
+            # 2. Precomputed ingest burst id merge (root-anchored when timestamps present)
+            if bcid_j is not None and bcid_j in cl.precomputed_ids:
+                if t_j is None or cl.t_root is None or (0.0 <= t_j - cl.t_root <= window_secs):
+                    matched_cluster = cl
+                    match_kind = "semantic"
+                    break
+
+            # 3. Root-anchored semantic-temporal burst merge
+            if (
+                emb_j is not None
+                and t_j is not None
+                and cl.t_root is not None
+                and 0.0 <= (t_j - cl.t_root) <= window_secs
+            ):
+                if any(
+                    embeddings is not None
+                    and embeddings[m] is not None
+                    and cosine_similarity(embeddings[m], emb_j) >= semantic_threshold  # type: ignore[arg-type]
+                    for m in cl.members
+                ):
+                    matched_cluster = cl
+                    match_kind = "semantic"
+                    break
+
+            # 4. Deterministic event_key fallback (subsumes event_key_collapse_factors)
+            if ek_j is not None and ek_j in cl.event_keys:
+                if cat_j is None or not cl.categories or cat_j in cl.categories:
+                    matched_cluster = cl
+                    match_kind = "event_key"
+                    break
+
+        if matched_cluster is not None:
+            matched_cluster.members.append(j)
+            if t_j is not None and (matched_cluster.t_root is None or t_j < matched_cluster.t_root):
+                matched_cluster.t_root = t_j
+            if pi_j is not None:
+                matched_cluster.parent_sigs.add(pi_j)
+            if ek_j is not None:
+                matched_cluster.event_keys.add(ek_j)
+            if cat_j is not None:
+                matched_cluster.categories.add(cat_j)
+            if bcid_j is not None:
+                matched_cluster.precomputed_ids.add(bcid_j)
+            if match_kind == "parent":
+                parent_merges += 1
+            elif match_kind == "semantic":
+                semantic_merges += 1
+            elif match_kind == "event_key":
+                event_key_merges += 1
+        else:
+            clusters.append(_BurstCluster(
+                members=[j],
+                sign=sign_j,
+                t_root=t_j,
+                parent_sigs={pi_j} if pi_j is not None else set(),
+                event_keys={ek_j} if ek_j is not None else set(),
+                categories={cat_j} if cat_j is not None else set(),
+                precomputed_ids={bcid_j} if bcid_j is not None else set(),
+            ))
+
+    row_to_cluster_idx: dict[int, int] = {}
+    for c_idx, cl in enumerate(clusters):
+        for m in cl.members:
+            row_to_cluster_idx[m] = c_idx
+
+    # Assign IDs in first-appearance order of original indices 0..n-1
+    id_map: dict[int, int] = {}
+    out: list[int] = []
+    for i in range(n):
+        c_idx = row_to_cluster_idx[i]
+        if c_idx not in id_map:
+            id_map[c_idx] = len(id_map)
+        out.append(id_map[c_idx])
+
+    sizes = [len(cl.members) for cl in clusters]
+    echoed = sum(sz for sz in sizes if sz > 1)
+    return tuple(out), BurstClusterStats(
+        rows=n,
+        clusters=len(clusters),
+        echoed_rows=echoed,
+        largest=max(sizes) if sizes else 0,
+        parent_merges=parent_merges,
+        semantic_merges=semantic_merges,
+        event_key_merges=event_key_merges,
+    )

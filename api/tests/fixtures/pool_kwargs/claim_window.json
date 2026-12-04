@@ -23,6 +23,8 @@
         0.384,
         0.96
       ],
+      "burst_cluster_ids": null,
+      "burst_collapse_enabled": false,
       "claim_archetype": "threshold",
       "claim_created_at": "2026-07-01",
       "claim_deadline": "2026-12-31",
@@ -36,6 +38,9 @@
       },
       "decisiveness_floor": 0.437,
       "defer_on_thin_evidence": true,
+      "diversity_alpha_max": 2.2,
+      "diversity_extremize_eta": 0.0,
+      "diversity_scale_s0": 1.0,
       "event_key_dependence_collapse": false,
       "event_key_ids": {
         "tuple": [
@@ -49,6 +54,7 @@
       "hazard_shadow_half_life_fraction": 0.37,
       "logit_clamp": 0.017,
       "max_source_share": 0.83,
+      "mechanism_categories": null,
       "min_stratum_share": 0.07,
       "pool_dispersion_floor": 0.061,
       "published_dates": [
@@ -103,6 +109,8 @@
         0.384,
         0.96
       ],
+      "burst_cluster_ids": null,
+      "burst_collapse_enabled": false,
       "claim_archetype": "threshold",
       "claim_created_at": "2026-07-01",
       "claim_deadline": "2026-12-31",
@@ -116,6 +124,9 @@
       },
       "decisiveness_floor": 0.437,
       "defer_on_thin_evidence": true,
+      "diversity_alpha_max": 2.2,
+      "diversity_extremize_eta": 0.0,
+      "diversity_scale_s0": 1.0,
       "event_key_dependence_collapse": false,
       "event_key_ids": {
         "tuple": [
@@ -129,6 +140,7 @@
       "hazard_shadow_half_life_fraction": 0.37,
       "logit_clamp": 0.017,
       "max_source_share": 0.83,
+      "mechanism_categories": null,
       "min_stratum_share": 0.07,
       "pool_dispersion_floor": 0.061,
       "published_dates": [

@@ -1,5 +1,8 @@
 [
 "anchor_match_model",
+"burst_collapse_enabled",
+"burst_semantic_threshold",
+"burst_window_hours",
 "cache_dir",
 "cache_size_limit_mb",
 "cache_ttl_seconds",
@@ -18,6 +21,9 @@
 "decisiveness_floor",
 "defer_on_thin_evidence",
 "degraded_fetch_domains",
+"diversity_alpha_max",
+"diversity_extremize_eta",
+"diversity_scale_s0",
 "event_decomposition_cache_enabled",
 "event_decomposition_cache_path",
 "event_decomposition_model",

@@ -864,6 +864,9 @@ class PoolSourceInput(BaseModel):
     event_target: Optional[str] = Field(default=None, description="EXPERIMENTAL shadow — dominant fact's target; the dyad check's input")
     is_occurrence: Optional[bool] = Field(default=None, description="EXPERIMENTAL shadow — whether the dominant fact IS the event or only a precursor")
     verified: Optional[bool] = Field(default=None, description="EXPERIMENTAL shadow — whether the dominant fact is independently reported or merely claimed by an interested party")
+    published_date_source: Optional[str] = Field(default=None, description="Provenance of published_date (e.g. 'pushed', 'feed', 'page', 'url') — distinguishes intraday timestamps from day-only dates")
+    embedding: Optional[list[float]] = Field(default=None, description="Optional frozen ingest-time semantic embedding (e.g. Titan v2 1024-d) passed from upstream; retro performs zero embedding API calls")
+    burst_cluster_id: Optional[str] = Field(default=None, description="Optional pre-computed ingest-time burst cluster id; used when burst_collapse_enabled is True")
     claims_detail: Optional[list[ClaimDetail]] = Field(default=None, description="The per-claim layer behind this row's scalars (SourceSignal.claims_detail). The canonical payload of this widening: with it a pool row can be re-reduced under a different rule; without it the row's numbers are permanently un-auditable")
 
 
@@ -905,6 +908,10 @@ class PoolAggregateRequest(BaseModel):
                     "False = negated ('the ceasefire does NOT hold'). Matched against each claim's "
                     "antecedent_polarity (None on the claim is treated as affirmative, same convention "
                     "ClaimDetail itself documents). Ignored when antecedent_query is None.",
+    )
+    as_of: Optional[str] = Field(
+        default=None,
+        description="Evaluate recency, evidence window, and settlement validity as of YYYY-MM-DD (default: wall clock), mirroring ForecastRequest.as_of (retro#1077).",
     )
 
 

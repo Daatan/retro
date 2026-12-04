@@ -49,9 +49,15 @@ MAX_FAILED_ATTEMPTS = 3
 # 296 such errors, 6 cells re-failed on every pass). Matched on the runner's error text.
 #   - Nova Micro rejects an article whose prompt exceeds its context window.
 #   - Nova Micro echoes the JSON schema on a very long article and is cut at max_tokens.
+#   - Gemini on Vertex AI rejects a prompt over its 1,048,576-token window (Daatan/platform#69:
+#     the batch gate moved to Gemini 3.5 Flash-Lite on 2026-12-04, and one >1M-token article
+#     turned two cells from no_predictions into failed).
+#   - litellm's ContextWindowExceededError, its provider-neutral name for the same overflow.
 UNPROCESSABLE_ERROR_MARKERS = (
     "Input Tokens Exceeded",
     "The output is incomplete due to a max_tokens length limit",
+    "The input token count exceeds the maximum number of tokens allowed",
+    "ContextWindowExceededError",
 )
 
 

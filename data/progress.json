@@ -13451,8 +13451,8 @@
     "H05:nyt": {
       "event_id": "H05",
       "source_id": "nyt",
-      "status": "no_predictions",
-      "prediction_count": 0,
+      "status": "done",
+      "prediction_count": 2,
       "error": null,
       "failed_attempts": 0
     },
@@ -13909,7 +13909,7 @@
       "source_id": "nyt",
       "status": "no_predictions",
       "prediction_count": 0,
-      "error": "unprocessable article: Input Tokens Exceeded",
+      "error": "unprocessable article: The input token count exceeds the maximum number of tokens allowed",
       "failed_attempts": 0
     },
     "H09:reuters": {
@@ -16073,5 +16073,5 @@
       "failed_attempts": 0
     }
   },
-  "last_updated": "2026-12-04T12:59:18.554091"
+  "last_updated": "2026-12-04T13:08:25.455643"
 }

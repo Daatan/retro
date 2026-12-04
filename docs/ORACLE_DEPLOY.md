@@ -91,7 +91,8 @@ grep 'event=effective_config ' /home/ubuntu/truthmachine/oracle_log.txt | tail -
 | `relevance-flex.conf` | `RELEVANCE_FLEX_ENABLED=true` + `RELEVANCE_FLEX_TIMEOUT_SECONDS=25`: `/relevance`'s Vertex calls on `short_form` requests go to Flex PayGo (half price, ~7–10 s), falling back to one standard call on any Flex failure; other `/relevance` requests keep the standard tier. Needs `relevance-model-vertex.conf`. **Not applied yet** (as of 2026-11-22, retro#1100): apply only after news-indexer's lane concurrency (ni#547) is live. | retro#1098 |
 | `vertex-claude-sonnet.conf` | `REQUEST_MODEL_MAP` = daatan's Bedrock Sonnet 5.5 id → `vertex_ai/claude-sonnet-5-5@default`, + `CLAUDE_VERTEX_LOCATION`/`VERTEXAI_PROJECT`/`GOOGLE_APPLICATION_CREDENTIALS`. Moves daatan's evidence second opinion (a `/forecast` body `model`) to Vertex AI. **Applied 2026-12-03 14:12 UTC** (Daatan/platform#69). | Daatan/platform#69 |
 | `vertex-claude-extractor.conf` | `EXTRACTOR_MODEL=vertex_ai/claude-haiku-5-5@default` + the same three Vertex variables. Sorts after `extractor-model.conf`, so it wins over the Bedrock pin. **Live since 2026-12-03 14:39 UTC** (Daatan/platform#69). | Daatan/platform#69 |
-| `vertex-claude-judge.conf` | `JUDGE_MODEL=vertex_ai/claude-haiku-4-5@20251001` + the same three Vertex variables. **Not applied**; apply last (fail-open judges: see its header). The judge-keyed stores alias this id to the Bedrock one (`cache_model_id.py`), so cached verdicts carry over. | Daatan/platform#69 |
+| `vertex-claude-judge.conf` | `JUDGE_MODEL=vertex_ai/claude-haiku-4-5@20251001` + the same three Vertex variables. **Applied 2026-12-03 23:46 UTC**, last (fail-open judges: see its header). The judge-keyed stores alias this id to the Bedrock one (`cache_model_id.py`), so cached verdicts carry over. | Daatan/platform#69 |
+| `query-distill-vertex.conf` | `QUERY_DISTILL_MODEL=vertex_ai/gemini-3.5-flash-lite`: `/forecast`'s search-keyword distillation moves off Nova Micro to `/relevance`'s model. The model only; needs `relevance-model-vertex.conf` for the Vertex variables. The live gatekeeper (`GATEKEEPER_MODEL`) is not touched. | Daatan/platform#69 |
 
 ## Claude on Vertex AI (Daatan/platform#69)
 
@@ -130,7 +131,7 @@ Apply them one at a time, each only after the previous one has run cleanly:
    header has the exact commands, verification and the one-time cost: every negative marker
    (`gate_rejected` and `no_predictions`) stamped with the Bedrock id re-runs once, gatekeeper
    first, then the extractor for those that pass.
-4. `vertex-claude-judge.conf`, last. The settlement verifier and subject card fail open, so watch
+4. `vertex-claude-judge.conf`, last, **applied 2026-12-03 23:46 UTC**. The settlement verifier and subject card fail open, so watch
    `event=settlement_verifier_error` / `event=subject_card_error` after the restart. The settlement
    verdict, subject card and event decomposition stores hash the model id into their keys;
    `api/src/forecast_api/cache_model_id.py` maps the Vertex id of Haiku 4.5 to the Bedrock one for
@@ -139,10 +140,29 @@ Apply them one at a time, each only after the previous one has run cleanly:
    only after that alias is deployed. A cache hit shows as `cached=` on the
    `event=settlement_verifier` line.
 
-Not covered: the Nova stages (gatekeeper, a caller's Nova `/llm` model, the Jev gate A/B) and
-`CALIBRATE_EDGES_MODEL` (offline, env per run). Rollback of any step is deleting that
-drop-in, `daemon-reload` and a restart of its service (step 3: `truthmachine`, between two
-cycles). No step edits `.env`.
+Rollback of any step is deleting that drop-in, `daemon-reload` and a restart of its service
+(step 3: `truthmachine`, between two cycles). No step edits `.env`.
+
+### The Nova stages (Daatan/platform#69, 2026-12-04)
+
+Two Nova Micro stages move to Gemini 3.5 Flash-Lite, the model `/relevance` runs, each with its own
+drop-in so each rolls back alone. The smoke script has a role for each (`--roles distill`,
+`--roles gatekeeper`); the file headers have the exact commands.
+
+1. `/forecast`'s query distillation: `infra/oracle-api.service.d/query-distill-vertex.conf` sets
+   `QUERY_DISTILL_MODEL` only. Unset, it follows `GATEKEEPER_MODEL`. On the 30 most recent
+   questions both models answered every call; Flash-Lite kept to 4–6 words where Nova ran to 9.
+2. The batch lane's gatekeeper: `infra/truthmachine.service.d/gatekeeper-vertex-batch.conf` sets
+   `GATEKEEPER_MODEL` and `VERTEXAI_LOCATION=global` (Flash-Lite is served from `global` only),
+   plus the project and credential `vertex-claude-batch.conf` carries. On 303 batch vault
+   articles, judged against blind Claude Sonnet 5.5 labels from the same prompt: Nova Micro 15
+   false rejects and 55 false passes as recorded, Flash-Lite 13 and 15. Negative markers are keyed
+   on `gatekeeper_model`, so every Nova-stamped one re-runs once on the switch (and on a rollback).
+
+Still on Nova Micro: `/forecast`'s live gatekeeper (oracle-api `GATEKEEPER_MODEL`, for articles
+whose caller supplies no verdict) until it is measured on live articles, and the Jev gate A/B
+rewrite (`JEV_GATE_AB_MODEL`). Also on Bedrock: a caller's own `/llm` model (daatan's Nova Pro leg)
+and `CALIBRATE_EDGES_MODEL` (offline, env per run).
 
 ## Switching the Jev provider (retro#901)
 

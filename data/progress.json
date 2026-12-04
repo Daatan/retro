@@ -421,7 +421,7 @@
       "source_id": "reuters",
       "status": "no_predictions",
       "prediction_count": 0,
-      "error": "unprocessable article: Input Tokens Exceeded",
+      "error": null,
       "failed_attempts": 1
     },
     "B13:toi": {
@@ -16073,5 +16073,5 @@
       "failed_attempts": 0
     }
   },
-  "last_updated": "2026-12-04T10:25:38.694471"
+  "last_updated": "2026-12-04T10:27:01.484613"
 }

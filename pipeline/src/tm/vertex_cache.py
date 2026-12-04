@@ -40,7 +40,12 @@ import httpx
 logger = logging.getLogger(__name__)
 
 _SCOPES = ["https://www.googleapis.com/auth/cloud-platform"]
+# One `event=relevance_cache_stats` line per window: this many calls or this many seconds,
+# whichever comes first, and once more from `aclose()`. The time bound matters because gunicorn
+# recycles each oracle-api worker after ~500 requests (retro#1098).
 _STATS_EVERY = 500
+_STATS_INTERVAL_S = 600
+_WINDOW_KEYS = ("created", "create_failed", "hit", "failed", "rejected", "paused", "breaker")
 
 TokenProvider = Callable[[], Awaitable[str]]
 
@@ -106,8 +111,10 @@ class VertexContextCache:
         self._expires_at = 0.0
         self._paused_until = 0.0
         self._consecutive_failures = 0
-        self.stats = {"created": 0, "create_failed": 0, "hit": 0, "failed": 0, "rejected": 0,
-                      "paused": 0, "breaker": 0}
+        # Cumulative since the process started; the log line reports `_window` instead.
+        self.stats = dict.fromkeys(_WINDOW_KEYS, 0)
+        self._window = dict.fromkeys(_WINDOW_KEYS, 0)
+        self._window_started = clock()
 
     def _live(self, now: float) -> bool:
         return self._name is not None and now < self._expires_at - self._margin
@@ -154,7 +161,7 @@ class VertexContextCache:
         except Exception as exc:  # noqa: BLE001 - logged; the caller falls back to the uncached path
             self._name = None
             self._paused_until = now + self._retry_after
-            self.stats["create_failed"] += 1
+            self._bump("create_failed")
             logger.warning(
                 "event=relevance_cache_create_failed model=%s project=%s location=%s "
                 "retry_in=%ds err_type=%s err=%.300s",
@@ -164,7 +171,7 @@ class VertexContextCache:
         self._name = data["name"]
         self._expires_at = now + self._ttl
         self._consecutive_failures = 0
-        self.stats["created"] += 1
+        self._bump("created")
         logger.info(
             "event=relevance_cache_created name=%s display_name=%s tokens=%s ttl=%ds",
             self._name, self.display_name,
@@ -180,10 +187,10 @@ class VertexContextCache:
         """A call that cited the handle failed. ``rejected``: Vertex refused the handle itself."""
         self._consecutive_failures += 1
         if rejected:
-            self.stats["rejected"] += 1
+            self._bump("rejected")
             self._name = None
         if self._consecutive_failures >= self._breaker:
-            self.stats["breaker"] += 1
+            self._bump("breaker")
             self._name = None
             self._paused_until = self._clock() + self._retry_after
             self._consecutive_failures = 0
@@ -192,17 +199,33 @@ class VertexContextCache:
             )
         self._count("failed")
 
-    def _count(self, key: str) -> None:
+    def _bump(self, key: str) -> None:
         self.stats[key] += 1
-        calls = self.stats["hit"] + self.stats["failed"] + self.stats["paused"]
-        if key in ("hit", "failed", "paused") and calls % _STATS_EVERY == 0:
+        self._window[key] += 1
+
+    def _count(self, key: str) -> None:
+        """Count one call's outcome (hit, failed or paused) and close the window when it is due."""
+        self._bump(key)
+        calls = self._window["hit"] + self._window["failed"] + self._window["paused"]
+        if calls >= _STATS_EVERY or self._clock() - self._window_started >= _STATS_INTERVAL_S:
+            self.log_stats()
+
+    def log_stats(self) -> None:
+        """Log the current window, if anything happened in it, and start a new one. Every count
+        on the line covers that window only, so a day's totals are the sum of its lines."""
+        if any(self._window.values()):
             logger.info(
-                "event=relevance_cache_stats %s",
-                " ".join(f"{k}={v}" for k, v in self.stats.items()),
+                "event=relevance_cache_stats %s window_s=%d",
+                " ".join(f"{k}={v}" for k, v in self._window.items()),
+                self._clock() - self._window_started,
             )
+        self._window = dict.fromkeys(_WINDOW_KEYS, 0)
+        self._window_started = self._clock()
 
     async def aclose(self) -> None:
-        """Delete the live cache resource, best effort (it would expire within its TTL anyway)."""
+        """Log the last stats window, then delete the live cache resource, best effort (it would
+        expire within its TTL anyway)."""
+        self.log_stats()
         name, self._name = self._name, None
         if not name:
             return

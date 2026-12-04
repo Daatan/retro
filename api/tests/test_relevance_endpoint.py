@@ -300,3 +300,13 @@ def test_the_cosine_lane_never_uses_the_cache(monkeypatch):
     cached.assert_not_awaited()
     assert r.json()["gatekeeper_prompt_version"] == RELEVANCE_GATEKEEPER_PROMPT_VERSION
 
+
+
+def test_shutdown_flushes_the_flex_stats_window(monkeypatch):
+    # retro#1098: gunicorn recycles each worker after ~500 requests; its last Flex stats window
+    # must be logged on the way out, or a day's sum of lines undercounts.
+    calls: list[int] = []
+    monkeypatch.setattr(main_module, "log_flex_stats", lambda: calls.append(1))
+    with TestClient(main_module.app):
+        assert calls == []
+    assert calls == [1]

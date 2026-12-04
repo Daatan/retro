@@ -74,7 +74,7 @@ VERTEX_CLAUDE_PREFIX = "vertex_ai/claude-"
 VERTEX_GEMINI_PREFIX = "vertex_ai/gemini-"
 # daatan's evidence second-opinion model id (its registry), the key vertex-claude-sonnet.conf maps.
 DAATAN_SONNET_ID = "bedrock/us.anthropic.claude-sonnet-5-5"
-ROLES = ("extractor", "judge", "sonnet", "aggregator", "gatekeeper", "distill")
+ROLES = ("extractor", "judge", "sonnet", "aggregator", "gatekeeper", "gatekeeper_shadow", "distill")
 
 QUESTION = "Will the Riverton city council approve the 2027 transit budget before 31 December 2026?"
 ARTICLE_DATE = "2026-11-20"
@@ -257,20 +257,31 @@ async def run_aggregator(log: CallLog) -> tuple[bool, str]:
     return True, "the two claims collapsed into one"
 
 
-async def run_gatekeeper(log: CallLog) -> tuple[bool, str]:
-    """One gatekeeper call with the configured GATEKEEPER_MODEL (the batch lane's gate)."""
+async def run_gatekeeper(log: CallLog, role: str = "gatekeeper") -> tuple[bool, str]:
+    """One gatekeeper call. ``gatekeeper``: the configured GATEKEEPER_MODEL (the batch lane's gate).
+    ``gatekeeper_shadow``: /forecast's GATEKEEPER_SHADOW_MODEL, passed as ``model=`` the way the
+    shadow passes it (Daatan/platform#69)."""
     from tm.config import settings as tm_settings
     from tm.gatekeeper import check_is_prediction
 
-    model = tm_settings.gatekeeper_model
+    if role == "gatekeeper_shadow":
+        # Imported here, not above: the `gatekeeper` role runs under the batch lane's
+        # pipeline/.venv, which has no forecast_api (apply_nova_gemini.sh batch).
+        from forecast_api.config import settings
+
+        model, how = settings.gatekeeper_shadow_model, "GATEKEEPER_SHADOW_MODEL"
+        hint = "load gatekeeper-shadow-vertex.conf with --dropin"
+    else:
+        model, how = tm_settings.gatekeeper_model, "GATEKEEPER_MODEL"
+        hint = "load gatekeeper-vertex-batch.conf with --dropin"
     if not model.startswith(VERTEX_GEMINI_PREFIX):
-        return False, f"GATEKEEPER_MODEL {model!r} is not a Vertex Gemini id (load gatekeeper-vertex-batch.conf with --dropin)"
+        return False, f"{how} {model!r} is not a Vertex Gemini id ({hint})"
     try:
-        gate, _usage = await check_is_prediction(ARTICLE, "Riverton Ledger", ARTICLE_DATE, QUESTION)
+        gate, _usage = await check_is_prediction(ARTICLE, "Riverton Ledger", ARTICLE_DATE, QUESTION, model=model)
     except Exception as exc:  # noqa: BLE001 - reported as the role's failure
-        show("gatekeeper", "gate", log.take())
+        show(role, "gate", log.take())
         return False, f"gatekeeper call raised {exc!r}"[:400]
-    rows = show("gatekeeper", f"gate is_prediction={gate.is_prediction} relevance={gate.relevance_score}", log.take())
+    rows = show(role, f"gate is_prediction={gate.is_prediction} relevance={gate.relevance_score}", log.take())
     if len(rows) != 1:
         return False, f"expected one LLM call, saw {len(rows)} (the content guard answered without the model?)"
     return True, f"parsed verdict is_prediction={gate.is_prediction} relevance={gate.relevance_score}"
@@ -310,8 +321,8 @@ async def main_async(roles: list[str]) -> int:
     results: dict[str, tuple[bool, str]] = {}
     for role in roles:
         print(f"-- {role}")
-        if role == "gatekeeper":
-            results[role] = await run_gatekeeper(log)
+        if role in ("gatekeeper", "gatekeeper_shadow"):
+            results[role] = await run_gatekeeper(log, role)
             continue
         if role == "distill":
             results[role] = await run_distill(log)

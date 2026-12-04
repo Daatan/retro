@@ -7,6 +7,8 @@ data/pages/
 data/pm_harvest/
 # batch-loop liveness, rewritten every cycle (retro#996) — never commit, see retro#959
 data/heartbeat.json
+# gatekeeper shadow disagreements: third-party article text, delete after labelling (platform#69)
+data/gatekeeper_shadow/
 data/.heartbeat.*.tmp
 *.db
 

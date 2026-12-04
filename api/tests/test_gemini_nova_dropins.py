@@ -2,6 +2,8 @@
 
 - infra/oracle-api.service.d/query-distill-vertex.conf: /forecast's query distillation only.
 - infra/truthmachine.service.d/gatekeeper-vertex-batch.conf: the batch lane's gatekeeper only.
+- infra/oracle-api.service.d/gatekeeper-shadow-vertex.conf: a log-only shadow of /forecast's live
+  gatekeeper; the live gate itself stays on Nova.
 
 Both are hand-synced, so a quoting or scope mistake would surface only on the box. These read the
 committed files the way systemd does (`effective_config.parse_dropins`) and feed the result to the
@@ -21,6 +23,7 @@ API_DIR = ROOT / "infra" / "oracle-api.service.d"
 BATCH_DIR = ROOT / "infra" / "truthmachine.service.d"
 DISTILL_FILE = "query-distill-vertex.conf"
 GATE_FILE = "gatekeeper-vertex-batch.conf"
+SHADOW_FILE = "gatekeeper-shadow-vertex.conf"
 RELEVANCE_FILE = "relevance-model-vertex.conf"
 FLASH_LITE = "vertex_ai/gemini-3.5-flash-lite"
 NOVA_MICRO = "bedrock/us.amazon.nova-micro-v1:0"
@@ -112,8 +115,57 @@ def test_the_smoke_script_reads_both_files_as_systemd_does(tmp_path):
     assert spec is not None and spec.loader is not None
     smoke = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(smoke)
-    assert {"gatekeeper", "distill"} <= set(smoke.ROLES)
-    for src, name in ((API_DIR, DISTILL_FILE), (BATCH_DIR, GATE_FILE)):
+    assert {"gatekeeper", "gatekeeper_shadow", "distill"} <= set(smoke.ROLES)
+    for src, name in ((API_DIR, DISTILL_FILE), (BATCH_DIR, GATE_FILE), (API_DIR, SHADOW_FILE)):
         (tmp_path / name).mkdir()
         expected = {k: v for k, (v, _f) in _env_of(tmp_path / name, src, [name]).items()}
         assert smoke.load_dropin(src / name) == expected
+
+
+def test_shadow_file_sets_only_the_shadow_model(tmp_path, monkeypatch):
+    """Mark's pick (2026-12-04): shadow + keep Nova. The file must not move the live gate."""
+    env = _env_of(tmp_path, API_DIR, [SHADOW_FILE])
+    assert set(env) == {"GATEKEEPER_SHADOW_MODEL"}
+    _apply(monkeypatch, env)
+    assert ApiSettings(_env_file=None).gatekeeper_shadow_model == FLASH_LITE
+    assert PipelineSettings(_env_file=None).gatekeeper_model == NOVA_MICRO
+
+
+def test_shadow_runs_on_the_model_relevance_already_runs(tmp_path):
+    """It borrows /relevance's Vertex variables, so it must name the same model."""
+    rel = _env_of(tmp_path, API_DIR, [RELEVANCE_FILE])
+    (tmp_path / "shadow").mkdir()
+    shadow = _env_of(tmp_path / "shadow", API_DIR, [SHADOW_FILE])
+    assert shadow["GATEKEEPER_SHADOW_MODEL"][0] == rel["RELEVANCE_MODEL"][0]
+
+
+def _smoke_module():
+    path = ROOT / "api" / "scripts" / "smoke_claude_vertex.py"
+    spec = importlib.util.spec_from_file_location("smoke_claude_vertex", path)
+    assert spec is not None and spec.loader is not None
+    smoke = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(smoke)
+    return smoke
+
+
+def test_batch_gatekeeper_smoke_role_needs_no_forecast_api(monkeypatch):
+    """apply_nova_gemini.sh batch runs `--roles gatekeeper` under pipeline/.venv, which has no
+    forecast_api. A None entry in sys.modules makes any import of it raise."""
+    import asyncio
+    import sys
+
+    smoke = _smoke_module()
+    for name in [m for m in sys.modules if m == "forecast_api" or m.startswith("forecast_api.")]:
+        monkeypatch.setitem(sys.modules, name, None)
+    monkeypatch.setitem(sys.modules, "forecast_api", None)
+    ok, why = asyncio.run(smoke.run_gatekeeper(smoke.CallLog(), "gatekeeper"))
+    # No drop-in loaded: the role stops at the model check, after its imports, with no LLM call.
+    assert ok is False and "GATEKEEPER_MODEL" in why
+
+
+def test_shadow_smoke_role_reads_the_shadow_model():
+    import asyncio
+
+    smoke = _smoke_module()
+    ok, why = asyncio.run(smoke.run_gatekeeper(smoke.CallLog(), "gatekeeper_shadow"))
+    assert ok is False and "GATEKEEPER_SHADOW_MODEL" in why

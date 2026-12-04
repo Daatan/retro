@@ -29,6 +29,7 @@ import httpx
 # name invites exactly that. What this module does with them is neither calling nor
 # formatting, only hashing, so the privacy the underscore asks for is intact.
 from tm.gatekeeper import (
+    carries_proposition,
     check_is_prediction,
     has_no_article_page,
     is_short_form,
@@ -212,6 +213,7 @@ from .settlement_semantic import (
 from .settlement_verifier import SettlementVote, Verdict, build_prompt, verify_settlement
 from .premise_verifier import PremiseResult, premise_check_triggered, verify_premise
 from .extractor_shadow import fire_extractor_shadow
+from .gatekeeper_shadow import fire_gatekeeper_shadow
 from .jev_class import apply_jev_classes, fire_jev_class_shadow, jev_evidence_classes
 from .jev_shadow import (current_provider, evaluate_jev_gate, fire_jev_pass1, fire_jev_shadow, jev_pass1,
                          question_fingerprint, script_of, simplify_question)
@@ -1630,6 +1632,35 @@ def _fire_jev_gate_ab(*, text: str, question: str, url: str | None, n_preds: int
     task.add_done_callback(_AB_TASKS.discard)
 
 
+def _maybe_fire_gatekeeper_shadow(gate_kwargs: dict[str, Any], *, live_gate: Any,
+                                  live_err: str | None, url: str,
+                                  prediction_id: str | None) -> None:
+    """Gatekeeper model shadow (Daatan/platform#69): log-only, background, never awaited.
+
+    Off unless ``gatekeeper_shadow_model`` is set. Skipped for input the gate rejects without an
+    LLM call (``carries_proposition``): both models would return the same canned verdict. The
+    shadow gets ``gate_kwargs`` verbatim, so the pair differs only by model.
+    """
+    groups = grouped(settings)
+    core = groups.core
+    if not core.gatekeeper_shadow_model:
+        return
+    if not carries_proposition(str(gate_kwargs.get("article_text") or "")):
+        return
+    fire_gatekeeper_shadow(
+        check=check_is_prediction,
+        shadow_model=core.gatekeeper_shadow_model,
+        live_model=_pipeline_settings.gatekeeper_model,
+        live_gate=live_gate,
+        live_err=live_err,
+        call_kwargs=dict(gate_kwargs),
+        url=url,
+        prediction_id=prediction_id,
+        timeout_s=core.gatekeeper_shadow_timeout_seconds,
+        store_path=groups.caches.data_dir / "gatekeeper_shadow",
+    )
+
+
 def _extraction_memo() -> ExtractionMemoStore | None:
     """The extraction memo (retro#895) when enabled, else None. Read per call so the kill
     switch and TTL are the live settings; the diskcache handle itself is cached per path."""
@@ -1789,20 +1820,23 @@ async def _process_article(
             result.url, is_pred, relevance_score, prediction_id or "",
         )
     else:
+        gate_kwargs: dict[str, Any] = dict(
+            article_text=text,
+            source_name=source_name,
+            article_date=article_date,
+            event_name=question,
+            # The override the floor exemption above exists for (retro#417): without it a
+            # short t.me post survives the floor only to be rejected by the base prompt's
+            # "under ~200 meaningful words" rule. Matches the /relevance rescue path.
+            short_form=short_form,
+            language=language,
+        )
         try:
-            gate, gate_usage = await check_is_prediction(
-                article_text=text,
-                source_name=source_name,
-                article_date=article_date,
-                event_name=question,
-                # The override the floor exemption above exists for (retro#417): without it a
-                # short t.me post survives the floor only to be rejected by the base prompt's
-                # "under ~200 meaningful words" rule. Matches the /relevance rescue path.
-                short_form=short_form,
-                language=language,
-            )
+            gate, gate_usage = await check_is_prediction(**gate_kwargs)
         except Exception as exc:  # noqa: BLE001 - logged, fail-open
             logger.warning("Gatekeeper failed for %s: %s", result.url, exc)
+            _maybe_fire_gatekeeper_shadow(gate_kwargs, live_gate=None, live_err=type(exc).__name__,
+                                          url=result.url, prediction_id=prediction_id)
             gate_ms = (time.perf_counter() - gate_start) * 1000
             timings.append({
                 "url": result.url, "fetch_ms": fetch_ms,
@@ -1813,6 +1847,8 @@ async def _process_article(
                 fetch_ms=round(fetch_ms, 1), gate_ms=round(gate_ms, 1),
             ))
             return None
+        _maybe_fire_gatekeeper_shadow(gate_kwargs, live_gate=gate, live_err=None,
+                                      url=result.url, prediction_id=prediction_id)
         if usage_events is not None and gate_usage:
             usage_events.append(gate_usage)
     gate_ms = (time.perf_counter() - gate_start) * 1000

@@ -3353,6 +3353,30 @@ Nothing reaches the response, the pool, the memo or any `enforce_*` step. It was
 Haiku 5.5 on live traffic before the switch below. Its drop-in was deleted after the switch
 (PR#983), so it is off in prod. The code stays for the next candidate.
 
+## 2026-12-04 — gatekeeper model shadow, log-only (Daatan/platform#69)
+
+`gatekeeper_shadow_model` (`GATEKEEPER_SHADOW_MODEL`, default empty = off) judges each `/forecast`
+article a second time on a candidate model, in a background task (`gatekeeper_shadow.py`,
+`gatekeeper_shadow_timeout_seconds` 30). It runs only where the live gate itself made an LLM call:
+not on a caller-supplied verdict (`gate_reused`), and not on input `carries_proposition` rejects
+without a call. The shadow gets the live call's kwargs verbatim plus `model=`. It also runs when
+the live call raised (`live_err=`), because that error drops the article.
+
+One `event=gatekeeper_shadow` line per article: `live_pass`/`shadow_pass` (`none` = no verdict),
+`live_rel`/`shadow_rel`, `agree` (a live error counts as a reject), `short_form`, `lang`,
+`n_chars`, `h` (text hash), `stored`, shadow tokens, `shadow_ms`, `err`. Join it to
+`event=article_fetch` by `url` for the fetch mode. Disagreements are stored with their inputs,
+article text included, in a diskcache at `data_dir/gatekeeper_shadow` (gitignored, never
+committed by the batch loop), dumped as JSONL with
+`python -m forecast_api.gatekeeper_shadow --dump <dir>`. It holds third-party text: delete it
+once labelled. Nothing reaches the response, `timings`, `token_usage` or the pool.
+
+Why: Mark kept `/forecast`'s gate on Nova Micro until it is measured on live inputs
+(2026-12-04). 55% of them are text no log keeps (caller-supplied text, `t.me` title + snippet,
+the title + snippet fallback), so an offline re-fetch could not reproduce them. The drop-in
+`infra/oracle-api.service.d/gatekeeper-shadow-vertex.conf` sets Gemini 3.5 Flash-Lite. It is
+hand-synced and not installed by deploy.
+
 ## 2026-10-16 — `quantity` corrected in code, not in the prompt (retro#935, PR#952/#953)
 
 Two `PredictionExtraction` validators in `pipeline/src/tm/models.py` post-process the elicited

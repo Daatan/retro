@@ -95,6 +95,8 @@
 "query_distill_model",
 "recency_floor",
 "recency_half_life_days",
+"relevance_cache_enabled",
+"relevance_cache_ttl_seconds",
 "relevance_flex_enabled",
 "relevance_flex_timeout_seconds",
 "relevance_model",

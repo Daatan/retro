@@ -9747,9 +9747,9 @@
     "B07:nyt": {
       "event_id": "B07",
       "source_id": "nyt",
-      "status": "failed",
+      "status": "no_predictions",
       "prediction_count": 0,
-      "error": "litellm.ContextWindowExceededError: litellm.BadRequestError: ContextWindowExceededError: Vertex_aiException - {\n  \"error\": {\n    \"code\": 400,\n    \"message\": \"The input token count exceeds the maximum number of tokens allowed (1048576); input token count: 2667299.\",\n    \"status\": \"INVALID_ARGUMENT\"\n  }\n}\n",
+      "error": "unprocessable article: The input token count exceeds the maximum number of tokens allowed",
       "failed_attempts": 2
     },
     "B08:aljazeera": {
@@ -16073,5 +16073,5 @@
       "failed_attempts": 0
     }
   },
-  "last_updated": "2026-12-04T12:57:30.336488"
+  "last_updated": "2026-12-04T12:59:18.554091"
 }

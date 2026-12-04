@@ -957,3 +957,39 @@ class TestVertexFlex:
         assert "window_answered=3 mean_s=6.0 max_s=10.0" in caplog.text
         assert stats.window_ok == 0 and stats.window_max == 0.0   # window reset after the line
 
+    def test_flex_stats_counts_are_per_window(self, monkeypatch, caplog):
+        # retro#1098: every count covers its own window, so a day's totals are the sum of lines.
+        monkeypatch.setattr(llm, "_FLEX_STATS_EVERY", 2)
+        stats = llm._FlexStats()
+        with caplog.at_level("INFO", logger="tm.llm"):
+            for _ in range(4):
+                stats.record("fallback")
+        lines = [r.getMessage() for r in caplog.records if "event=flex_stats" in r.getMessage()]
+        assert len(lines) == 2
+        assert all("attempts=2 flex=0 not_flex=0 fallback=2" in line for line in lines)
+
+    def test_flex_stats_window_also_closes_on_time(self, monkeypatch, caplog):
+        # gunicorn recycles an oracle-api worker every ~500 requests, so a count-only window
+        # never closed in prod (retro#1098). Time closes it too.
+        now = [0.0]
+        stats = llm._FlexStats(clock=lambda: now[0])
+        with caplog.at_level("INFO", logger="tm.llm"):
+            stats.record("flex", 8.0)
+            now[0] = llm._FLEX_STATS_INTERVAL_S - 1
+            stats.record("flex", 9.0)
+            assert "event=flex_stats" not in caplog.text
+            now[0] = llm._FLEX_STATS_INTERVAL_S
+            stats.record("fallback")
+        assert f"attempts=3 flex=2 not_flex=0 fallback=1 window_answered=2 mean_s=8.5 max_s=9.0 window_s={llm._FLEX_STATS_INTERVAL_S}" in caplog.text
+        assert stats.attempts == 0 and stats.window_started == llm._FLEX_STATS_INTERVAL_S
+
+    def test_log_flex_stats_flushes_a_partial_window_and_skips_an_empty_one(self, monkeypatch, caplog):
+        stats = llm._FlexStats()
+        monkeypatch.setattr(llm, "_flex_stats", stats)
+        with caplog.at_level("INFO", logger="tm.llm"):
+            llm.log_flex_stats()                     # nothing recorded: no line
+            assert "event=flex_stats" not in caplog.text
+            stats.record("flex", 5.0)
+            llm.log_flex_stats()                     # shutdown: the partial window is logged
+        assert "attempts=1 flex=1 not_flex=0 fallback=0 window_answered=1 mean_s=5.0" in caplog.text
+

@@ -167,6 +167,51 @@ class TestVertexContextCache:
         assert cache.display_name.startswith("relevance-sf-")
 
 
+class TestCacheStatsLine:
+    """retro#1098: gunicorn recycles each worker after ~500 requests, so the stats line closes on
+    time as well as on count, reports per-window counts, and is flushed by aclose()."""
+
+    def _lines(self, caplog) -> list[str]:
+        return [r.getMessage() for r in caplog.records if "event=relevance_cache_stats" in r.getMessage()]
+
+    async def test_window_closes_on_time_with_per_window_counts(self, caplog):
+        from tm import vertex_cache
+        clock = _Clock()
+        cache = _cache(_creator([]), clock=clock)
+        with caplog.at_level("INFO", logger="tm.vertex_cache"):
+            await cache.handle()
+            cache.record_success()
+            assert self._lines(caplog) == []
+            clock.t += vertex_cache._STATS_INTERVAL_S
+            cache.record_success()
+            cache.record_success()
+        lines = self._lines(caplog)
+        assert len(lines) == 1
+        assert "created=1 create_failed=0 hit=2 failed=0" in lines[0]
+        assert f"window_s={vertex_cache._STATS_INTERVAL_S}" in lines[0]
+        assert cache.stats["hit"] == 3                 # the cumulative counters keep counting
+
+    async def test_window_closes_on_count(self, caplog, monkeypatch):
+        from tm import vertex_cache
+        monkeypatch.setattr(vertex_cache, "_STATS_EVERY", 3)
+        cache = _cache(_creator([]))
+        with caplog.at_level("INFO", logger="tm.vertex_cache"):
+            for _ in range(6):
+                cache.record_success()
+        lines = self._lines(caplog)
+        assert len(lines) == 2 and all("hit=3" in line for line in lines)
+
+    async def test_aclose_flushes_the_last_window(self, caplog):
+        cache = _cache(_creator([]))
+        with caplog.at_level("INFO", logger="tm.vertex_cache"):
+            await cache.handle()
+            cache.record_success()
+            await cache.aclose()
+            await cache.aclose()                       # nothing new: no second line
+        lines = self._lines(caplog)
+        assert len(lines) == 1 and "created=1 create_failed=0 hit=1" in lines[0]
+
+
 class TestCacheRejection:
     DELETED = ('litellm.BadRequestError: Vertex_aiException BadRequestError - {"error": {"code": 400, '
                '"message": "Invalid resource state for cache content 165172188662464512.", '

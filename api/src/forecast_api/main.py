@@ -49,7 +49,7 @@ from .pm_paper import build_report as build_pm_paper_report, render_markdown as 
 from .manifold_paper import build_report as build_manifold_paper_report, render_markdown as render_manifold_paper_markdown
 from tm.config import settings as _pipeline_settings
 from tm.gatekeeper import check_is_prediction, check_relevance_short_form, relevance_short_form_cache
-from tm.llm import complete_text_once_with_usage
+from tm.llm import complete_text_once_with_usage, log_flex_stats
 from .article_fetch import ArticleFetchError, fetch_and_extract
 from .limiter import limiter
 from .mcp_auth import SCOPE_FORECAST, SCOPE_READ
@@ -157,6 +157,8 @@ async def lifespan(app: FastAPI):
             pass
         if _relevance_cache is not None:
             await _relevance_cache.aclose()
+        # gunicorn recycles a worker every ~500 requests: flush its last Flex window (retro#1098).
+        log_flex_stats()
         logger.info("Oracul API shut down")
 
 

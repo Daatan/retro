@@ -333,9 +333,14 @@ VERTEX_FLEX_HEADERS = {
     "X-Vertex-AI-LLM-Request-Type": "shared",
 }
 FLEX_TRAFFIC_TYPE = "ON_DEMAND_FLEX"
-# One aggregate line per this many Flex attempts, so the Flex share is measurable from the log
-# without a line per call (/relevance runs ~30k calls/day).
+# One aggregate line per window, so the Flex share is measurable from the log without a line per
+# call (/relevance runs ~43k calls/day). A window closes after this many attempts or this many
+# seconds, whichever comes first, and once more when the process stops (`log_flex_stats`).
+# The time bound is what makes the line appear at all in prod: gunicorn recycles each oracle-api
+# worker after ~500 requests (`--max-requests 500`), so a count-only window never closed
+# (retro#1098: zero lines in the first day).
 _FLEX_STATS_EVERY = 500
+_FLEX_STATS_INTERVAL_S = 600
 
 
 def _model_supports_flex(model: str) -> bool:
@@ -351,21 +356,24 @@ def traffic_type(completion) -> str | None:
 
 
 class _FlexStats:
-    """Cumulative Flex outcomes since process start, plus the latency of answered Flex attempts
-    over the current window; logs one line every `_FLEX_STATS_EVERY` attempts.
+    """Flex outcomes and the latency of answered Flex attempts, per window (see
+    `_FLEX_STATS_EVERY`). Every count on a line covers that line's window only, so a day's totals
+    are the sum of its lines, across workers and worker restarts alike.
 
     The latency is what says whether news-indexer's concurrency keeps up (ni#547): its lanes are
     paced per call, so a slower Flex means fewer calls per minute at the same concurrency."""
 
-    def __init__(self) -> None:
-        self.attempts = self.flex = self.not_flex = self.fallback = 0
+    def __init__(self, clock=time.monotonic) -> None:
+        self._clock = clock
         self.unsupported_logged: set[str] = set()
         self._reset_window()
 
     def _reset_window(self) -> None:
+        self.attempts = self.flex = self.not_flex = self.fallback = 0
         self.window_ok = 0
         self.window_secs = 0.0
         self.window_max = 0.0
+        self.window_started = self._clock()
 
     def record(self, outcome: str, elapsed: float | None = None) -> None:
         self.attempts += 1
@@ -374,18 +382,30 @@ class _FlexStats:
             self.window_ok += 1
             self.window_secs += elapsed
             self.window_max = max(self.window_max, elapsed)
-        if self.attempts % _FLEX_STATS_EVERY == 0:
+        if (self.attempts >= _FLEX_STATS_EVERY
+                or self._clock() - self.window_started >= _FLEX_STATS_INTERVAL_S):
+            self.flush()
+
+    def flush(self) -> None:
+        """Log the current window, if it saw any attempt, and start a new one."""
+        if self.attempts:
             mean = self.window_secs / self.window_ok if self.window_ok else 0.0
             logger.info(
                 "event=flex_stats attempts=%d flex=%d not_flex=%d fallback=%d "
-                "window_answered=%d mean_s=%.1f max_s=%.1f",
+                "window_answered=%d mean_s=%.1f max_s=%.1f window_s=%d",
                 self.attempts, self.flex, self.not_flex, self.fallback,
-                self.window_ok, mean, self.window_max,
+                self.window_ok, mean, self.window_max, self._clock() - self.window_started,
             )
-            self._reset_window()
+        self._reset_window()
 
 
 _flex_stats = _FlexStats()
+
+
+def log_flex_stats() -> None:
+    """Close the current Flex stats window now. Call it on shutdown, so a recycled worker's last
+    window is not lost."""
+    _flex_stats.flush()
 
 
 async def _create_with_flex(kwargs: dict, model: str, flex_timeout: int | None):

@@ -1,4 +1,7 @@
-"""Daatan/platform#69: one real Claude-on-Vertex-AI call per role, through the production code path.
+"""Daatan/platform#69: one real Vertex AI call per role, through the production code path.
+
+The roles are the four Claude roles that moved off Bedrock, plus the two Nova Micro stages that move
+to Gemini 3.5 Flash-Lite (`gatekeeper`, `distill`).
 
 NOT a CI test. It calls Vertex AI and costs real money, a few cents at list price for all three
 roles (the Sonnet role's two extractor calls are most of it). Run it on the Oracul box, as ubuntu,
@@ -13,8 +16,8 @@ with that file installed. `--location` overrides CLAUDE_VERTEX_LOCATION, to try 
 location without editing the file. The shared EnvironmentFile is NOT read: run the drop-in
 header's grep step to check that it sets none of these variables.
 
-Roles (each refuses to run unless its model resolves to a `vertex_ai/claude-*` id, so a pass here
-is never a Bedrock call):
+Roles (each refuses to run unless its model resolves to a `vertex_ai/claude-*` id, or a
+`vertex_ai/gemini-*` id for `gatekeeper` and `distill`, so a pass here is never a Bedrock call):
 
   extractor  `extract_predictions` twice, back to back, on a fixed article with the full cached
              PROMPT_PREFIX and the configured `extractor_thinking`. PASS when both calls parse
@@ -36,6 +39,16 @@ is never a Bedrock call):
   sonnet     `resolve_request_model` on daatan's Bedrock Sonnet id (REQUEST_MODEL_MAP), then the
              extractor twice with the mapped model, as /forecast would run it. Same PASS rule as
              `extractor`.
+  gatekeeper `check_is_prediction` once on the fixed article with GATEKEEPER_MODEL, the batch lane's
+             gate (infra/truthmachine.service.d/gatekeeper-vertex-batch.conf). PASS when the call
+             returns a parsed verdict; the verdict itself is printed, not judged (the fixed article
+             is short enough that the prompt's ~200-word rule may reject it). Runs under either
+             interpreter; for the batch, use pipeline/.venv as for `aggregator`.
+  distill    `_distill_query` once on the fixed question with QUERY_DISTILL_MODEL
+             (infra/oracle-api.service.d/query-distill-vertex.conf, loaded after
+             relevance-model-vertex.conf, which carries the Vertex variables). PASS when it returns
+             keywords and not the question itself: production fails open to the question on any
+             error, so an unchanged question means the call failed. api/.venv only.
 
 Each call prints its latency and usage: prompt/completion tokens, cache read/write tokens and,
 where the model thought, litellm's reasoning-token count (an estimate litellm makes from the
@@ -58,9 +71,10 @@ from typing import Any, Callable, Optional
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 VERTEX_CLAUDE_PREFIX = "vertex_ai/claude-"
+VERTEX_GEMINI_PREFIX = "vertex_ai/gemini-"
 # daatan's evidence second-opinion model id (its registry), the key vertex-claude-sonnet.conf maps.
 DAATAN_SONNET_ID = "bedrock/us.anthropic.claude-sonnet-5-5"
-ROLES = ("extractor", "judge", "sonnet", "aggregator")
+ROLES = ("extractor", "judge", "sonnet", "aggregator", "gatekeeper", "distill")
 
 QUESTION = "Will the Riverton city council approve the 2027 transit budget before 31 December 2026?"
 ARTICLE_DATE = "2026-11-20"
@@ -243,6 +257,41 @@ async def run_aggregator(log: CallLog) -> tuple[bool, str]:
     return True, "the two claims collapsed into one"
 
 
+async def run_gatekeeper(log: CallLog) -> tuple[bool, str]:
+    """One gatekeeper call with the configured GATEKEEPER_MODEL (the batch lane's gate)."""
+    from tm.config import settings as tm_settings
+    from tm.gatekeeper import check_is_prediction
+
+    model = tm_settings.gatekeeper_model
+    if not model.startswith(VERTEX_GEMINI_PREFIX):
+        return False, f"GATEKEEPER_MODEL {model!r} is not a Vertex Gemini id (load gatekeeper-vertex-batch.conf with --dropin)"
+    try:
+        gate, _usage = await check_is_prediction(ARTICLE, "Riverton Ledger", ARTICLE_DATE, QUESTION)
+    except Exception as exc:  # noqa: BLE001 - reported as the role's failure
+        show("gatekeeper", "gate", log.take())
+        return False, f"gatekeeper call raised {exc!r}"[:400]
+    rows = show("gatekeeper", f"gate is_prediction={gate.is_prediction} relevance={gate.relevance_score}", log.take())
+    if len(rows) != 1:
+        return False, f"expected one LLM call, saw {len(rows)} (the content guard answered without the model?)"
+    return True, f"parsed verdict is_prediction={gate.is_prediction} relevance={gate.relevance_score}"
+
+
+async def run_distill(log: CallLog) -> tuple[bool, str]:
+    """`_distill_query` with QUERY_DISTILL_MODEL. It fails open to the question, so that is a FAIL here."""
+    from forecast_api.config import settings
+    from forecast_api.forecaster import _distill_query
+    from tm.config import settings as tm_settings
+
+    model = settings.query_distill_model or tm_settings.gatekeeper_model
+    if not model.startswith(VERTEX_GEMINI_PREFIX):
+        return False, f"query distill model {model!r} is not a Vertex Gemini id (load query-distill-vertex.conf with --dropin)"
+    keywords, _usage = await _distill_query(QUESTION)
+    show("distill", f"keywords={keywords!r}", log.take())
+    if not keywords.strip() or keywords == QUESTION:
+        return False, "returned the question unchanged: the call failed (production fails open), see the log above"
+    return True, f"{len(keywords.split())} keywords"
+
+
 async def main_async(roles: list[str]) -> int:
     import litellm
 
@@ -261,6 +310,12 @@ async def main_async(roles: list[str]) -> int:
     results: dict[str, tuple[bool, str]] = {}
     for role in roles:
         print(f"-- {role}")
+        if role == "gatekeeper":
+            results[role] = await run_gatekeeper(log)
+            continue
+        if role == "distill":
+            results[role] = await run_distill(log)
+            continue
         if role == "extractor":
             model = tm_settings.extractor_model
         elif role == "sonnet":

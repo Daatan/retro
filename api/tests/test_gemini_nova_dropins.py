@@ -1,0 +1,119 @@
+"""Daatan/platform#69, Nova part: the two drop-ins that move Nova Micro stages to Gemini parse as intended.
+
+- infra/oracle-api.service.d/query-distill-vertex.conf: /forecast's query distillation only.
+- infra/truthmachine.service.d/gatekeeper-vertex-batch.conf: the batch lane's gatekeeper only.
+
+Both are hand-synced, so a quoting or scope mistake would surface only on the box. These read the
+committed files the way systemd does (`effective_config.parse_dropins`) and feed the result to the
+real settings classes, as test_vertex_claude_dropins.py does for the Claude files.
+"""
+
+import importlib.util
+import shutil
+from pathlib import Path
+
+from forecast_api.config import ApiSettings
+from forecast_api.effective_config import parse_dropins
+from tm.config import Settings as PipelineSettings
+
+ROOT = Path(__file__).resolve().parents[2]
+API_DIR = ROOT / "infra" / "oracle-api.service.d"
+BATCH_DIR = ROOT / "infra" / "truthmachine.service.d"
+DISTILL_FILE = "query-distill-vertex.conf"
+GATE_FILE = "gatekeeper-vertex-batch.conf"
+RELEVANCE_FILE = "relevance-model-vertex.conf"
+FLASH_LITE = "vertex_ai/gemini-3.5-flash-lite"
+NOVA_MICRO = "bedrock/us.amazon.nova-micro-v1:0"
+
+
+def _env_of(tmp_path: Path, src: Path, names) -> dict[str, tuple[str, str]]:
+    d = tmp_path / src.name
+    d.mkdir()
+    for name in names:
+        shutil.copy(src / name, d / name)
+    env, unreadable = parse_dropins(d)
+    assert unreadable == []
+    return env
+
+
+def _apply(monkeypatch, env: dict[str, tuple[str, str]]) -> None:
+    for k, (v, _f) in env.items():
+        monkeypatch.setenv(k, v)
+
+
+def test_distill_file_sets_only_the_distill_model(tmp_path, monkeypatch):
+    env = _env_of(tmp_path, API_DIR, [DISTILL_FILE])
+    assert set(env) == {"QUERY_DISTILL_MODEL"}
+    _apply(monkeypatch, env)
+    assert ApiSettings(_env_file=None).query_distill_model == FLASH_LITE
+    # The live gatekeeper is untouched: /forecast's gate stays on its code default.
+    assert PipelineSettings(_env_file=None).gatekeeper_model == NOVA_MICRO
+
+
+def test_distill_runs_on_the_model_relevance_already_runs(tmp_path):
+    """One Gemini model on the live process: the distiller borrows /relevance's Vertex variables."""
+    env = _env_of(tmp_path, API_DIR, [RELEVANCE_FILE])
+    (tmp_path / "distill").mkdir()
+    distill = _env_of(tmp_path / "distill", API_DIR, [DISTILL_FILE])
+    assert distill["QUERY_DISTILL_MODEL"][0] == env["RELEVANCE_MODEL"][0]
+
+
+def test_no_committed_oracle_api_dropin_moves_the_live_gatekeeper(tmp_path, monkeypatch):
+    """Mark's pick (2026-12-04): the live /forecast gate stays on Nova until measured on live articles.
+    With every committed oracle-api drop-in installed, GATEKEEPER_MODEL is unset and distill is Gemini."""
+    committed = sorted(p.name for p in API_DIR.glob("*.conf"))
+    env = _env_of(tmp_path, API_DIR, committed)
+    assert "GATEKEEPER_MODEL" not in env
+    assert env["QUERY_DISTILL_MODEL"] == (FLASH_LITE, DISTILL_FILE)
+    # Adding the distill file leaves /relevance exactly as it was.
+    (tmp_path / "without").mkdir()
+    without = _env_of(tmp_path / "without", API_DIR, [n for n in committed if n != DISTILL_FILE])
+    for key in ("RELEVANCE_MODEL", "VERTEXAI_LOCATION", "VERTEXAI_PROJECT", "GOOGLE_APPLICATION_CREDENTIALS"):
+        assert env[key] == without[key]
+
+
+def test_batch_gate_file_moves_the_batch_gatekeeper_and_nothing_else(tmp_path, monkeypatch):
+    env = _env_of(tmp_path, BATCH_DIR, [GATE_FILE])
+    assert set(env) == {"GATEKEEPER_MODEL", "VERTEXAI_LOCATION", "VERTEXAI_PROJECT", "GOOGLE_APPLICATION_CREDENTIALS"}
+    _apply(monkeypatch, env)
+    s = PipelineSettings(_env_file=None)
+    assert s.gatekeeper_model == FLASH_LITE
+    assert s.extractor_model != FLASH_LITE and s.aggregator_model != FLASH_LITE
+
+
+def test_batch_gate_uses_relevance_model_and_vertex_values(tmp_path):
+    """Same model, location, project and credential as /relevance's Gemini on the live process."""
+    gate = _env_of(tmp_path, BATCH_DIR, [GATE_FILE])
+    (tmp_path / "rel").mkdir()
+    rel = _env_of(tmp_path / "rel", API_DIR, [RELEVANCE_FILE])
+    assert gate["GATEKEEPER_MODEL"][0] == rel["RELEVANCE_MODEL"][0]
+    for key in ("VERTEXAI_LOCATION", "VERTEXAI_PROJECT", "GOOGLE_APPLICATION_CREDENTIALS"):
+        assert gate[key][0] == rel[key][0]
+
+
+def test_batch_files_together_keep_each_others_values(tmp_path):
+    """Both batch drop-ins installed: each keeps its own models, and the shared project and
+    credential agree, so removing either file alone leaves the other one working."""
+    both = _env_of(tmp_path, BATCH_DIR, [GATE_FILE, "vertex-claude-batch.conf"])
+    (tmp_path / "claude").mkdir()
+    claude = _env_of(tmp_path / "claude", BATCH_DIR, ["vertex-claude-batch.conf"])
+    (tmp_path / "gate").mkdir()
+    gate = _env_of(tmp_path / "gate", BATCH_DIR, [GATE_FILE])
+    assert both["GATEKEEPER_MODEL"] == (FLASH_LITE, GATE_FILE)
+    assert both["EXTRACTOR_MODEL"] == claude["EXTRACTOR_MODEL"]
+    assert both["AGGREGATOR_MODEL"] == claude["AGGREGATOR_MODEL"]
+    for key in ("VERTEXAI_PROJECT", "GOOGLE_APPLICATION_CREDENTIALS"):
+        assert gate[key][0] == claude[key][0]
+
+
+def test_the_smoke_script_reads_both_files_as_systemd_does(tmp_path):
+    path = ROOT / "api" / "scripts" / "smoke_claude_vertex.py"
+    spec = importlib.util.spec_from_file_location("smoke_claude_vertex", path)
+    assert spec is not None and spec.loader is not None
+    smoke = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(smoke)
+    assert {"gatekeeper", "distill"} <= set(smoke.ROLES)
+    for src, name in ((API_DIR, DISTILL_FILE), (BATCH_DIR, GATE_FILE)):
+        (tmp_path / name).mkdir()
+        expected = {k: v for k, (v, _f) in _env_of(tmp_path / name, src, [name]).items()}
+        assert smoke.load_dropin(src / name) == expected

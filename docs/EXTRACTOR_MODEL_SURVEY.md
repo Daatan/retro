@@ -221,6 +221,12 @@ relevance 0.3–0.5 with invented links. Gemini 3.5 Flash-Lite passed 21, all pl
 Most of Nova's noise sits below news-indexer's push bar (`relevance_bar` 0.7), so the downstream harm was bounded. Above the bar, 3 of 6 prod pairs were still noise. Gemini put 7 pairs above 0.7, and Nova 3. The synthetic set above did not catch this because it has one noise case Nova fails. `/relevance` now runs
 on Gemini. `/forecast` and batch stay on Nova Micro until they are measured on real pairs.
 
+**Update 2026-12-04 (Daatan/platform#69): batch measured and moved.** On 303 batch vault articles, against
+blind Claude Sonnet 5.5 labels from the same prompt, Nova Micro made 15 false rejects and 55 false passes
+(as recorded) and Flash-Lite 13 and 15. The batch gatekeeper runs on Flash-Lite since 2026-12-04 10:21 UTC.
+`/forecast`'s live gate stays on Nova Micro; a log-only Flash-Lite shadow judges the same inputs
+(`docs/ORACLE_DEPLOY.md`, "The Nova stages").
+
 ## Settlement verifier stage results (2026-08-24 follow-up)
 
 Unlike the extractor and gatekeeper, this stage has **real ground truth** to

@@ -137,3 +137,35 @@ def test_shadow_runs_on_the_model_relevance_already_runs(tmp_path):
     (tmp_path / "shadow").mkdir()
     shadow = _env_of(tmp_path / "shadow", API_DIR, [SHADOW_FILE])
     assert shadow["GATEKEEPER_SHADOW_MODEL"][0] == rel["RELEVANCE_MODEL"][0]
+
+
+def _smoke_module():
+    path = ROOT / "api" / "scripts" / "smoke_claude_vertex.py"
+    spec = importlib.util.spec_from_file_location("smoke_claude_vertex", path)
+    assert spec is not None and spec.loader is not None
+    smoke = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(smoke)
+    return smoke
+
+
+def test_batch_gatekeeper_smoke_role_needs_no_forecast_api(monkeypatch):
+    """apply_nova_gemini.sh batch runs `--roles gatekeeper` under pipeline/.venv, which has no
+    forecast_api. A None entry in sys.modules makes any import of it raise."""
+    import asyncio
+    import sys
+
+    smoke = _smoke_module()
+    for name in [m for m in sys.modules if m == "forecast_api" or m.startswith("forecast_api.")]:
+        monkeypatch.setitem(sys.modules, name, None)
+    monkeypatch.setitem(sys.modules, "forecast_api", None)
+    ok, why = asyncio.run(smoke.run_gatekeeper(smoke.CallLog(), "gatekeeper"))
+    # No drop-in loaded: the role stops at the model check, after its imports, with no LLM call.
+    assert ok is False and "GATEKEEPER_MODEL" in why
+
+
+def test_shadow_smoke_role_reads_the_shadow_model():
+    import asyncio
+
+    smoke = _smoke_module()
+    ok, why = asyncio.run(smoke.run_gatekeeper(smoke.CallLog(), "gatekeeper_shadow"))
+    assert ok is False and "GATEKEEPER_SHADOW_MODEL" in why

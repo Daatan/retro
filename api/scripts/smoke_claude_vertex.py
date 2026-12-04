@@ -261,11 +261,14 @@ async def run_gatekeeper(log: CallLog, role: str = "gatekeeper") -> tuple[bool, 
     """One gatekeeper call. ``gatekeeper``: the configured GATEKEEPER_MODEL (the batch lane's gate).
     ``gatekeeper_shadow``: /forecast's GATEKEEPER_SHADOW_MODEL, passed as ``model=`` the way the
     shadow passes it (Daatan/platform#69)."""
-    from forecast_api.config import settings
     from tm.config import settings as tm_settings
     from tm.gatekeeper import check_is_prediction
 
     if role == "gatekeeper_shadow":
+        # Imported here, not above: the `gatekeeper` role runs under the batch lane's
+        # pipeline/.venv, which has no forecast_api (apply_nova_gemini.sh batch).
+        from forecast_api.config import settings
+
         model, how = settings.gatekeeper_shadow_model, "GATEKEEPER_SHADOW_MODEL"
         hint = "load gatekeeper-shadow-vertex.conf with --dropin"
     else:

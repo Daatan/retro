@@ -174,6 +174,7 @@ class TestForecastWiring:
         assert kw["live_gate"] is None and kw["live_err"] == "RuntimeError"
 
     async def test_content_free_input_is_skipped(self, monkeypatch):
-        fired, _, _ = await self._run(monkeypatch, shadow_model="vertex_ai/x",
-                                      live=(_gate(False), {}), body="!!! ??? ... ---")
+        fired, gk, _ = await self._run(monkeypatch, shadow_model="vertex_ai/x",
+                                       live=(_gate(False), {}), body="!!! ??? ... ---")
+        gk.assert_awaited_once()  # the article did reach the live gate
         assert fired == []

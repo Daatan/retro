@@ -175,6 +175,28 @@ def rendered_response_schema(response_model) -> str:
         response_model.model_json_schema(), indent=2, ensure_ascii=False,
     )
 
+
+def md_json_system_message(response_model) -> str:
+    """The system message instructor's MD_JSON mode sends for ``response_model``, verbatim.
+
+    Needed where a call goes out without instructor: a Vertex AI explicit context cache
+    (retro#1099) has to carry this text itself, because Vertex rejects a request that sets
+    a system instruction next to ``cachedContent``. Pinned against the message instructor
+    really builds in ``pipeline/tests/test_rendered_schema.py``.
+    """
+    return (
+        "\n            As a genius expert, your task is to understand the content and provide\n"
+        "            the parsed objects in json that match the following json_schema:\n\n\n"
+        f"            {rendered_response_schema(response_model)}\n\n"
+        "            Make sure to return an instance of the JSON, not the schema itself\n"
+    )
+
+
+# The reminder instructor's MD_JSON mode appends as the last user text block.
+MD_JSON_USER_REMINDER = (
+    "Return the correct JSON response within a ```json codeblock. not the JSON_SCHEMA"
+)
+
 # Retry schedule (seconds) for transient rate-limit / throttling errors.
 RATE_LIMIT_BACKOFF = [30, 60, 120]
 
@@ -487,6 +509,115 @@ async def complete_structured(
         logger.info("event=flex_skipped_unsupported_model model=%s", model)
     output, completion = await client.chat.completions.create_with_completion(**kwargs)
     return output, extract_usage(completion)
+
+
+# retro#1099 — structured calls that reference a Vertex AI explicit context cache.
+
+class CachedContentRejected(Exception):
+    """Vertex refused the ``cachedContent`` handle itself (expired, deleted, or invalid).
+
+    Raised instead of retried: the same handle fails the same way, so the caller drops it and
+    answers through its uncached path."""
+
+
+# Vertex answers 400/403/404 naming the cached content when the handle is gone. A 400 that names
+# `system_instruction` is a different error: a request that set fields Vertex forbids beside a
+# cache, which is a bug in our request rather than a dead handle.
+_CACHE_REJECTED_STATUS = {400, 403, 404}
+_NAMES_CACHED_CONTENT = re.compile(r"cached?\s*content", re.IGNORECASE)
+
+
+def _is_cache_rejection(exc: Exception) -> bool:
+    status = getattr(exc, "status_code", None)
+    text = str(exc)
+    return (
+        status in _CACHE_REJECTED_STATUS
+        and _NAMES_CACHED_CONTENT.search(text) is not None
+        and "system_instruction" not in text.lower()
+    )
+
+
+_JSON_BLOCK_RE = re.compile(r"```(?:json)?\s*(\{.*\})\s*```", re.DOTALL)
+
+
+def parse_md_json(text: str, response_model):
+    """Validate an MD_JSON reply (a ```json block, or a bare object) into ``response_model``."""
+    match = _JSON_BLOCK_RE.search(text or "")
+    raw = match.group(1) if match else (text or "")[(text or "").find("{"):(text or "").rfind("}") + 1]
+    return response_model.model_validate_json(raw)
+
+
+async def _acompletion_cached(kwargs: dict, model: str, flex: bool, flex_timeout: int | None):
+    """The call itself, with the same Flex ladder as `_create_with_flex`, except that a rejected
+    cache handle is never retried on the standard tier: it would fail the same way."""
+    if not (flex and _model_supports_flex(model)):
+        return await litellm.acompletion(**kwargs)
+    flex_kwargs = {**kwargs, "extra_headers": dict(VERTEX_FLEX_HEADERS)}
+    if flex_timeout:
+        flex_kwargs["timeout"] = flex_timeout
+    started = time.monotonic()
+    try:
+        resp = await litellm.acompletion(**flex_kwargs)
+    except Exception as exc:  # noqa: BLE001 - any Flex failure falls back to standard, logged
+        if _is_cache_rejection(exc):
+            raise
+        _flex_stats.record("fallback")
+        logger.warning(
+            "event=flex_fallback model=%s err_type=%s err=%.200s", model, type(exc).__name__, exc,
+        )
+        return await litellm.acompletion(**kwargs)
+    elapsed = time.monotonic() - started
+    tier = traffic_type(resp)
+    if tier == FLEX_TRAFFIC_TYPE:
+        _flex_stats.record("flex", elapsed)
+    else:
+        _flex_stats.record("not_flex", elapsed)
+        logger.warning("event=flex_not_honoured model=%s traffic_type=%s", model, tier)
+    return resp
+
+
+@retry_on_rate_limit
+async def complete_structured_cached(
+    model: str,
+    response_model,
+    prompt: str,
+    *,
+    cached_content: str,
+    max_tokens: int,
+    timeout: int,
+    temperature: float | None = 0,
+    flex: bool = False,
+    flex_timeout: int | None = None,
+):
+    """One structured call whose fixed part lives in a Vertex AI explicit context cache.
+
+    ``cached_content`` is the cache's resource name; the cache already holds the system message
+    (:func:`md_json_system_message`) and the fixed user text, so the request carries only
+    ``prompt`` plus the MD_JSON reminder. It goes straight to litellm rather than through
+    instructor: instructor always adds a system message, and Vertex rejects one next to
+    ``cachedContent``. The reply is validated into ``response_model`` here instead.
+
+    Returns ``(output, usage)`` like :func:`complete_structured`. Raises
+    :class:`CachedContentRejected` when Vertex refuses the handle, and lets a reply that does
+    not validate raise too: in both cases the caller falls back to its uncached call.
+    """
+    call_kwargs: dict[str, Any] = dict(
+        model=model,
+        messages=[{"role": "user", "content": prompt + "\n\n" + MD_JSON_USER_REMINDER}],
+        cached_content=cached_content,
+        max_tokens=max_tokens,
+        timeout=timeout,
+    )
+    _set_temperature(call_kwargs, model, temperature)
+    kwargs = apply_routing(call_kwargs)
+    try:
+        resp = await _acompletion_cached(kwargs, model, flex, flex_timeout)
+    except Exception as exc:
+        if _is_cache_rejection(exc):
+            raise CachedContentRejected(str(exc)[:300]) from exc
+        raise
+    output = parse_md_json(resp.choices[0].message.content, response_model)
+    return output, extract_usage(resp)
 
 
 @retry_once_on_stalled_timeout

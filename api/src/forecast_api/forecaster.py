@@ -38,6 +38,8 @@ from tm.gatekeeper import (
     PROMPT_SUFFIX as _GATEKEEPER_PROMPT_SUFFIX,
     _SHORT_FORM_OVERRIDE as _GATEKEEPER_SHORT_FORM_BLOCK,
     _LANGUAGE_HINT as _GATEKEEPER_LANGUAGE_HINT_BLOCK,
+    RELEVANCE_SHORT_FORM_CACHED_TEXT as _RELEVANCE_SHORT_FORM_CACHED_TEXT,
+    RELEVANCE_SHORT_FORM_SUFFIX as _RELEVANCE_SHORT_FORM_SUFFIX,
 )
 from tm.extractor import (
     extract_predictions,
@@ -94,6 +96,17 @@ EXTRACTOR_PROMPT_HASH = hashlib.sha256(EXTRACTOR_PROMPT.encode()).hexdigest()[:1
 RELEVANCE_GATEKEEPER_PROMPT = _RELEVANCE_GATEKEEPER_PROMPT_PREFIX + _GATEKEEPER_PROMPT_SUFFIX
 RELEVANCE_GATEKEEPER_PROMPT_VERSION = "v3-r1"
 RELEVANCE_GATEKEEPER_PROMPT_HASH = hashlib.sha256(RELEVANCE_GATEKEEPER_PROMPT.encode()).hexdigest()[:16]
+
+# retro#1099: /relevance's short_form calls with RELEVANCE_CACHE_ENABLED send a different prompt:
+# the fixed part (prefix, short_form block, 24 worked examples, answer instruction) sits in a
+# Vertex AI explicit context cache and only the post, source, date and claim go per call. It is a
+# different text from v3-r1, so it has its own label and hash, and /relevance reports whichever
+# prompt actually answered. Same schema (GATEKEEPER_SCHEMA_HASH) and the same language-hint block.
+RELEVANCE_SHORT_FORM_CACHED_PROMPT = _RELEVANCE_SHORT_FORM_CACHED_TEXT + _RELEVANCE_SHORT_FORM_SUFFIX
+RELEVANCE_SHORT_FORM_CACHED_PROMPT_VERSION = "v4-sf1"
+RELEVANCE_SHORT_FORM_CACHED_PROMPT_HASH = hashlib.sha256(
+    RELEVANCE_SHORT_FORM_CACHED_PROMPT.encode()
+).hexdigest()[:16]
 
 # retro#700: the hashes above cover the hand-written prompt only, and that is not all the
 # text the model sees. Both calls are structured calls through instructor's MD_JSON mode,

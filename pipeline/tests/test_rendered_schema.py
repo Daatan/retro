@@ -117,6 +117,21 @@ class TestTheWrapperTextIsPinned:
         ]
 
 
+class TestTheCachedPathSendsTheSameWords:
+    """retro#1099: the explicit-cache path cannot go through instructor (Vertex rejects a system
+    message next to ``cachedContent``), so it carries instructor's words itself: the system
+    message inside the cache, the reminder after the post. Pinned to what instructor sends, so an
+    instructor bump that rewords them fails here instead of splitting the two paths silently."""
+
+    @pytest.mark.parametrize("model", [_Probe, GatekeeperOutput], ids=["probe", "gatekeeper"])
+    def test_the_system_message_is_instructors(self, model, monkeypatch):
+        assert llm.md_json_system_message(model) == _injected_system_message(model, monkeypatch)
+
+    def test_the_user_reminder_is_instructors(self, monkeypatch):
+        user = [m for m in _sent_request(_Probe, monkeypatch)["messages"] if m["role"] == "user"]
+        assert user[0]["content"][-1]["text"] == llm.MD_JSON_USER_REMINDER
+
+
 class TestTheApproximationsWeRejected:
     """Both plausible shortcuts are measurably wrong; pin that so neither comes back."""
 

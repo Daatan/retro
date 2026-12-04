@@ -19,6 +19,8 @@ from .forecaster import (
     GATEKEEPER_SCHEMA_HASH,
     RELEVANCE_GATEKEEPER_PROMPT_HASH,
     RELEVANCE_GATEKEEPER_PROMPT_VERSION,
+    RELEVANCE_SHORT_FORM_CACHED_PROMPT_HASH,
+    RELEVANCE_SHORT_FORM_CACHED_PROMPT_VERSION,
     resolve_request_model,
     run_forecast,
     run_pool_aggregate,
@@ -46,7 +48,7 @@ from .stages import describe_stages
 from .pm_paper import build_report as build_pm_paper_report, render_markdown as render_pm_paper_markdown
 from .manifold_paper import build_report as build_manifold_paper_report, render_markdown as render_manifold_paper_markdown
 from tm.config import settings as _pipeline_settings
-from tm.gatekeeper import check_is_prediction
+from tm.gatekeeper import check_is_prediction, check_relevance_short_form, relevance_short_form_cache
 from tm.llm import complete_text_once_with_usage
 from .article_fetch import ArticleFetchError, fetch_and_extract
 from .limiter import limiter
@@ -65,6 +67,11 @@ logger = logging.getLogger(__name__)
 # session manager is driven by the lifespan below.
 _mcp = build_mcp()
 
+# retro#1099: this worker's explicit context cache for /relevance's short_form prompt. Built at
+# startup only when RELEVANCE_CACHE_ENABLED is on and the relevance model is on Vertex AI; None
+# means every call takes the ordinary path, exactly as with the flag off.
+_relevance_cache = None
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -81,11 +88,30 @@ async def lifespan(app: FastAPI):
     )
     # retro#1098: the /relevance model and billing tier, so the live state is one grep away.
     _evidence = grouped(settings).evidence
-    logger.info(
-        "event=relevance_config model=%s flex=%s flex_timeout=%ds",
-        _evidence.relevance_model or _pipeline_settings.gatekeeper_model,
-        _evidence.relevance_flex_enabled, _evidence.relevance_flex_timeout_seconds,
+    _relevance_model = (
+        _evidence.relevance_model or _pipeline_settings.gatekeeper_model
     )
+    global _relevance_cache
+    _relevance_cache = None
+    if _evidence.relevance_cache_enabled and _relevance_model.startswith("vertex_ai/"):
+        _relevance_cache = relevance_short_form_cache(
+            _relevance_model, ttl_seconds=_evidence.relevance_cache_ttl_seconds,
+        )
+    logger.info(
+        "event=relevance_config model=%s flex=%s flex_timeout=%ds cache=%s",
+        _relevance_model, _evidence.relevance_flex_enabled,
+        _evidence.relevance_flex_timeout_seconds,
+        # "ignored": the flag is on but the model has no explicit-cache support here.
+        "on" if _relevance_cache else ("ignored" if _evidence.relevance_cache_enabled else "off"),
+    )
+    if _relevance_cache is not None:
+        # Create it now, so whether this worker's identity may create caches is answered by
+        # `event=relevance_cache_created` / `_create_failed` at startup, not at the first call.
+        # Never blocks startup: a failure is logged and every call takes the ordinary path.
+        try:
+            await _relevance_cache.handle()
+        except Exception:  # noqa: BLE001 - startup warm-up only, fail-open
+            logger.exception("relevance cache warm-up failed")
     # extra="ignore" swallows a misspelled or removed flag silently (retro#947). Report only;
     # this must never stop the service from starting. The shared `tm.config` settings read the
     # same environment (EXTRACTOR_MODEL is one of theirs), so their fields count as known.
@@ -129,6 +155,8 @@ async def lifespan(app: FastAPI):
             await refresh_task
         except asyncio.CancelledError:
             pass
+        if _relevance_cache is not None:
+            await _relevance_cache.aclose()
         logger.info("Oracul API shut down")
 
 
@@ -499,23 +527,33 @@ async def relevance(
     touch the leaderboard, and does not affect `/forecast`'s behaviour.
     """
     evidence = grouped(settings).evidence
+    flex = evidence.relevance_flex_enabled and body.short_form
+    cached = False
     try:
-        out, usage = await check_is_prediction(
-            article_text=body.article_text,
-            source_name=body.source_name,
-            article_date=body.article_date,
-            event_name=body.claim,
-            short_form=body.short_form,
-            language=body.language,
-            model=evidence.relevance_model,
-            numeric_bar_exception=True,  # retro#1054
-            # retro#1098: Vertex Flex PayGo, falling back to the standard tier on any failure.
-            # short_form only (Mark, 2026-11-22): that lane is ~97% of the calls, while the
-            # cosine lane is ~3% of calls but ~75% of deliveries, so it keeps the fast tier and
-            # stays out of any Flex trouble.
-            flex=evidence.relevance_flex_enabled and body.short_form,
-            flex_timeout=evidence.relevance_flex_timeout_seconds,
-        )
+        if body.short_form and _relevance_cache is not None:
+            # retro#1099: the cached v4-sf1 prompt, answered by the ordinary call on any failure.
+            out, usage, cached = await check_relevance_short_form(
+                body.article_text, body.source_name, body.article_date, body.claim,
+                cache=_relevance_cache, language=body.language,
+                flex=flex, flex_timeout=evidence.relevance_flex_timeout_seconds,
+            )
+        else:
+            out, usage = await check_is_prediction(
+                article_text=body.article_text,
+                source_name=body.source_name,
+                article_date=body.article_date,
+                event_name=body.claim,
+                short_form=body.short_form,
+                language=body.language,
+                model=evidence.relevance_model,
+                numeric_bar_exception=True,  # retro#1054
+                # retro#1098: Vertex Flex PayGo, falling back to the standard tier on any failure.
+                # short_form only (Mark, 2026-11-22): that lane is ~97% of the calls, while the
+                # cosine lane is ~3% of calls but ~75% of deliveries, so it keeps the fast tier and
+                # stays out of any Flex trouble.
+                flex=flex,
+                flex_timeout=evidence.relevance_flex_timeout_seconds,
+            )
     except Exception as exc:  # noqa: BLE001 - logged, fail-open
         logger.warning("relevance check failed claim=%.60s err=%s", body.claim, exc)
         return JSONResponse({"detail": f"Relevance check failed: {exc}"}, status_code=502)
@@ -525,8 +563,12 @@ async def relevance(
         reason=out.reason,
         prediction_count_estimate=out.prediction_count_estimate,
         model=evidence.relevance_model or _pipeline_settings.gatekeeper_model,
-        gatekeeper_prompt_version=RELEVANCE_GATEKEEPER_PROMPT_VERSION,
-        gatekeeper_prompt_hash=RELEVANCE_GATEKEEPER_PROMPT_HASH,
+        gatekeeper_prompt_version=(
+            RELEVANCE_SHORT_FORM_CACHED_PROMPT_VERSION if cached else RELEVANCE_GATEKEEPER_PROMPT_VERSION
+        ),
+        gatekeeper_prompt_hash=(
+            RELEVANCE_SHORT_FORM_CACHED_PROMPT_HASH if cached else RELEVANCE_GATEKEEPER_PROMPT_HASH
+        ),
         gatekeeper_schema_hash=GATEKEEPER_SCHEMA_HASH,
         token_usage=TokenUsage.from_usages([usage]),
     )

@@ -11,10 +11,13 @@ from unittest.mock import AsyncMock, patch
 
 from fastapi.testclient import TestClient
 
+from forecast_api import main as main_module
 from forecast_api.forecaster import (
     GATEKEEPER_PROMPT_HASH,
     RELEVANCE_GATEKEEPER_PROMPT_HASH,
     RELEVANCE_GATEKEEPER_PROMPT_VERSION,
+    RELEVANCE_SHORT_FORM_CACHED_PROMPT_HASH,
+    RELEVANCE_SHORT_FORM_CACHED_PROMPT_VERSION,
 )
 from forecast_api.main import app
 from tm.models import GatekeeperOutput
@@ -243,3 +246,57 @@ def test_relevance_flex_skips_the_cosine_lane(monkeypatch):
     with patch("forecast_api.main.check_is_prediction", new=spy):
         client.post("/relevance", json=BODY, headers=HEADERS)
     assert spy.await_args.kwargs["flex"] is False
+
+
+# ── retro#1099: RELEVANCE_CACHE_ENABLED ─────────────────────────────────────────────────────
+
+
+def test_without_a_cache_short_form_takes_the_ordinary_path(monkeypatch):
+    # The flag off (no cache built at startup) must leave every request as it was.
+    monkeypatch.setattr(main_module, "_relevance_cache", None)
+    with patch("forecast_api.main.check_is_prediction", new=AsyncMock(return_value=(_verdict(), {}))) as gk, \
+            patch("forecast_api.main.check_relevance_short_form", new=AsyncMock()) as cached:
+        r = client.post("/relevance", json={**BODY, "short_form": True}, headers=HEADERS)
+    assert r.status_code == 200
+    gk.assert_awaited_once()
+    cached.assert_not_awaited()
+
+
+def test_with_a_cache_short_form_reports_the_cached_prompt(monkeypatch):
+    cache = object()
+    monkeypatch.setattr(main_module, "_relevance_cache", cache)
+    spy = AsyncMock(return_value=(_verdict(), {}, True))
+    with patch("forecast_api.main.check_relevance_short_form", new=spy), \
+            patch("forecast_api.main.check_is_prediction", new=AsyncMock()) as gk:
+        r = client.post("/relevance", json={**BODY, "short_form": True, "language": "he"}, headers=HEADERS)
+    assert r.status_code == 200
+    gk.assert_not_awaited()
+    assert spy.await_args.kwargs["cache"] is cache
+    assert spy.await_args.kwargs["language"] == "he"
+    body = r.json()
+    assert body["gatekeeper_prompt_version"] == RELEVANCE_SHORT_FORM_CACHED_PROMPT_VERSION
+    assert body["gatekeeper_prompt_hash"] == RELEVANCE_SHORT_FORM_CACHED_PROMPT_HASH
+    assert body["relevance_score"] == 0.8
+
+
+def test_a_cache_fallback_reports_the_prompt_that_actually_answered(monkeypatch):
+    # news-indexer stores the version per verdict: a verdict the ordinary path gave after the
+    # cached call failed must carry v3-r1, not the cached prompt's label.
+    monkeypatch.setattr(main_module, "_relevance_cache", object())
+    with patch("forecast_api.main.check_relevance_short_form",
+               new=AsyncMock(return_value=(_verdict(), {}, False))):
+        r = client.post("/relevance", json={**BODY, "short_form": True}, headers=HEADERS)
+    assert r.json()["gatekeeper_prompt_version"] == RELEVANCE_GATEKEEPER_PROMPT_VERSION
+    assert r.json()["gatekeeper_prompt_hash"] == RELEVANCE_GATEKEEPER_PROMPT_HASH
+
+
+def test_the_cosine_lane_never_uses_the_cache(monkeypatch):
+    monkeypatch.setattr(main_module, "_relevance_cache", object())
+    with patch("forecast_api.main.check_is_prediction", new=AsyncMock(return_value=(_verdict(), {}))) as gk, \
+            patch("forecast_api.main.check_relevance_short_form", new=AsyncMock()) as cached:
+        r = client.post("/relevance", json=BODY, headers=HEADERS)
+    assert r.status_code == 200
+    gk.assert_awaited_once()
+    cached.assert_not_awaited()
+    assert r.json()["gatekeeper_prompt_version"] == RELEVANCE_GATEKEEPER_PROMPT_VERSION
+

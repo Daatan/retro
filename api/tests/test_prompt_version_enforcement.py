@@ -41,6 +41,24 @@ def test_relevance_gatekeeper_hash_matches_lock_file():
     )
 
 
+def test_relevance_short_form_cached_hash_matches_lock_file():
+    # retro#1099: /relevance's cached short_form prompt is a different text from v3-r1, with its
+    # own label. The size is locked too: its fixed part must stay above Vertex's cache minimum.
+    lock = _lock()["gatekeeper_relevance_short_form_cached"]
+    assert lock["version"] == forecaster.RELEVANCE_SHORT_FORM_CACHED_PROMPT_VERSION, (
+        "RELEVANCE_SHORT_FORM_CACHED_PROMPT_VERSION changed but docs/prompt_versions.lock.json wasn't updated"
+    )
+    assert lock["hash"] == forecaster.RELEVANCE_SHORT_FORM_CACHED_PROMPT_HASH, (
+        "/relevance's cached short_form prompt changed (hash mismatch) without bumping "
+        "RELEVANCE_SHORT_FORM_CACHED_PROMPT_VERSION. Bump it, add a row to docs/PROMPT_VERSIONS.md, "
+        "update docs/prompt_versions.lock.json, and re-run the acceptance eval (worked examples)."
+    )
+    assert lock["chars"] == len(forecaster.RELEVANCE_SHORT_FORM_CACHED_PROMPT), (
+        "/relevance's cached short_form prompt size moved: "
+        + _delta(len(forecaster.RELEVANCE_SHORT_FORM_CACHED_PROMPT), lock["chars"])
+    )
+
+
 def test_extractor_hash_matches_lock_file():
     lock = _lock()["extractor"]
     assert lock["version"] == forecaster.EXTRACTOR_PROMPT_VERSION, (

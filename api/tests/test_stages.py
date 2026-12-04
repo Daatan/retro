@@ -51,6 +51,9 @@ NON_STAGE_ENABLED_FLAGS = frozenset(
         "extraction_memo_enabled",
         # billing-tier switch with a built-in fallback, no shadow lane (retro#1098)
         "relevance_flex_enabled",
+        # retro#1099: a billing/prompt switch for one endpoint, no shadow lane; its state is on
+        # `event=relevance_config` (cache=on/off/ignored), like Flex.
+        "relevance_cache_enabled",
     }
 )
 

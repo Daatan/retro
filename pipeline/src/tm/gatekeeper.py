@@ -4,7 +4,13 @@ from urllib.parse import urlparse
 
 from .models import GatekeeperOutput
 from .config import settings
-from .llm import complete_structured
+from .llm import (
+    CachedContentRejected,
+    complete_structured,
+    complete_structured_cached,
+    md_json_system_message,
+)
+from .vertex_cache import VertexContextCache
 
 
 # Hosts whose posts are terse BY DESIGN — messaging channels and flash tickers — and so must be
@@ -201,6 +207,190 @@ down-score it.
 """
 
 
+# retro#1099 — the short_form /relevance prompt behind Vertex AI explicit context caching.
+#
+# ~93% of every short_form /relevance call is fixed text (schema + RELEVANCE_PROMPT_PREFIX + the
+# short-form override), but Gemini Flash-Lite serves none of it from its implicit cache, and an
+# EXPLICIT cache needs a prefix of at least 4,096 tokens; the fixed text is ~1,850. The difference
+# is spent on calibration examples, aimed at the measured weakness of this lane: re-runs of the
+# same model re-deliver only 65-72% of its own short_form deliveries, because most short_form
+# scores sit exactly on the 0.7/0.8 line and the 0.8 delivery bar turns that into a coin flip.
+#
+# The order differs from the uncached prompt on purpose: everything fixed (rules, short-form
+# override, examples, answer instructions) comes first and is cached; the post, its source, date,
+# claim and language hint follow. Every example is invented for this prompt; none is a pair from
+# the evaluation set. Single braces only: the cached text is never `.format()`-ed.
+_SHORT_FORM_CALIBRATION = """
+
+**Worked examples for short posts.** The examples below show how the gate and the bands above
+apply to terse posts. They are illustrations, not a lookup table: most posts will resemble none of
+them, so judge each post on the rules above and against THIS claim. Evidence against the outcome
+counts exactly as much as evidence for it, and the same post can deserve a high score for one
+claim and a low one for another.
+
+Example 1
+Claim: Israel will hold early Knesset elections before October 2026.
+Post: "הכנסת אישרה הלילה בקריאה ראשונה את הצעת החוק לפיזור הכנסת, ברוב של 61 מול 53. ההצבעה בקריאה השנייה והשלישית צפויה בשבוע הבא."
+-> is_prediction=true, relevance_score=0.9. The dissolution bill passing its first reading is a step the outcome cannot happen without, and it just happened.
+
+Example 2
+Claim: Israel will hold early Knesset elections before October 2026.
+Post: "ראש הממשלה נפגש היום בירושלים עם נשיא ארגנטינה ודן עמו בהעברת השגרירות."
+-> is_prediction=false, relevance_score=0.0. Same actor, a different matter: a diplomatic meeting says nothing about the coalition or the election date.
+
+Example 3
+Claim: The Bank of Israel will cut its benchmark interest rate at least once before July 2026.
+Post: "Israel's annual inflation rate eased to 2.1% in November, inside the 1-3% target range for a third straight month."
+-> is_prediction=true, relevance_score=0.8. Inflation inside the target is the condition the central bank has tied a cut to; a new number on the outcome's direct driver.
+
+Example 4
+Claim: The Bank of Israel will cut its benchmark interest rate at least once before July 2026.
+Post: "Bank of Israel Governor to address the annual economic conference in Eilat next Tuesday."
+-> is_prediction=true, relevance_score=0.3. About the actor, but a scheduled appearance carries no signal about the rate path.
+
+Example 5
+Claim: Brent crude oil will trade above $100 a barrel at any point in 2026.
+Post: "Нефть Brent подешевела на 3% и торгуется около $71 за баррель после данных о росте запасов в США."
+-> is_prediction=true, relevance_score=0.6. Numeric bar: the current value of the same quantity passes, but one day's move near $71 leaves the distance to $100 about where it was.
+
+Example 6
+Claim: Brent crude oil will trade above $100 a barrel at any point in 2026.
+Post: "Saudi Arabia and Russia agree to extend OPEC+ output cuts of 2 million barrels a day through the end of 2026."
+-> is_prediction=true, relevance_score=0.85. A new supply decision by the largest producers is a concrete driver that pushes this price up.
+
+Example 7
+Claim: Volodymyr Zelensky and Vladimir Putin will meet in person before July 2026.
+Post: "Turkey's foreign minister: Istanbul is ready to host a Putin-Zelensky meeting, both sides have received a formal invitation, and the Kremlin says it is studying it."
+-> is_prediction=true, relevance_score=0.85. A formal invitation that one side is considering is a new concrete step toward the meeting itself.
+
+Example 8
+Claim: Volodymyr Zelensky and Vladimir Putin will meet in person before July 2026.
+Post: "Ночью беспилотники атаковали нефтебазу в Брянской области, сообщил губернатор."
+-> is_prediction=true, relevance_score=0.4. Part of the war that frames any summit, but a single strike barely changes whether the two leaders meet.
+
+Example 9
+Claim: The Likud will win the most seats in the next Knesset election.
+Post: "ועדת הבחירות המרכזית פרסמה את לוח הזמנים: הגשת רשימות המועמדים תיסגר ב-10 בספטמבר."
+-> is_prediction=true, relevance_score=0.4. Process-only: the timetable holds whichever party wins, so it is capped at 0.3-0.5.
+
+Example 10
+Claim: The Likud will win the most seats in the next Knesset election.
+Post: "סקר חדש: הליכוד 25 מנדטים, הרשימה של בנט 21, הדמוקרטים 11, ישראל ביתנו 9."
+-> is_prediction=true, relevance_score=0.8. A new poll measures the outcome directly and ranks the parties it is decided between.
+
+Example 11
+Claim: Otzma Yehudit will leave the government coalition before the end of 2026.
+Post: "בן גביר: אם העסקה תאושר בנוסח הנוכחי, עוצמה יהודית תפרוש מהממשלה באותו היום."
+-> is_prediction=true, relevance_score=0.9. The party's leader states, on record, the exact condition under which the outcome happens.
+
+Example 12
+Claim: Friedrich Merz will remain Chancellor of Germany through the end of 2026.
+Post: "A Bundestag committee will debate a proposal to limit chancellors to two terms, starting from the next legislature."
+-> is_prediction=true, relevance_score=0.3. About the same office, but a rule that applies only from a later term has no bearing on whether he stays in office in 2026.
+
+Example 13
+Claim: A ceasefire agreement between Israel and Hamas will be signed before March 2026.
+Post: "גורם מדיני: המגעים נתקעו על רשימת האסירים, והמשלחת הישראלית לא תצא לקהיר השבוע."
+-> is_prediction=true, relevance_score=0.8. A concrete new setback in the talks that produce the outcome; it disfavours signing, and evidence against counts too.
+
+Example 14
+Claim: Saudi Arabia and Israel will sign a normalization agreement before the end of 2026.
+Post: "وزير الخارجية السعودي: لا تطبيع مع إسرائيل قبل قيام دولة فلسطينية مستقلة."
+-> is_prediction=true, relevance_score=0.8. An on-record statement of a precondition by one of the two parties; it is evidence against the outcome, which counts too.
+
+Example 15
+Claim: Yair Lapid will be the head of the opposition after the next Knesset election.
+Post: "פרשנות: לפיד חייב לחשוב מחדש על האסטרטגיה שלו אם הוא רוצה להישאר רלוונטי."
+-> is_prediction=true, relevance_score=0.5. Commentary on the actor's standing with no new fact behind it: no poll, no merger, no decision.
+
+Example 16
+Claim: The US Federal Reserve will cut interest rates at its January 2026 meeting.
+Post: "Fed Governor Waller: 'I see a case for another cut early next year if the labor market keeps cooling.'"
+-> is_prediction=true, relevance_score=0.85. A voting policymaker's on-record signal about the very decision in the claim.
+
+Example 17
+Claim: Pedro Sánchez will remain Prime Minister of Spain through the end of 2026.
+Post: "Junts anuncia que votará a favor de la moción de censura del PP la próxima semana."
+-> is_prediction=true, relevance_score=0.9. A party whose votes keep him in office announces it will back the motion to remove him: a direct, new driver of the outcome.
+
+Example 18
+Claim: Emmanuel Macron's party will win the most seats in the next French legislative election.
+Post: "Incendie dans un entrepôt près de Lyon : aucune victime, selon les pompiers."
+-> is_prediction=false, relevance_score=0.0. A local accident that shares only the country with the claim.
+
+Example 19
+Claim: Donald Trump will visit Israel before the end of 2026.
+Post: "Trump says he will impose new tariffs on Canadian lumber starting next month."
+-> is_prediction=false, relevance_score=0.1. Same actor, a different matter: trade policy says nothing about a trip to Israel.
+
+Example 20
+Claim: The Knesset will pass the military draft law in its final readings before the end of the summer session.
+Post: "חוק הגיוס עבר הלילה בקריאה השנייה והשלישית ברוב של 62 מול 55."
+-> is_prediction=true, relevance_score=1.0. The post reports the outcome itself.
+
+Example 21
+Claim: Euro area annual inflation will fall below 2% in a monthly reading before June 2026.
+Post: "The ECB will unveil the final designs of the new euro banknotes in 2026."
+-> is_prediction=false, relevance_score=0.1. Same institution, a different matter: banknote design says nothing about inflation.
+
+Example 22
+Claim: Kamala Harris will announce a run for the 2028 Democratic presidential nomination before the end of 2026.
+Post: "Harris told donors on a private call she will 'make a decision about 2028 after the midterms'."
+-> is_prediction=true, relevance_score=0.8. The actor's own statement about the decision in the claim and its timing.
+
+Example 23
+Claim: The UN Security Council will adopt a resolution on the war in Sudan before the end of 2026.
+Post: "اشتباكات عنيفة في الفاشر وسقوط عشرات القتلى، بحسب مصادر طبية."
+-> is_prediction=true, relevance_score=0.4. The fighting is background for any resolution, but the post says nothing about the Council's diplomacy.
+
+Example 24
+Claim: Apple will announce a foldable iPhone before the end of 2026.
+Post: "Bloomberg: Apple has told suppliers to start mass production of a foldable iPhone in the third quarter of 2026."
+-> is_prediction=true, relevance_score=0.85. A concrete production order is a direct step toward the announcement in the claim.
+"""
+
+_SHORT_FORM_ANSWER_INSTRUCTION = """
+
+**Your answer.** The post to judge follows below, then its source, its date and the CLAIM. Set
+`reason` with a one-sentence justification covering both the gate and the score. Set
+`prediction_count_estimate` to how many distinct predictive signals (explicit or implicit) a
+careful reader could extract; use 0 for purely factual posts that still bear on the outcome (but
+pass them).
+"""
+
+# The cached part of a short_form /relevance call (retro#1099). Identical on every call.
+RELEVANCE_SHORT_FORM_CACHED_TEXT = (
+    RELEVANCE_PROMPT_PREFIX + _SHORT_FORM_OVERRIDE + _SHORT_FORM_CALIBRATION
+    + _SHORT_FORM_ANSWER_INSTRUCTION
+)
+
+# The per-call part that follows the cached one. The language hint is appended after it.
+RELEVANCE_SHORT_FORM_SUFFIX = """\
+Article:
+<article>
+{article_text}
+</article>
+
+Source: {source_name}
+Date: {article_date}
+Claim: {event_name}
+"""
+
+
+def relevance_short_form_suffix(
+    article_text: str, source_name: str, article_date: str, event_name: str,
+    language: str | None = None,
+) -> str:
+    """The per-call text of a cached short_form /relevance call (retro#1099)."""
+    text = RELEVANCE_SHORT_FORM_SUFFIX.format(
+        article_text=article_text, source_name=source_name, article_date=article_date,
+        event_name=event_name,
+    )
+    if language:
+        text += _LANGUAGE_HINT.format(language=language)
+    return text
+
+
 # Everything that is a POINTER rather than a proposition. Stripped before asking "is there any
 # content here at all?" — deliberately only the forms actually observed in the corpus (scheme-ful
 # URLs, t.me paths, @handles, #hashtags). Bare domains ("ynet.co.il") are NOT stripped: the pattern
@@ -311,3 +501,79 @@ async def check_is_prediction(
         cached_prefix=RELEVANCE_PROMPT_PREFIX if numeric_bar_exception else PROMPT_PREFIX,
         flex=flex, flex_timeout=flex_timeout,
     )
+
+
+# ── retro#1099: /relevance short_form through the explicit context cache ──────────────────────
+
+
+def relevance_short_form_cache(model: str, **kwargs) -> VertexContextCache:
+    """The cache that holds the fixed part of the cached short_form prompt for ``model``.
+
+    Its content is exactly what :func:`check_relevance_short_form` relies on: instructor's MD_JSON
+    system message for GatekeeperOutput as the system instruction, and
+    RELEVANCE_SHORT_FORM_CACHED_TEXT as the first user turn. ``kwargs`` go to VertexContextCache.
+    """
+    import hashlib
+
+    system_text = md_json_system_message(GatekeeperOutput)
+    digest = hashlib.sha256((system_text + RELEVANCE_SHORT_FORM_CACHED_TEXT).encode()).hexdigest()[:12]
+    return VertexContextCache(
+        model=model, system_text=system_text, user_text=RELEVANCE_SHORT_FORM_CACHED_TEXT,
+        display_name=f"relevance-sf-{digest}", **kwargs,
+    )
+
+
+async def check_relevance_short_form(
+    article_text: str,
+    source_name: str,
+    article_date: str,
+    event_name: str,
+    *,
+    cache: VertexContextCache,
+    language: str | None = None,
+    flex: bool = False,
+    flex_timeout: int | None = None,
+) -> tuple["GatekeeperOutput", dict, bool]:
+    """/relevance's short_form judgment, preferring the cached prompt (retro#1099).
+
+    Returns ``(output, usage, cached)``. ``cached`` is True when the verdict came from the cached
+    prompt (RELEVANCE_SHORT_FORM_CACHED_TEXT, its own version) and False when it came from the
+    ordinary path, :func:`check_is_prediction` with the v3-r1 prompt, so the caller can report
+    which prompt actually ran.
+
+    The ordinary path is taken when the cache has no usable handle (creation failed, or the
+    breaker paused it) with the caller's ``flex`` unchanged: exactly the flag-off request. It is
+    also taken after a cached call fails for ANY reason, but then on the standard tier only: a
+    Flex attempt has already used its timeout once, and a second one would push the request past
+    news-indexer's client timeout.
+    """
+    async def ordinary(flex_: bool) -> tuple["GatekeeperOutput", dict, bool]:
+        out, usage = await check_is_prediction(
+            article_text=article_text, source_name=source_name, article_date=article_date,
+            event_name=event_name, short_form=True, language=language, model=cache.model,
+            numeric_bar_exception=True, flex=flex_, flex_timeout=flex_timeout,
+        )
+        return out, usage, False
+
+    if not carries_proposition(article_text):
+        return await ordinary(flex)
+    name = await cache.handle()
+    if name is None:
+        return await ordinary(flex)
+    try:
+        out, usage = await complete_structured_cached(
+            cache.model, GatekeeperOutput,
+            relevance_short_form_suffix(article_text, source_name, article_date, event_name, language),
+            cached_content=name, max_tokens=200, timeout=90, flex=flex, flex_timeout=flex_timeout,
+        )
+    except Exception as exc:  # noqa: BLE001 - logged; answered by the ordinary path below
+        rejected = isinstance(exc, CachedContentRejected)
+        cache.record_failure(rejected=rejected)
+        logger.warning(
+            "event=relevance_cache_call_failed rejected=%s err_type=%s err=%.200s",
+            rejected, type(exc).__name__, exc,
+        )
+        return await ordinary(False)
+    cache.record_success()
+    return out, usage, True
+

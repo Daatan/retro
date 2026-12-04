@@ -733,6 +733,18 @@ class ApiSettings(BaseSettings):
     # (~1 s) must fit inside news-indexer's client timeout, or ni gives up on a call retro still
     # finishes — and pays for.
     relevance_flex_timeout_seconds: int = 25
+    # retro#1099 — send /relevance's short_form calls with an explicit Vertex AI context cache: the
+    # fixed ~4.2k tokens of the prompt (prompt v4-sf1, with worked examples) are created once per
+    # worker as a `cachedContents` resource and billed at a tenth of the input price on every call;
+    # only the post and the claim are sent per call. Needs a `vertex_ai/` relevance_model. Any
+    # failure (no cache, a rejected handle, a bad reply) answers through the ordinary v3-r1 path,
+    # so the cache can cost latency but never a verdict. Off by default; the hand-synced drop-in
+    # `relevance-cache.conf` turns it on. Live state: `event=relevance_config ... cache=` at startup,
+    # then `event=relevance_cache_created` (or `_create_failed`) from each worker.
+    relevance_cache_enabled: bool = False
+    # Lifetime of each cache resource; it is recreated 5 minutes before it runs out. Storage is
+    # billed per token-hour, so a longer TTL does not cost more, only delays a prompt change.
+    relevance_cache_ttl_seconds: int = 3600
     query_distill_model: Optional[str] = None
     # v2 playground anchor match (Polymarket same-question check). None = judge_model.
     anchor_match_model: Optional[str] = None

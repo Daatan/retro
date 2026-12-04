@@ -72,6 +72,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from forecast_api import forecaster
+from forecast_api import main as main_module
 from forecast_api import jev_shadow as js
 from forecast_api import v2_playground as pg
 from forecast_api.config import settings as api_settings
@@ -112,6 +113,8 @@ _FRESH = (date.today() - timedelta(days=1)).isoformat()
 
 _ROLE: contextvars.ContextVar[str | None] = contextvars.ContextVar("golden_role", default=None)
 _TEXT_REPLY = '{"settles": true, "dead": false, "reason": "fixture reply"}'
+_CACHED_REPLY = ('```json\n{"reason": "fixture", "is_prediction": true, "relevance_score": 1.0, '
+                 '"prediction_count_estimate": 1}\n```')
 
 
 def _canned(response_model):
@@ -175,6 +178,7 @@ class Recorder:
     def __init__(self) -> None:
         self.calls: list[tuple[str | None, dict]] = []
         self.fail_flex = False
+        self.fail_cached = False
 
     def role(self, role: str | None) -> list[dict]:
         return [rec for r, rec in self.calls if r == role]
@@ -202,6 +206,19 @@ def rec(monkeypatch) -> Recorder:
         return _canned(kwargs["response_model"]), completion
 
     async def fake_acompletion(**kwargs):
+        if "cached_content" in kwargs:
+            # retro#1099: the explicit-cache structured call goes to litellm directly.
+            recorder.calls.append((_ROLE.get(), _normalise("cached", kwargs)))
+            flex = bool(kwargs.get("extra_headers"))
+            if recorder.fail_cached:
+                exc = RuntimeError("fixture: Invalid resource state for cache content 1.")
+                exc.status_code = 400  # type: ignore[attr-defined]
+                raise exc
+            if flex and recorder.fail_flex:
+                raise RuntimeError("fixture: Flex capacity unavailable")
+            message = SimpleNamespace(content=_CACHED_REPLY)
+            return SimpleNamespace(choices=[SimpleNamespace(message=message)], usage=None, _hidden_params={
+                "provider_specific_fields": {"traffic_type": "ON_DEMAND_FLEX" if flex else "ON_DEMAND"}})
         recorder.calls.append((_ROLE.get(), _normalise("text", kwargs)))
         message = SimpleNamespace(content=_TEXT_REPLY)
         return SimpleNamespace(choices=[SimpleNamespace(message=message)], usage=None)
@@ -394,7 +411,36 @@ async def test_relevance(rec, monkeypatch):
     r = client.post("/relevance", json={**body, "short_form": True}, headers=HEADERS)
     assert r.status_code == 200, r.text
     payload["flex_on_short_form_true_flex_attempt_fails"] = rec.take()
+    rec.fail_flex = False
+    # retro#1099: RELEVANCE_CACHE_ENABLED. short_form goes out citing the cache; the cosine lane
+    # does not; a rejected handle is answered by the ordinary request on the standard tier.
+    monkeypatch.setattr(main_module, "_relevance_cache", _StubCache())
+    for flex in (False, True):
+        monkeypatch.setattr(api_settings, "relevance_flex_enabled", flex)
+        for short_form in (False, True):
+            r = client.post("/relevance", json={**body, "short_form": short_form}, headers=HEADERS)
+            assert r.status_code == 200, r.text
+            payload[f"cache_on_flex_{'on' if flex else 'off'}_short_form_{str(short_form).lower()}"] = rec.take()
+    rec.fail_cached = True
+    r = client.post("/relevance", json={**body, "short_form": True}, headers=HEADERS)
+    assert r.status_code == 200, r.text
+    payload["cache_on_flex_on_short_form_true_cache_rejected"] = rec.take()
     _assert_golden("relevance", payload)
+
+
+class _StubCache:
+    """A live cache handle without the network: the request shape is what is pinned here."""
+
+    model = PROD_RELEVANCE_MODEL
+
+    async def handle(self):
+        return "projects/fixture/locations/global/cachedContents/1"
+
+    def record_success(self):
+        pass
+
+    def record_failure(self, *, rejected):
+        pass
 
 
 async def test_llm_proxy_default(rec):

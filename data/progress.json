@@ -13907,9 +13907,9 @@
     "H09:nyt": {
       "event_id": "H09",
       "source_id": "nyt",
-      "status": "no_predictions",
+      "status": "in_progress",
       "prediction_count": 0,
-      "error": "unprocessable article: Input Tokens Exceeded",
+      "error": null,
       "failed_attempts": 0
     },
     "H09:reuters": {
@@ -16073,5 +16073,5 @@
       "failed_attempts": 0
     }
   },
-  "last_updated": "2026-12-03T23:50:48.487056"
+  "last_updated": "2026-12-04T06:54:06.318713"
 }

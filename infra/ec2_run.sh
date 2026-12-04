@@ -85,9 +85,15 @@ PY
 # True when the staged diff changes more than the two timestamps every cycle rewrites
 # (progress.json `last_updated`, the atlas footer "Generated …"). Committing those alone
 # produced ~1,640 no-op commits + Pages deploys a day (retro#959).
+#
+# The last stage reads its whole input (`grep -c`, not `grep -q`). `grep -q` exits at the first
+# match, and under systemd (IgnoreSIGPIPE=yes) the stages still writing then get EPIPE, print
+# "write error: Broken pipe" and exit 2. `pipefail` made that a false "no real change" whenever
+# the staged diff outgrew the pipe buffer, and commit_and_push discarded the cycle's progress:
+# nothing was pushed from 2026-12-04 10:27 UTC (Daatan/platform#69).
 has_real_change() {
   git diff --cached -U0 | grep -E '^[+-]' | grep -vE '^(\+\+\+|---)' \
-    | grep -vE 'last_updated|Generated [0-9]{4}-[0-9]{2}-[0-9]{2}' | grep -q .
+    | grep -vE 'last_updated|Generated [0-9]{4}-[0-9]{2}-[0-9]{2}' | grep -c . >/dev/null
 }
 
 # Timestamp-only diff: restore the tracked files so the index stays clean for the next

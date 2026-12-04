@@ -42,7 +42,7 @@ LOG_LINE="$(grep -m1 '^log() {' "$EC2_RUN")"
 [[ -n "$LOG_LINE" ]] || { echo "FAIL: could not find log() in $EC2_RUN"; exit 1; }
 eval "$LOG_LINE"
 
-for fn in reap_stale_git_lock reap_stale_rebase_state sync_to_main reexec_if_self_changed write_heartbeat ensure_tree_ownership; do
+for fn in reap_stale_git_lock reap_stale_rebase_state sync_to_main reexec_if_self_changed write_heartbeat ensure_tree_ownership has_real_change; do
   body="$(extract_function "$fn")"
   [[ -n "$body" ]] || { echo "FAIL: could not extract ${fn}() from $EC2_RUN"; exit 1; }
   eval "$body"
@@ -583,6 +583,52 @@ run_ownership() {  # run_ownership <owner> <sudo>: the guard's REAL exit code, e
     pass "ownership: the startup check runs before 'source .env' and a failure does not exit"
   else
     fail "ownership-startup: line=$startup_at source=$source_at rc=$rc — $OUT"
+  fi
+}
+
+# ── case: has_real_change with SIGPIPE ignored, as under systemd (Daatan/platform#69) ──
+# truthmachine.service runs with systemd's default IgnoreSIGPIPE=yes. A pipeline stage that
+# writes after a downstream `grep -q` has exited then gets EPIPE: it prints "write error:
+# Broken pipe" and exits 2 instead of dying silently, and `set -o pipefail` turned that into
+# "no real change" whenever the staged diff outgrew the pipe buffer. From 2026-12-04 10:27 UTC
+# every cycle's progress was discarded by discard_timestamp_only_change and nothing was pushed.
+{
+  WORKDIR="$TMPROOT/wd-realchange"
+  setup_clone "$WORKDIR"
+  mkdir -p "$WORKDIR/data"
+  big_atlas() { local tag="$1" i; for ((i = 0; i < 40000; i++)); do echo "<td>$tag row $i</td>"; done; }
+  printf '{\n "last_updated": "2026-12-04T10:00:00",\n "status": "failed"\n}\n' > "$WORKDIR/data/progress.json"
+  { echo "Generated 2026-12-04 10:00"; big_atlas old; } > "$WORKDIR/factum_atlas.html"
+  git -C "$WORKDIR" add data/progress.json factum_atlas.html
+  git -C "$WORKDIR" commit -q -m "atlas baseline"
+
+  run_has_real_change() {
+    ( set -euo pipefail; trap '' PIPE; cd "$WORKDIR"; has_real_change ) 2>&1
+  }
+
+  # A real change first in the diff (data/ sorts before factum_atlas.html), then ~2 MB more.
+  printf '{\n "last_updated": "2026-12-04T11:00:00",\n "status": "no_predictions"\n}\n' > "$WORKDIR/data/progress.json"
+  { echo "Generated 2026-12-04 11:00"; big_atlas new; } > "$WORKDIR/factum_atlas.html"
+  git -C "$WORKDIR" add data/progress.json factum_atlas.html
+  rc=0
+  OUT="$(run_has_real_change)" || rc=$?
+  if [[ $rc -eq 0 && "$OUT" != *"Broken pipe"* ]]; then
+    pass "has_real_change: a large real diff is a real change with SIGPIPE ignored"
+  else
+    fail "has_real_change-large: rc=$rc (want 0) — ${OUT:0:300}"
+  fi
+
+  # Timestamps only: still not a real change.
+  git -C "$WORKDIR" reset -q --hard
+  sed -i 's/T10:00:00/T12:00:00/' "$WORKDIR/data/progress.json"
+  sed -i '1s/10:00/12:00/' "$WORKDIR/factum_atlas.html"
+  git -C "$WORKDIR" add data/progress.json factum_atlas.html
+  rc=0
+  OUT="$(run_has_real_change)" || rc=$?
+  if [[ $rc -ne 0 ]]; then
+    pass "has_real_change: a timestamp-only diff is not a real change"
+  else
+    fail "has_real_change-timestamps: rc=$rc (want non-zero) — ${OUT:0:300}"
   fi
 }
 

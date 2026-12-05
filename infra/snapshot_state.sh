@@ -14,6 +14,17 @@
 #   data/*leaderboard*.json, data/resolution_tags.json
 #   $HOME/oracle-series/nodes.jsonl   daily BayesOracle node series
 #
+# and the API's own diskcaches, so a move to a new box (Daatan/platform#72) does
+# not drop them:
+#   data/settlement_verdict_cache/    judged settlement verdicts. Losing it re-decides
+#                                     them, against daatan's one-way `settled` latch
+#   data/event_decomposition_cache/   judge-side event decompositions (absent while off)
+#   data/subject_card_cache/          subject gate cards
+#   data/gatekeeper_shadow/           the gatekeeper shadow's disagreements, kept for
+#                                     blind labelling (platform#69)
+#   data/extraction_memo/             extractor memo (cost only: a miss re-extracts)
+#   data/ingest_offset, data/oracle_fill_turn   ec2_run.sh's rotation counters
+#
 # Total is a few MB. NO secrets go in this bucket — never add .env* here.
 #
 # Layout: s3://<bucket>/snapshots/state-<iso-ts>.tgz only. There is deliberately
@@ -55,7 +66,9 @@ cd "$DATA_DIR"
 for p in polymarket_paper manifold_paper jev_values \
          resolution_feedback.jsonl settlement_pin_ledger.jsonl \
          .resolution_feedback_dedup_cache .settlement_pin_ledger_dedup_cache \
-         resolution_tags.json *leaderboard*.json; do
+         resolution_tags.json *leaderboard*.json \
+         settlement_verdict_cache event_decomposition_cache subject_card_cache \
+         gatekeeper_shadow extraction_memo ingest_offset oracle_fill_turn; do
   [ -e "$p" ] || continue
   cp -a "$p" "$STAGE/data/" || log "WARNING: copy of $p failed"
 done

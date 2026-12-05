@@ -44,6 +44,12 @@ echo '{}' > "$SRC/data/resolution_leaderboard.json"
 echo 'x' > "$SRC/data/.settlement_pin_ledger_dedup_cache/k"
 echo 'SECRET=1' > "$SRC/data/.env"
 echo '{"n":1}' > "$SRC/series/nodes.jsonl"
+# the API's diskcaches and ec2_run.sh's counters (Daatan/platform#72)
+mkdir -p "$SRC/data/settlement_verdict_cache" "$SRC/data/gatekeeper_shadow/ab"
+python3 -c "import sqlite3,sys;c=sqlite3.connect(sys.argv[1]);c.execute('create table v(k)');c.execute(\"insert into v values ('verdict')\");c.commit()" "$SRC/data/settlement_verdict_cache/cache.db"
+echo 'pair' > "$SRC/data/gatekeeper_shadow/ab/1.val"
+echo 7 > "$SRC/data/ingest_offset"
+echo 'memo' > "$SRC/data/not_listed.txt"
 # keep a writer open so the row lives only in the WAL while we snapshot
 python3 - "$SRC/data/jev_values/cache.db" <<'PY' &
 import sqlite3, sys, time
@@ -64,6 +70,8 @@ check "tarball uploaded" '[ -s "$TGZ" ]'
 check "ledger + series + dotdir in tarball" 'grep -q "data/polymarket_paper/trades.jsonl" <<<"$LIST" && grep -q "oracle-series/nodes.jsonl" <<<"$LIST" && grep -q "data/.settlement_pin_ledger_dedup_cache/k" <<<"$LIST"'
 check "no .env in tarball" '! grep -q "\.env" <<<"$LIST"'
 check "no -wal/-shm in tarball" '! grep -qE "db-(wal|shm)$" <<<"$LIST"'
+check "API caches + counters in tarball" 'grep -q "data/settlement_verdict_cache/cache.db" <<<"$LIST" && grep -q "data/gatekeeper_shadow/ab/1.val" <<<"$LIST" && grep -q "data/ingest_offset" <<<"$LIST"'
+check "unlisted file not in tarball" '! grep -q "not_listed" <<<"$LIST"'
 
 # ── restore onto an empty box ───────────────────────────────────────────────
 DST="$T/dst"
@@ -71,6 +79,8 @@ DATA_DIR="$DST/data" SERIES_DIR="$DST/series" bash "$INFRA/restore_state.sh" 2>/
 check "ledger restored" 'cmp -s "$SRC/data/polymarket_paper/trades.jsonl" "$DST/data/polymarket_paper/trades.jsonl"'
 check "series restored" '[ -s "$DST/series/nodes.jsonl" ]'
 check "dotdir restored" '[ -s "$DST/data/.settlement_pin_ledger_dedup_cache/k" ]'
+check "verdict cache restored" '[ "$(python3 -c "import sqlite3,sys;print(sqlite3.connect(sys.argv[1]).execute(\"select k from v\").fetchone()[0])" "$DST/data/settlement_verdict_cache/cache.db")" = verdict ]'
+check "counter restored" '[ "$(cat "$DST/data/ingest_offset")" = 7 ]'
 check "WAL-only row survived" '[ "$(python3 -c "import sqlite3,sys;print(sqlite3.connect(sys.argv[1]).execute(\"select k from v\").fetchone()[0])" "$DST/data/jev_values/cache.db")" = wal-row ]'
 
 # ── restore never clobbers ──────────────────────────────────────────────────

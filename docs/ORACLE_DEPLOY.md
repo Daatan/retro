@@ -230,7 +230,16 @@ Until the cutover, on the VM:
 - Expect a thinner search chain and no Jev. The keys that `_secret()` reads from SSM Parameter Store
   (several search providers, news-indexer, Jev) are not readable from the VM until they move to
   Secret Manager (Daatan/platform#81). Like any missing secret, they fail open: the provider is
-  skipped, with an `event=search_secret_missing` line.
+  skipped, with an `event=search_secret_missing` line. Bedrock calls (`/forecast`'s live gate) do
+  work. The VM reaches AWS through its bridge role, which allows Bedrock before the cutover but not
+  the SSM keys.
+
+The rehearsal of 2026-12-05 shows what that means in practice. `/health` and the `--probe-only`
+probe (`/relevance` on Gemini via the VM's service account) passed. One `/forecast` returned 200 in
+30 s with 7 of 10 articles used. The extractor ran (Claude on Vertex), and so did the live gate
+(Bedrock, through the bridge). Search came from Brave alone; the nine SSM-backed providers were
+skipped. Jev's gate and corrector ran with `status=no_key`, failing open. Total RSS was 636 MB at
+start and 785 MB after the forecast, out of 1960 MB.
 
 ## Deploy flow
 

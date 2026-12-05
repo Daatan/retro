@@ -138,7 +138,7 @@ log "installed oracle-api.service, $n committed drop-ins and zz-gce-adc.conf (pa
 systemctl restart oracle-api
 ok=0
 for _ in $(seq 1 60); do
-  if curl -fsS -o /dev/null -m 2 "$HEALTH_URL"; then ok=1; break; fi
+  if curl -fs -o /dev/null -m 2 "$HEALTH_URL" 2>/dev/null; then ok=1; break; fi
   sleep 2
 done
 [[ $ok -eq 1 ]] || die "/health not 200 after 120 s; see /home/ubuntu/truthmachine/oracle_log.txt"

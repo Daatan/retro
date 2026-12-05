@@ -100,9 +100,25 @@ key_epoch() {  # <key>: LastModified of s3://$BUCKET/<key> in epoch seconds; fai
 }
 latest_tgz_epoch() { key_epoch latest.tgz; }
 
-push_ok() {  # a dry-run push authenticates; a missing or read-only credential fails it
-  as_ubuntu env GIT_TERMINAL_PROMPT=0 git -C "$TM" push --dry-run --quiet origin HEAD:refs/heads/main \
-    </dev/null >/dev/null 2>&1
+# A dry-run push of origin/main onto itself: always a fast-forward (the batch tree is usually
+# behind main, and a dry-run push of a stale HEAD is refused before it authenticates), yet it
+# still opens receive-pack, so a missing or read-only credential fails it. It does not exercise
+# the main-ci-gate ruleset; the runbook (P4) covers that. Fetches origin/main first.
+push_ok() {
+  local out
+  out=$( { as_ubuntu env GIT_TERMINAL_PROMPT=0 git -C "$TM" fetch --quiet origin main &&
+           as_ubuntu env GIT_TERMINAL_PROMPT=0 git -C "$TM" push --dry-run --quiet origin \
+             refs/remotes/origin/main:refs/heads/main; } </dev/null 2>&1 ) && return 0
+  # Never print a credential embedded in a remote URL.
+  log "git: $(sed -E 's#://[^/@[:space:]]+@#://***@#g' <<<"$out" | tail -n 3 | tr '\n' ' ')"
+  return 1
+}
+
+# Puts the batch tree's tracked files at origin/main. The loop also re-syncs every cycle, but the
+# API serves tracked data/ (events, leaderboards) from the moment `activate` starts it.
+sync_tree() {
+  act as_ubuntu git -C "$TM" fetch --quiet origin main
+  act as_ubuntu git -C "$TM" reset --hard --quiet origin/main
 }
 
 wait_health() {
@@ -174,8 +190,7 @@ phase_install() {
   done
   [[ -d $TM/.git ]] || die "$TM is not a git checkout"
   # The batch tree: tracked files at origin/main. The loop re-syncs itself every cycle (ec2_run.sh).
-  act as_ubuntu git -C "$TM" fetch --quiet origin main
-  act as_ubuntu git -C "$TM" reset --hard --quiet origin/main
+  sync_tree
   act as_ubuntu git -C "$TM" config user.email pipeline@truthmachine
   act as_ubuntu git -C "$TM" config user.name "TruthMachine GCE"
   act as_ubuntu "$UV" sync --frozen --quiet --project "$TM/pipeline"
@@ -193,6 +208,7 @@ phase_install() {
   done
   act install -m 644 "$TM/infra/gce/truthmachine.service.d/zz-gce-adc.conf" "$TM_DROPIN_DIR/zz-gce-adc.conf"
   act systemctl daemon-reload
+  [[ $DRY -eq 1 || $n -gt 0 ]] || die "no committed drop-in in $TM/infra/truthmachine.service.d; the loop would run on code defaults"
   log "installed truthmachine.service, $n committed drop-ins and zz-gce-adc.conf; NOT enabled"
 
   # nginx: the committed vhosts. www-data must traverse /home/ubuntu for bayes' /pm-analysis/
@@ -228,6 +244,10 @@ phase_restore() {
   fi
   log "restoring from $key and latest.tgz ($(date -u -d "@$lep" '+%FT%TZ')), both after $AFTER"
 
+  # Tracked data/ first: `install` may have reset the tree days before the window, and the EC2
+  # box has stopped pushing by now.
+  sync_tree
+  [[ $DRY -eq 1 ]] || log "batch tree at $(as_ubuntu git -C "$TM" rev-parse --short HEAD) = origin/main"
   aside="/home/ubuntu/cutover-aside-$(date -u +%Y%m%dT%H%M%SZ)"
   act install -d -o ubuntu -g ubuntu -m 750 "$aside"
   aside_untracked "$TM" "$aside"
@@ -290,9 +310,10 @@ phase_batch() {
   push_ok || die "the batch tree cannot push to origin/main; set up its credential first (runbook P4)"
   log "batch tree can push"
   if [[ $DRY -eq 0 ]]; then
-    as_ubuntu aws s3api put-object --region "$REGION" --bucket "$BUCKET" --key snapshots/.gce-write-probe \
-      --body /dev/null >/dev/null 2>&1 \
-      || die "the bridge cannot write s3://$BUCKET; apply bridge_cutover.oracul = true first (runbook W4)"
+    local err
+    err=$(as_ubuntu aws s3api put-object --region "$REGION" --bucket "$BUCKET" --key snapshots/.gce-write-probe \
+            --body /dev/null 2>&1 >/dev/null) \
+      || die "the bridge cannot write s3://$BUCKET (${err//$'\n'/ }); AccessDenied means bridge_cutover.oracul = true is not applied yet (runbook W4)"
     as_ubuntu aws s3 rm --region "$REGION" --only-show-errors "s3://$BUCKET/snapshots/.gce-write-probe" || true
     log "bridge can write the snapshot bucket"
   fi

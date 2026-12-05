@@ -41,10 +41,11 @@ else pass "the marker is never removed"; fi
 
 # 4. `restore` refuses on a live box and while the API writes, before it changes anything.
 rbody=$(body restore)
-pre=$(awk '/act /{exit} {print}' <<<"$rbody")
+pre=$(awk '/act |sync_tree|aside_untracked/{exit} {print}' <<<"$rbody")
 if grep -q 'MARKER ]] && die' <<<"$pre" && grep -q 'is-active --quiet oracle-api && die' <<<"$pre" \
-   && grep -q 'AFTER_EPOCH' <<<"$pre"; then
-  pass "restore checks the marker, oracle-api and snapshot freshness before any change"
+   && grep -q 'kep -ge \$AFTER_EPOCH' <<<"$pre" && grep -q 'lep -ge \$AFTER_EPOCH' <<<"$pre" \
+   && grep -q 'xep -ge \$AFTER_EPOCH' <<<"$pre"; then
+  pass "restore checks the marker, oracle-api and all three objects' freshness before any change"
 else bad "restore changes something before its refusals"; fi
 
 # 5. No secret handling: the push credential and .env are set up elsewhere.
@@ -98,6 +99,23 @@ trap 'rm -rf "$T"' EXIT
   for n in events leaderboard.json events/B2.json; do
     [[ -e "$tree/data/$n" ]] && ok "kept: $n" || no "moved a tracked entry: $n"
   done
+
+  # push_ok from a tree behind the remote's branch (the usual state on the VM): must pass on a
+  # writable remote. A scratch bare repo stands in for GitHub.
+  br=main
+  git init -q --bare "$T/remote.git"
+  git clone -q "$T/remote.git" "$T/a" 2>/dev/null
+  git -C "$T/a" config user.email t@t && git -C "$T/a" config user.name t
+  git -C "$T/a" commit -q --allow-empty -m one && git -C "$T/a" push -q origin "HEAD:refs/heads/$br"
+  git clone -q -b "$br" "$T/remote.git" "$T/stale"
+  git -C "$T/a" commit -q --allow-empty -m two && git -C "$T/a" push -q origin "HEAD:refs/heads/$br"
+  TM="$T/stale"
+  push_ok >/dev/null && ok "push_ok passes from a tree behind the remote" || no "push_ok fails from a tree behind the remote"
+  # An unreachable remote with a credential in its URL: fails, and the log hides the credential.
+  git -C "$T/stale" remote set-url origin "https://u:s3cr3t-tok@127.0.0.1:9/x.git"
+  out=$(push_ok 2>&1); rc=$?
+  [[ $rc -ne 0 ]] && ok "push_ok fails on an unreachable remote" || no "push_ok passed on an unreachable remote"
+  [[ "$out" != *s3cr3t-tok* && "$out" == *"git: "* ]] && ok "push_ok logs git's error without the URL credential" || no "credential leaked or no error: $out"
 
   DRY=1; out=$(act false 2>&1) && [[ "$out" == *"would run: false"* ]] && ok "act logs under --dry-run" || no "act dry-run"
   DRY=0; (act false >/dev/null 2>&1); [[ $? -eq 1 ]] && ok "act stops on a failure" || no "act did not stop"

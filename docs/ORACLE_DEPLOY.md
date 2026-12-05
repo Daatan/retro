@@ -267,7 +267,7 @@ prints what it would do and changes nothing.
 | `check` | Read-only. Reports what the window still needs: certs, push access for the batch tree, the bridge identity, and how fresh the S3 snapshots are. |
 | `certs` | Gets Let's Encrypt certs for `oracle.` and `bayes.` by DNS-01 through Route 53. The bridge role may write only those two `_acme-challenge` TXT records. |
 | `install` | Resets the batch tree to `origin/main` and syncs its venv. Installs `truthmachine.service` with the committed drop-ins plus `infra/gce/truthmachine.service.d/zz-gce-adc.conf`, without enabling it. Installs the nginx vhosts and starts nginx. |
-| `restore --after <UTC>` | Moves the VM's rehearsal state to `/home/ubuntu/cutover-aside-<ts>/` (nothing is deleted). Restores atlas/vault2, the state archive and `cutover/extra.tgz`, then checks the result. Refuses on a live box, while the API runs, and unless all three objects are newer than `<UTC>`. |
+| `restore --after <UTC>` | Resets the batch tree's tracked files to `origin/main` again, since `install` may have run days earlier. Moves the VM's rehearsal state to `/home/ubuntu/cutover-aside-<ts>/` (nothing is deleted). Restores atlas/vault2, the state archive and `cutover/extra.tgz`, then checks the result. Refuses on a live box, while the API runs, and unless all three objects are newer than `<UTC>`. |
 | `activate --yes-cut-over` | Creates `/etc/oracul/active` and starts `oracle-api`. Checks `/health`, the process environment and the functional probe. |
 | `batch` | Refuses without the marker, without push access and without the bridge's snapshot writes (`bridge_cutover.oracul`). Starts `truthmachine.service`, the sidecar timers and the oracle-series cron. |
 
@@ -282,7 +282,10 @@ The interlocks are pinned by `infra/tests/test_gce_cutover.sh`:
 - `restore` refuses before it changes anything;
 - the script reads or writes no secret.
 
-The batch tree's push credential is set up by hand beforehand. `check` and `batch` only test it.
+The batch tree's push credential is set up by hand beforehand. `check` and `batch` only test it, with a
+dry-run push of `origin/main` onto itself. That push authenticates, but it sends nothing, so the
+`main-ci-gate` ruleset never sees it. The credential's identity must be one of the ruleset's bypass
+actors, or the loop's real pushes are refused, with only a warning in `pipeline_log.txt`.
 
 ## Deploy flow
 

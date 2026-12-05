@@ -1,0 +1,158 @@
+name: Deploy Oracle API to GCE (manual)
+
+# Daatan/platform#72: the Oracul's deploy path on the GCE VM `oracul`, over IAP with OS Login as
+# gha-retro@daatan (no SSH port, no AWS). Manual dispatch only: every merge to main still deploys
+# the EC2 box through deploy-oracle.yml, which this workflow does not replace.
+#
+# The VM's mode decides what runs. It is printed by the VM itself; a failed or garbled answer fails
+# the job, and nothing defaults to a mode.
+#   standby (no /etc/oracul/active, the state until the cutover): infra/gce_bootstrap.sh at the ref,
+#     WITHOUT --start. It syncs the checkout, venv, .env, unit and drop-ins, and starts nothing.
+#     infra/deploy_oracle.sh is never run here: it would start the API and re-install the sidecar
+#     timers, which run on the EC2 box only.
+#   active (the cutover created /etc/oracul/active): the command deploy-oracle.yml sends over SSM,
+#     `sudo -u ubuntu bash /home/ubuntu/oracle-api/infra/deploy_oracle.sh <sha>`. This path is not
+#     exercised until the cutover.
+# Neither this workflow nor gce_bootstrap.sh creates the marker. Creating it is a cutover step.
+#
+# The Workload Identity provider admits this repository only from refs/heads/main, so dispatch it
+# from main; the `ref` input picks what is deployed. The bootstrap is always the copy at the
+# dispatched main HEAD, run from stdin.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "git ref to deploy (default: current HEAD of main). It must contain infra/gce/ (retro#1158 or later)."
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+# One deploy at a time on the VM. A command already running there keeps running if the job is
+# cancelled, so queue rather than race. Separate from deploy-oracle.yml's group: different box.
+concurrency:
+  group: deploy-oracle-gce
+  cancel-in-progress: false
+
+env:
+  GCP_PROJECT: daatan
+  GCP_ZONE: europe-west3-a
+  VM: oracul
+  WIF_PROVIDER: projects/654644841675/locations/global/workloadIdentityPools/github/providers/github-actions
+  WIF_SERVICE_ACCOUNT: gha-retro@daatan.iam.gserviceaccount.com
+
+jobs:
+  check-ref:
+    name: Check the dispatched ref
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Only main can authenticate to Google Cloud
+        run: |
+          if [[ "$GITHUB_REF" != refs/heads/main ]]; then
+            echo "::error::Dispatched from $GITHUB_REF. The Workload Identity provider accepts this repository only from refs/heads/main; re-run from main."
+            exit 1
+          fi
+
+  # Gate, as in deploy-oracle.yml: the suites must pass before the box is touched.
+  test:
+    needs: check-ref
+    uses: ./.github/workflows/tests.yml
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Resolve the deploy ref to a commit
+        id: ref
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ inputs.ref || github.sha }}
+        run: |
+          set -euo pipefail
+          # A branch/tag name or a commit SHA: no leading '-', no '..' (as in deploy-oracle.yml).
+          if [[ ! "$REF" =~ ^[A-Za-z0-9._/-]+$ || "$REF" == -* || "$REF" == *..* ]]; then
+            echo "::error::ref must be a branch, tag or commit SHA ([A-Za-z0-9._/-], no leading '-', no '..')"
+            exit 1
+          fi
+          SHA=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${REF#origin/}" --jq .sha)
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::could not resolve $REF to a commit"; exit 1; }
+          # The bootstrap installs infra/gce/oracle-api.service.d/zz-gce-adc.conf from the VM's
+          # checkout; a ref without it would fail halfway through.
+          if ! gh api "repos/${GITHUB_REPOSITORY}/contents/infra/gce/oracle-api.service.d/zz-gce-adc.conf?ref=${SHA}" --silent 2>/dev/null; then
+            echo "::error::${SHA:0:10} has no infra/gce/ (older than retro#1158); the GCE VM cannot run it"
+            exit 1
+          fi
+          echo "sha=${SHA}" >> "$GITHUB_OUTPUT"
+          echo "Deploying ${REF} = ${SHA}"
+
+      - name: Checkout (for infra/gce_bootstrap.sh)
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout: infra
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: ${{ env.WIF_PROVIDER }}
+          service_account: ${{ env.WIF_SERVICE_ACCOUNT }}
+
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+
+      - name: Read the VM's mode
+        id: mode
+        run: |
+          set -euo pipefail
+          OUT=$(gcloud compute ssh "$VM" --project "$GCP_PROJECT" --zone "$GCP_ZONE" --tunnel-through-iap \
+                  --quiet --strict-host-key-checking=no --ssh-key-expire-after=1h \
+                  --command 'if [ -f /etc/oracul/active ]; then echo ORACUL_MODE=active; else echo ORACUL_MODE=standby; fi')
+          MODE=$(sed -n 's/^ORACUL_MODE=\(active\|standby\)$/\1/p' <<<"$OUT" | tail -n 1)
+          [[ -n "$MODE" ]] || { echo "::error::the VM gave no mode: $OUT"; exit 1; }
+          echo "mode=$MODE" >> "$GITHUB_OUTPUT"
+          echo "VM mode: $MODE"
+
+      - name: Standby — sync with gce_bootstrap.sh (no start)
+        if: steps.mode.outputs.mode == 'standby'
+        env:
+          SHA: ${{ steps.ref.outputs.sha }}
+        run: |
+          set -euo pipefail
+          gcloud compute ssh "$VM" --project "$GCP_PROJECT" --zone "$GCP_ZONE" --tunnel-through-iap \
+            --quiet --strict-host-key-checking=no --ssh-key-expire-after=1h \
+            --command "sudo bash -s -- --ref $SHA" < infra/gce_bootstrap.sh
+
+      - name: Active — deploy_oracle.sh
+        if: steps.mode.outputs.mode == 'active'
+        env:
+          SHA: ${{ steps.ref.outputs.sha }}
+        run: |
+          set -euo pipefail
+          gcloud compute ssh "$VM" --project "$GCP_PROJECT" --zone "$GCP_ZONE" --tunnel-through-iap \
+            --quiet --strict-host-key-checking=no --ssh-key-expire-after=1h \
+            --command "sudo -u ubuntu bash /home/ubuntu/oracle-api/infra/deploy_oracle.sh $SHA"
+
+      - name: Summary
+        if: always() && steps.mode.outputs.mode != ''
+        env:
+          SHA: ${{ steps.ref.outputs.sha }}
+          MODE: ${{ steps.mode.outputs.mode }}
+        run: |
+          # shellcheck disable=SC2016  # the single-quoted command expands on the VM, not here
+          STATE=$(gcloud compute ssh "$VM" --project "$GCP_PROJECT" --zone "$GCP_ZONE" --tunnel-through-iap \
+                    --quiet --strict-host-key-checking=no --ssh-key-expire-after=1h \
+                    --command 'echo "checkout=$(sudo -u ubuntu git -C /home/ubuntu/oracle-api rev-parse --short HEAD) oracle-api=$(systemctl is-active oracle-api)/$(systemctl is-enabled oracle-api)"' 2>/dev/null \
+                  | grep '^checkout=' || echo "state unavailable")
+          {
+            echo "### Oracle API deploy to GCE (\`$VM\`): ${{ job.status }}"
+            echo ""
+            echo "- mode: \`$MODE\`"
+            echo "- ref: \`$SHA\`"
+            echo "- after: \`$STATE\`"
+          } >> "$GITHUB_STEP_SUMMARY"

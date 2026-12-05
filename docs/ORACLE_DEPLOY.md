@@ -225,8 +225,14 @@ Until the cutover, on the VM:
   loop pushes to `main`, and the timers write the same ledgers. Two copies of either overwrite each
   other.
 - Run `deploy_oracle.sh` only with `--probe-only`. A real deploy re-runs the sidecar installers,
-  which `enable --now` the timers. `deploy-oracle.yml` still deploys to the EC2 box only. The VM's
-  deploy path (over IAP) comes with the cutover work.
+  which `enable --now` the timers, and it starts the API.
+- Deploy the VM with `deploy-oracle-gce.yml`. Dispatch it by hand from `main`; the `ref` input picks
+  the commit. It connects over IAP with OS Login as `gha-retro@daatan`, through the same Workload
+  Identity provider daatan's GCP deploy uses, so no SSH port and no AWS are involved. It reads the
+  VM's mode first. On a standby (no `/etc/oracul/active`), it runs `gce_bootstrap.sh` at the ref
+  without `--start`: checkout, venv, `.env`, unit and drop-ins are synced, and nothing starts. Once
+  the cutover has created the marker, it sends the command `deploy-oracle.yml` sends over SSM. Nothing
+  creates the marker except the cutover. `deploy-oracle.yml` still deploys the EC2 box on every merge.
 - Expect a thinner search chain and no Jev. The keys that `_secret()` reads from SSM Parameter Store
   (several search providers, news-indexer, Jev) are not readable from the VM until they move to
   Secret Manager (Daatan/platform#81). Like any missing secret, they fail open: the provider is

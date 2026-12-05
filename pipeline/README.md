@@ -93,7 +93,7 @@ uv sync
 | `NIMBLEWAY_API_KEY` | No | Nimbleway SERP API |
 | `NEWSDATA_API_KEY` | No | Newsdata.io archive search |
 | `NEWS_INDEXER_URL` / `NEWS_INDEXER_API_KEY` | No | news-indexer (first in the chain) |
-| `GCP_SA_KEY_JSON` | No | GCP service account JSON — enables GDELT BigQuery for historical queries (>90 days) |
+| `GCP_SA_KEY_JSON` | No | GCP service account JSON — enables GDELT BigQuery for historical queries (>90 days). On a GCE VM it is not needed: with no key, BigQuery goes through ADC, the VM's own service account (Daatan/platform#81) |
 | `ORACLE_URL` / `ORACLE_API_KEY` | For `api` mode | Oracul `/search` endpoint (default `https://oracle.daatan.com`) and its key |
 | `DATA_DIR` | No | Path to data directory (code default `/app/data`; `.env.example` sets `../data`) |
 | `VAULT_DIR` | No | Path to vault directory (default: `$DATA_DIR/vault2`) |

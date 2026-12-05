@@ -123,6 +123,26 @@ class TestCheckGdeltHealth:
         assert st.exhausted is False
 
 
+class TestCheckGdeltBq:
+    """platform#81: /search/health reports GDELT BigQuery as configured on a GCE VM with no key
+    (ADC, the VM's own SA), and as before everywhere else."""
+
+    async def test_no_key_off_gce_is_not_configured(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(searcher._ws, "GCP_SA_KEY_JSON", None)
+        monkeypatch.setattr(searcher._ws, "_DMI_PRODUCT_NAME_FILE", str(tmp_path / "missing"))
+        st = await searcher._check_gdelt_bq()
+        assert st.status == "not_configured" and st.configured is False
+
+    async def test_no_key_on_gce_is_configured(self, monkeypatch, tmp_path):
+        f = tmp_path / "product_name"
+        f.write_text("Google Compute Engine\n", encoding="utf-8")
+        monkeypatch.setattr(searcher._ws, "GCP_SA_KEY_JSON", None)
+        monkeypatch.setattr(searcher._ws, "_DMI_PRODUCT_NAME_FILE", str(f))
+        monkeypatch.setattr(searcher._ws, "_BQ_AVAILABLE", True)
+        st = await searcher._check_gdelt_bq()
+        assert st.configured is True and st.status == "ok"
+
+
 class TestHealthIncludesTrustedSites:
     async def test_trusted_sites_present_and_not_counted_as_usable(self, monkeypatch):
         # Avoid network: stub the providers that would hit live credit APIs, and

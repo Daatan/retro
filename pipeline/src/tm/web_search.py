@@ -212,22 +212,51 @@ _KEY_LOADED_AT: float = time.time()
 # Cached BigQuery client — created lazily on first use, invalidated on key refresh.
 _BQ_CLIENT: Optional[Any] = None
 
+# GCE (Daatan/platform#81): with no GCP_SA_KEY_JSON, a process on a Google Compute Engine VM
+# queries BigQuery through ADC, as the VM's own service account, so no key file goes onto the
+# box. The DMI product name tells GCE apart (the EC2 Oracul reads "t4g.small"), the same test
+# infra/deploy_oracle.sh's standby guard uses. Anywhere else nothing changes: no key, no
+# BigQuery. Read on each call (a tiny sysfs file); a module attribute so tests can repoint it.
+_DMI_PRODUCT_NAME_FILE = "/sys/class/dmi/id/product_name"
+
+
+def _on_gce() -> bool:
+    try:
+        with open(_DMI_PRODUCT_NAME_FILE, encoding="utf-8") as f:
+            return f.read().strip() == "Google Compute Engine"
+    except OSError:
+        return False
+
+
+def bq_configured() -> bool:
+    """BigQuery is usable: GCP_SA_KEY_JSON is set, or this is a GCE VM (ADC, its own SA)."""
+    return bool(GCP_SA_KEY_JSON) or _on_gce()
+
 
 def _get_bq_client() -> Any:
-    """Return a cached BigQuery client, creating it from GCP_SA_KEY_JSON if needed."""
+    """Return a cached BigQuery client: from GCP_SA_KEY_JSON when set, else, on a GCE VM, from
+    ADC (the VM's service account; jobs bill to the VM's project)."""
     global _BQ_CLIENT
     if _BQ_CLIENT is not None:
         return _BQ_CLIENT
     if not _BQ_AVAILABLE:
         raise RuntimeError("google-cloud-bigquery not installed")
-    if not GCP_SA_KEY_JSON:
+    if GCP_SA_KEY_JSON:
+        info = _json.loads(GCP_SA_KEY_JSON)
+        creds = _sa.Credentials.from_service_account_info(
+            info,
+            scopes=["https://www.googleapis.com/auth/bigquery"],
+        )
+        _BQ_CLIENT = _bigquery.Client(credentials=creds, project=info["project_id"])
+    elif _on_gce():
+        import google.auth
+        creds, project = google.auth.default(scopes=["https://www.googleapis.com/auth/bigquery"])
+        if not project:
+            raise RuntimeError("GDELT BQ: ADC on this GCE VM named no project")
+        _BQ_CLIENT = _bigquery.Client(credentials=creds, project=project)
+        logger.info("event=gdelt_bq_client auth=adc project=%s", project)
+    else:
         raise RuntimeError("GCP_SA_KEY_JSON / daatan/gcp-service-account-key not configured")
-    info = _json.loads(GCP_SA_KEY_JSON)
-    creds = _sa.Credentials.from_service_account_info(
-        info,
-        scopes=["https://www.googleapis.com/auth/bigquery"],
-    )
-    _BQ_CLIENT = _bigquery.Client(credentials=creds, project=info["project_id"])
     return _BQ_CLIENT
 _KEY_MAX_AGE_SECONDS: float = 86400.0  # 24h
 
@@ -1814,7 +1843,7 @@ def _search_articles_chain(
 
     def _try_gdelt_bq() -> Optional[List[SearchResult]]:
         nonlocal _bq_tried
-        if not GCP_SA_KEY_JSON or _bq_tried:
+        if not bq_configured() or _bq_tried:
             return None
         _bq_tried = True
         if _past_deadline("gdelt_bq"):

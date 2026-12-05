@@ -1,7 +1,7 @@
 name: Release
 
 # Cuts a GitHub release when a version tag is pushed. The tag is a LABEL on
-# code that is already deployed (deploy-oracle.yml ships every merge to main);
+# code that is already deployed (deploy-oracle-gce.yml ships every merge to main);
 # it does not deploy anything. Release notes are the matching `## [x.y.z]`
 # section of CHANGELOG.md — so tag only after that section exists, and only a
 # tag that agrees with api/pyproject.toml. See docs/ORACLE_DEPLOY.md

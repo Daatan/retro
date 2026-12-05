@@ -376,6 +376,14 @@ No-op fast-path: when `<ref>` is the last healthy deploy and HEAD is already the
 > `confirm=EC2-ROLLBACK`. Reverting the fence PR also works, but its merge deploys to EC2 by itself:
 > the restored push trigger matches its own file in the path filter.
 
+> **Normal operation since the cutover: merge to `main`; `deploy-oracle-gce.yml` deploys.** It runs on
+> every push to `main` that touches the paths path 1 lists, with its own file in place of
+> `deploy-oracle.yml`. It runs `tests.yml` first and reads the VM's mode. On the active VM it runs
+> `sudo -u ubuntu bash /home/ubuntu/oracle-api/infra/deploy_oracle.sh <sha>` over IAP, the deploy
+> flow below. For a manual run (a rollback, or a redeploy of the same SHA), use **Actions → Deploy
+> Oracle API to GCE → Run workflow** from `main`; `ref` pins the commit. The push trigger moved here
+> only after a watched manual dispatch had exercised the active path.
+
 There are two supported ways to deploy. **Normal operation is path 1 — do nothing; merge to `main` and let the workflow run.**
 
 #### 1. Automatic: merge to `main`

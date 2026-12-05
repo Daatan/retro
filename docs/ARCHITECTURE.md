@@ -128,7 +128,9 @@ retro/
 ├── case-studies/                # Interactive case study pages
 ├── .github/workflows/
 │   ├── deploy-atlas.yml         # Deploy the root HTML pages, bayesoracle/ and studies/ to GitHub Pages
-│   ├── deploy-oracle.yml        # On push to main affecting api/, pipeline/, metaculus/, polymarket_paper/, manifold_paper/ or their infra units, redeploy Oracul via SSM (OIDC, no static keys)
+│   ├── deploy-oracle-gce.yml    # On push to main affecting api/, pipeline/, metaculus/, polymarket_paper/, manifold_paper/ or their infra units, redeploy the Oracul VM over IAP (WIF, no static keys)
+│   ├── deploy-oracle.yml        # Fenced EC2 deploy (Daatan/platform#72): manual only, refuses without confirm=EC2-ROLLBACK
+│   ├── oracle-watchdog.yml      # Hourly Jev + /relevance checks on the VM over IAP, Telegram on change
 │   ├── tests.yml                # pytest (6 uv projects), ruff + mypy, infra shell tests; `ci-gate` is the required check (also the deploy gate)
 │   ├── changelog.yml            # Require a CHANGELOG line on api/** / pipeline/src/** PRs
 │   ├── release.yml              # v* tag → GitHub release from CHANGELOG
@@ -597,7 +599,8 @@ sudo systemctl restart truthmachine
 | Workflow | Trigger | Effect |
 |---|---|---|
 | `deploy-atlas.yml`  | push to `main` touching `factum_atlas.html`, `oracle-test.html`, `oracle-v2-test.html`, `oracle-mcp-test.html`, `bayesoracle/**`, `studies/**` or the workflow itself; or manual `workflow_dispatch` | Deploys to **https://daatan.github.io/retro/** via GitHub Pages. The EC2 pipeline commits and pushes `factum_atlas.html` after each cycle, which triggers this. |
-| `deploy-oracle.yml` | push to `main` touching `api/**`, `pipeline/**`, `metaculus/**`, `polymarket_paper/**`, `manifold_paper/**`, `infra/deploy_oracle.sh`, `infra/oracle-api.service`, the three sidecars' `infra/` service/timer/installer files, or the workflow itself; or manual `workflow_dispatch` (from `main` only, retro#1078) | Authenticates to AWS via OIDC (no static keys), runs `aws ssm send-command` against the EC2 box to invoke `infra/deploy_oracle.sh`, polls until completion, prints the script output into the Actions log. Includes a no-op fast path when the resolved SHA is already deployed. |
+| `deploy-oracle-gce.yml` | push to `main` touching `api/**`, `pipeline/**`, `metaculus/**`, `polymarket_paper/**`, `manifold_paper/**`, `infra/deploy_oracle.sh`, `infra/oracle-api.service`, the three sidecars' `infra/` service/timer/installer files, or the workflow itself; or manual `workflow_dispatch` from `main` | Authenticates to Google Cloud by Workload Identity Federation as `gha-retro` (no static keys), reads the VM's mode over IAP, and on the active VM runs `infra/deploy_oracle.sh <sha>` as `ubuntu`; on a standby it only syncs with `gce_bootstrap.sh`. |
+| `deploy-oracle.yml` | manual `workflow_dispatch` only, with `confirm=EC2-ROLLBACK` | The fenced EC2 path (Daatan/platform#72): OIDC to AWS, `aws ssm send-command` to the old box to run `infra/deploy_oracle.sh`. Its push trigger was removed at the cutover; never re-add it. |
 | `oracle-watchdog.yml` | hourly schedule (`:12`); or manual `workflow_dispatch` with `test_message` / `break_log` | Reaches the GCE VM `oracul` over IAP as `gha-retro` and runs `infra/watchdog/on_box.sh`: on the active box, the Jev and `POST /relevance` checks, with edge-triggered Telegram messages. It skips on a standby and for 3 h after the cutover (Daatan/daatan#2467, `docs/ORACLE_DEPLOY.md`). |
 
 OIDC auth uses an IAM role whose ARN is stored as the `AWS_DEPLOY_ROLE_ARN` repo
@@ -679,7 +682,7 @@ New question arrives
 > Phases 1–5 complete and live at `oracle.daatan.com`. Wired into daatan v1.9.0
 > via `oracle.ts` (context route + express guess route, with automatic fallback
 > to the existing LLM `guessChances` path when the Oracul is unavailable).
-> Auto-deploys on merge to `main` via `.github/workflows/deploy-oracle.yml`. See
+> Auto-deploys on merge to `main` via `.github/workflows/deploy-oracle-gce.yml` (the GCE VM `oracul`). See
 > the [Oracle API contract](https://github.com/Daatan/docs/blob/main/oracle-api.md) and [`docs/ORACLE_DEPLOY.md`](ORACLE_DEPLOY.md).
 
 ### Purpose

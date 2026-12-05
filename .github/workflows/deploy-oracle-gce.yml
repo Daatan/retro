@@ -1,8 +1,10 @@
-name: Deploy Oracle API to GCE (manual)
+name: Deploy Oracle API to GCE
 
 # Daatan/platform#72: the Oracul's deploy path on the GCE VM `oracul`, over IAP with OS Login as
-# gha-retro@daatan (no SSH port, no AWS). Manual dispatch only: every merge to main still deploys
-# the EC2 box through deploy-oracle.yml, which this workflow does not replace.
+# gha-retro@daatan (no SSH port, no AWS). Since the step-3 cutover it is THE deploy: every merge to
+# main that touches the paths below deploys here. It took over the push trigger of
+# deploy-oracle.yml, which is fenced: dispatch-only, and it refuses without confirm=EC2-ROLLBACK.
+# A push trigger was added here only after a watched manual dispatch had exercised the active path.
 #
 # The VM's mode decides what runs. It is printed by the VM itself; a failed or garbled answer fails
 # the job, and nothing defaults to a mode.
@@ -20,6 +22,29 @@ name: Deploy Oracle API to GCE (manual)
 # dispatched main HEAD, run from stdin.
 
 on:
+  # The same paths deploy-oracle.yml watched before the fence, with this file in place of that one.
+  # Pipeline data commits (data/, factum_atlas.html) match none of them.
+  push:
+    branches: [main]
+    paths:
+      - api/**
+      - pipeline/**
+      - metaculus/**
+      - infra/deploy_oracle.sh
+      - infra/oracle-api.service
+      - infra/metaculus-sync.service
+      - infra/metaculus-sync.timer
+      - infra/install_metaculus_timer.sh
+      - polymarket_paper/**
+      - infra/polymarket-paper.service
+      - infra/polymarket-paper.timer
+      - infra/install_polymarket_paper_timer.sh
+      - manifold_paper/**
+      - infra/manifold-paper.service
+      - infra/manifold-paper.timer
+      - infra/install_manifold_paper_timer.sh
+      - .github/workflows/deploy-oracle-gce.yml
+
   workflow_dispatch:
     inputs:
       ref:

@@ -255,6 +255,35 @@ by-hand run, and the `--probe-only` rule above stands: a real deploy would still
 with any change to the script, each box runs the copy already in its checkout, so the guard
 protects the VM only once its checkout holds it. `gce_bootstrap.sh` syncs that checkout.
 
+### The cutover (`infra/gce_cutover.sh`)
+
+`infra/gce_cutover.sh` makes the VM the live Oracul, one phase per call. The runbook on
+Daatan/platform#72 says when each phase runs and what happens on the EC2 box and in DNS in between.
+Every phase refuses to run anywhere but the VM `oracul`. Each one is idempotent, and `--dry-run`
+prints what it would do and changes nothing.
+
+| Phase | What it does |
+|---|---|
+| `check` | Read-only. Reports what the window still needs: certs, push access for the batch tree, the bridge identity, and how fresh the S3 snapshots are. |
+| `certs` | Gets Let's Encrypt certs for `oracle.` and `bayes.` by DNS-01 through Route 53. The bridge role may write only those two `_acme-challenge` TXT records. |
+| `install` | Resets the batch tree to `origin/main` and syncs its venv. Installs `truthmachine.service` with the committed drop-ins plus `infra/gce/truthmachine.service.d/zz-gce-adc.conf`, without enabling it. Installs the nginx vhosts and starts nginx. |
+| `restore --after <UTC>` | Moves the VM's rehearsal state to `/home/ubuntu/cutover-aside-<ts>/` (nothing is deleted). Restores atlas/vault2, the state archive and `cutover/extra.tgz`, then checks the result. Refuses on a live box, while the API runs, and unless all three objects are newer than `<UTC>`. |
+| `activate --yes-cut-over` | Creates `/etc/oracul/active` and starts `oracle-api`. Checks `/health`, the process environment and the functional probe. |
+| `batch` | Refuses without the marker, without push access and without the bridge's snapshot writes (`bridge_cutover.oracul`). Starts `truthmachine.service`, the sidecar timers and the oracle-series cron. |
+
+`cutover/extra.tgz` is a one-off upload from the EC2 box in the window. It holds `data/raw_ingest`,
+the downloaded articles. That folder is too big for the per-cycle state snapshot, and without it
+the loop fetches every cell's articles again. It also holds `data/v2_playground_jobs`.
+
+The interlocks are pinned by `infra/tests/test_gce_cutover.sh`:
+
+- only `activate` creates the marker;
+- only `batch` starts the loop, a timer or the cron, and only with the marker;
+- `restore` refuses before it changes anything;
+- the script reads or writes no secret.
+
+The batch tree's push credential is set up by hand beforehand. `check` and `batch` only test it.
+
 ## Deploy flow
 
 `infra/deploy_oracle.sh` runs on the box (as `ubuntu` from the workflow, as root from a by-hand SSM run) and does:

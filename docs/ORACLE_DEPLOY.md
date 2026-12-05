@@ -289,6 +289,27 @@ dry-run push of `origin/main` onto itself. That push authenticates, but it sends
 `main-ci-gate` ruleset never sees it. The credential's identity must be one of the ruleset's bypass
 actors, or the loop's real pushes are refused, with only a warning in `pipeline_log.txt`.
 
+### The watchdog (`oracle-watchdog.yml`)
+
+`.github/workflows/oracle-watchdog.yml` sends a Telegram message when Jev calls fail, or when
+`POST /relevance` fails or goes quiet. It replaced daatan's `oracle-jev-watchdog.yml`, which
+reached the EC2 box over SSM (Daatan/daatan#2467). It runs hourly and is edge-triggered. It reaches
+the VM the same way `deploy-oracle-gce.yml` does: Workload Identity Federation as `gha-retro`, then
+`gcloud compute ssh --tunnel-through-iap`. It sends `infra/watchdog/on_box.sh` and the two check
+scripts over stdin.
+
+`on_box.sh` reads the cutover marker. On a **standby** the run skips. For the first three whole hours
+after `activate` (**warmup**) the run also skips. A first, stateless check looks back two hours,
+and any hour before the DNS flip reads as quiet, which would page a false alarm. After that the VM
+is **active**, and the checks run with their state in `/var/lib/daatan-{jev,relevance}-watchdog/`.
+
+- **Telegram leg:** dispatch with `test_message` to test it at any time. Off active, the checks then
+  use a throwaway state.
+- **Drill:** `break_log` points both checks at a missing log; the run must go red.
+- **Secrets:** it needs the repository secrets `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CLEAN_CHAT_ID`.
+  Once the VM is active, every run fails red while either is missing.
+- **Tests:** `infra/tests/test_oracle_watchdog.py`.
+
 ## Deploy flow
 
 `infra/deploy_oracle.sh` runs on the box (as `ubuntu` from the workflow, as root from a by-hand SSM run) and does:

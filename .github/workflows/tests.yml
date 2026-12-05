@@ -137,6 +137,15 @@ jobs:
       - name: Run gce_cutover.sh guard tests
         run: bash infra/tests/test_gce_cutover.sh
 
+      # The Oracul watchdog (oracle-watchdog.yml, Daatan/daatan#2467) runs these scripts only on the
+      # box. The tests replay the daatan suites they came with, plus on_box.sh's standby/warmup/active
+      # decision, which keeps the first post-cutover run from paging on pre-cutover quiet hours.
+      - name: shellcheck the watchdog scripts
+        run: shellcheck -S error infra/watchdog/on_box.sh infra/watchdog/check-oracle-jev.sh infra/watchdog/check-oracle-relevance.sh
+
+      - name: Run the watchdog script tests
+        run: python3 infra/tests/test_oracle_watchdog.py
+
   pytest:
     needs: changes
     if: needs.changes.outputs.code == 'true'

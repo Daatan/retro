@@ -224,8 +224,8 @@ Until the cutover, on the VM:
 - Never install or start `truthmachine.service`, a sidecar timer or the oracle-series cron. The batch
   loop pushes to `main`, and the timers write the same ledgers. Two copies of either overwrite each
   other.
-- Run `deploy_oracle.sh` only with `--probe-only`. A real deploy re-runs the sidecar installers,
-  which `enable --now` the timers, and it starts the API.
+- Run `deploy_oracle.sh` only with `--probe-only`. A real deploy starts the API. Before the guard
+  below, it also re-ran the sidecar installers, which `enable --now` the timers.
 - Deploy the VM with `deploy-oracle-gce.yml`. Dispatch it by hand from `main`; the `ref` input picks
   the commit. It connects over IAP with OS Login as `gha-retro@daatan`, through the same Workload
   Identity provider daatan's GCP deploy uses, so no SSH port and no AWS are involved. It reads the
@@ -246,6 +246,14 @@ probe (`/relevance` on Gemini via the VM's service account) passed. One `/foreca
 (Bedrock, through the bridge). Search came from Brave alone; nine SSM-backed keys were missing
 (search providers, news-indexer, the BigQuery credential). Jev's gate and corrector ran with `status=no_key`, failing open. Total RSS was 636 MB at
 start and 785 MB after the forecast, out of 1960 MB.
+
+`deploy_oracle.sh` also guards the timers itself (step 2a). On GCE (DMI product name
+`Google Compute Engine`) without `/etc/oracul/active`, it installs no sidecar timer, in a deploy or
+in a rollback, and logs `GCE standby (no /etc/oracul/active): sidecar timers not installed`. On the
+EC2 box, and wherever the product name cannot be read, nothing changes. This is a safety net for a
+by-hand run, and the `--probe-only` rule above stands: a real deploy would still start the API. As
+with any change to the script, each box runs the copy already in its checkout, so the guard
+protects the VM only once its checkout holds it. `gce_bootstrap.sh` syncs that checkout.
 
 ## Deploy flow
 

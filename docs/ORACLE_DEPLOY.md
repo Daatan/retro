@@ -198,6 +198,49 @@ and a non-empty value wins over the active provider's own key. Setting `TYPESAFE
 service environment would therefore send the TypeSafe key to whichever provider is live
 (OpenRouter, Cloudflare); prod leaves it unset, so each provider reads its own SSM key.
 
+## GCE standby (Daatan/platform#72)
+
+The Oracul is moving to the GCE VM `oracul` (project `daatan`, zone `europe-west3-a`) as part of the
+AWS exit (Daatan/platform#68). Until the cutover, the EC2 box is the only live one. `oracle.` and
+`bayes.daatan.com` point at it, and only it runs the batch loop, the sidecar timers and the
+oracle-series cron.
+
+`infra/gce_bootstrap.sh` makes the VM a standby for the API only. It does five things:
+
+- syncs the checkout and the venv;
+- writes `/home/ubuntu/truthmachine/.env` from Secret Manager `oracul-env`, a byte copy of the EC2
+  box's file that only the VM's own service account can read;
+- installs `oracle-api.service`;
+- installs the committed drop-ins, minus the parked ones (`PARKED` in the script);
+- installs `infra/gce/oracle-api.service.d/zz-gce-adc.conf`.
+
+That last drop-in unsets `GOOGLE_APPLICATION_CREDENTIALS`, so Vertex calls use the VM's service
+account rather than the EC2 box's WIF file. The bootstrap enables nothing. With `--start`, it starts
+the API and checks `/health` and the environment of the running processes. Usage is in the
+script's header. `infra/tests/test_gce_bootstrap.sh` pins what the script must never do.
+
+Until the cutover, on the VM:
+
+- Never install or start `truthmachine.service`, a sidecar timer or the oracle-series cron. The batch
+  loop pushes to `main`, and the timers write the same ledgers. Two copies of either overwrite each
+  other.
+- Run `deploy_oracle.sh` only with `--probe-only`. A real deploy re-runs the sidecar installers,
+  which `enable --now` the timers. `deploy-oracle.yml` still deploys to the EC2 box only. The VM's
+  deploy path (over IAP) comes with the cutover work.
+- Expect a thinner search chain and no Jev. The keys that `_secret()` reads from SSM Parameter Store
+  (several search providers, news-indexer, Jev) are not readable from the VM until they move to
+  Secret Manager (Daatan/platform#81). Like any missing secret, they fail open: the provider is
+  skipped, with an `event=search_secret_missing` line. Bedrock calls (`/forecast`'s live gate) do
+  work. The VM reaches AWS through its bridge role, which allows Bedrock before the cutover but not
+  the SSM keys.
+
+The rehearsal of 2026-12-05 shows what that means in practice. `/health` and the `--probe-only`
+probe (`/relevance` on Gemini via the VM's service account) passed. One `/forecast` returned 200 in
+30 s with 7 of 10 articles used. The extractor ran (Claude on Vertex), and so did the live gate
+(Bedrock, through the bridge). Search came from Brave alone; nine SSM-backed keys were missing
+(search providers, news-indexer, the BigQuery credential). Jev's gate and corrector ran with `status=no_key`, failing open. Total RSS was 636 MB at
+start and 785 MB after the forecast, out of 1960 MB.
+
 ## Deploy flow
 
 `infra/deploy_oracle.sh` runs on the box (as `ubuntu` from the workflow, as root from a by-hand SSM run) and does:

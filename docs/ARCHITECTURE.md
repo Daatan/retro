@@ -536,7 +536,7 @@ docs#122 (free `SecureString`, same read pattern via `_secret()`):
 | `/retro/prod/secrets/NEWSDATA_API_KEY` | Web search — Newsdata.io (optional) |
 | `/retro/prod/secrets/TAVILY_API_KEY` | Web search — Tavily (optional) |
 | `/retro/prod/secrets/EXA_API_KEY` | Web search — Exa, news category (optional; free $10/month tier) |
-| `/retro/prod/secrets/GCP_SA_KEY_JSON` | GDELT BigQuery fallback (optional) |
+| `/retro/prod/secrets/GCP_SA_KEY_JSON` | GDELT BigQuery fallback (optional; EC2 only. On the GCE VM BigQuery uses ADC, its own SA: Daatan/platform#81) |
 | `/retro/prod/secrets/NEWS_INDEXER_URL` / `NEWS_INDEXER_API_KEY` | news-indexer provider (optional) |
 | `/retro/prod/secrets/TYPESAFE_API_KEY` | Jev (TypeSafe System One) — `jev_shadow` / `jev_gate` / `jev_class` (optional; missing → `skip=no_key`, fail-open) |
 | `/retro/prod/secrets/JEV_PROVIDER` | Which Jev-API provider is live (`typesafe` / `openrouter` / `clef-flash` / `clef`), re-read every 60 s — retro#901 |

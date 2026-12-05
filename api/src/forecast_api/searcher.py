@@ -145,7 +145,7 @@ async def _check_gdelt() -> ProviderStatus:
 
 
 async def _check_gdelt_bq() -> ProviderStatus:
-    if not _ws.GCP_SA_KEY_JSON:
+    if not _ws.bq_configured():  # a key, or a GCE VM's own SA (ADC)
         return ProviderStatus(configured=False, exhausted=False, status="not_configured")
     if not _ws._BQ_AVAILABLE:
         return ProviderStatus(configured=False, exhausted=False, status="not_configured",

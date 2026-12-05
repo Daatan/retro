@@ -183,7 +183,7 @@ that queries GDELT's GKG table in **BigQuery** directly:
   source it samples articles **spread across the window** rather than taking the
   newest N, so cells carry forward-looking coverage, not just the reactive tail.
 
-Requires the `GCP_SA_KEY_JSON` credential (a BigQuery Job User SA; env var, else SSM `/retro/prod/secrets/GCP_SA_KEY_JSON`). It
+Requires the `GCP_SA_KEY_JSON` credential (a BigQuery Job User SA; env var, else SSM `/retro/prod/secrets/GCP_SA_KEY_JSON`), or a GCE VM, where ADC (the VM's own SA) stands in for it (Daatan/platform#81). It
 writes to `data/raw_ingest/{source_id}/{event_id}/`, so extraction → Atlas is the
 unchanged `orchestrator local_file` step.
 

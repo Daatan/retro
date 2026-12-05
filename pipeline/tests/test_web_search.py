@@ -109,6 +109,9 @@ def _fresh_ws():
     )
     for name in ws._SECRET_GLOBALS:
         setattr(ws, name, None)
+    # The machine's own hardware is ambient too: on a GCE VM, BigQuery would come up through
+    # ADC with no key (platform#81). Tests that want GCE point this at a file themselves.
+    ws._DMI_PRODUCT_NAME_FILE = "/nonexistent/dmi-product-name"
     return ws
 
 
@@ -897,6 +900,101 @@ class TestGdeltBqFallbackOrder:
 # ---------------------------------------------------------------------------
 # GDELT Doc circuit breaker (requires import)
 # ---------------------------------------------------------------------------
+
+@needs_deps
+class TestGdeltBqAdcOnGce:
+    """platform#81: no GCP_SA_KEY_JSON on the GCE Oracul. There BigQuery goes through ADC (the
+    VM's own SA); everywhere else, the EC2 box included, behaviour is unchanged."""
+
+    @staticmethod
+    def _product(tmp_path, name: str) -> str:
+        f = tmp_path / "product_name"
+        f.write_text(name + "\n", encoding="utf-8")
+        return str(f)
+
+    def test_on_gce_reads_the_dmi_product_name(self, tmp_path):
+        ws = _fresh_ws()
+        ws._DMI_PRODUCT_NAME_FILE = self._product(tmp_path, "Google Compute Engine")
+        assert ws._on_gce()
+        ws._DMI_PRODUCT_NAME_FILE = self._product(tmp_path, "t4g.small")
+        assert not ws._on_gce()
+        ws._DMI_PRODUCT_NAME_FILE = str(tmp_path / "missing")
+        assert not ws._on_gce(), "an unreadable product name must mean: not GCE"
+
+    def test_bq_configured(self, tmp_path):
+        ws = _fresh_ws()
+        assert not ws.bq_configured(), "no key, not GCE: not configured (unchanged)"
+        ws.GCP_SA_KEY_JSON = "{}"
+        assert ws.bq_configured(), "a key: configured (unchanged)"
+        ws.GCP_SA_KEY_JSON = None
+        ws._DMI_PRODUCT_NAME_FILE = self._product(tmp_path, "Google Compute Engine")
+        assert ws.bq_configured(), "no key on GCE: configured through ADC"
+
+    def test_no_key_on_gce_builds_the_client_from_adc(self, tmp_path):
+        ws = _fresh_ws()
+        if not ws._BQ_AVAILABLE:
+            pytest.skip("google-cloud-bigquery not installed")
+        ws._DMI_PRODUCT_NAME_FILE = self._product(tmp_path, "Google Compute Engine")
+        creds = object()
+        with patch("google.auth.default", return_value=(creds, "daatan")) as adc, \
+             patch.object(ws._bigquery, "Client") as client:
+            got = ws._get_bq_client()
+        assert got is client.return_value
+        client.assert_called_once_with(credentials=creds, project="daatan")
+        assert adc.call_args.kwargs["scopes"] == ["https://www.googleapis.com/auth/bigquery"]
+
+    def test_adc_without_a_project_raises(self, tmp_path):
+        ws = _fresh_ws()
+        if not ws._BQ_AVAILABLE:
+            pytest.skip("google-cloud-bigquery not installed")
+        ws._DMI_PRODUCT_NAME_FILE = self._product(tmp_path, "Google Compute Engine")
+        with patch("google.auth.default", return_value=(object(), None)), \
+             patch.object(ws._bigquery, "Client") as client:
+            with pytest.raises(RuntimeError, match="named no project"):
+                ws._get_bq_client()
+        client.assert_not_called()
+
+    def test_a_key_wins_over_adc_on_gce(self, tmp_path):
+        ws = _fresh_ws()
+        if not ws._BQ_AVAILABLE:
+            pytest.skip("google-cloud-bigquery not installed")
+        ws._DMI_PRODUCT_NAME_FILE = self._product(tmp_path, "Google Compute Engine")
+        ws.GCP_SA_KEY_JSON = '{"project_id": "from-the-key"}'
+        key_creds = object()
+        with patch("google.auth.default") as adc, \
+             patch.object(ws._sa.Credentials, "from_service_account_info", return_value=key_creds), \
+             patch.object(ws._bigquery, "Client") as client:
+            ws._get_bq_client()
+        adc.assert_not_called()
+        client.assert_called_once_with(credentials=key_creds, project="from-the-key")
+
+    def test_no_key_off_gce_still_raises(self):
+        ws = _fresh_ws()
+        if not ws._BQ_AVAILABLE:
+            pytest.skip("google-cloud-bigquery not installed")
+        with patch("google.auth.default") as adc:
+            with pytest.raises(RuntimeError, match="not configured"):
+                ws._get_bq_client()
+        adc.assert_not_called()
+
+    def _historical_chain(self, ws):
+        from datetime import datetime, timedelta
+        old = datetime.utcnow() - timedelta(days=ws._GDELT_DOC_WINDOW_DAYS + 60)
+        with patch.multiple(ws, _search_gdelt=MagicMock(return_value=[]),
+                            _search_gdelt_bq=MagicMock(return_value=[]),
+                            _search_ddg_news=MagicMock(return_value=[])):
+            ws.search_articles("Assad regime falls", date_from=old)
+        return ws.get_last_search_provider_chain()
+
+    def test_chain_tries_gdelt_bq_on_gce_without_a_key(self, tmp_path):
+        ws = _fresh_ws()
+        ws._DMI_PRODUCT_NAME_FILE = self._product(tmp_path, "Google Compute Engine")
+        assert "gdelt_bq" in self._historical_chain(ws)
+
+    def test_chain_skips_gdelt_bq_off_gce_without_a_key(self):
+        ws = _fresh_ws()
+        assert "gdelt_bq" not in self._historical_chain(ws)
+
 
 @needs_deps
 class TestGdeltDocCircuitBreaker:

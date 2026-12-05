@@ -224,8 +224,8 @@ Until the cutover, on the VM:
 - Never install or start `truthmachine.service`, a sidecar timer or the oracle-series cron. The batch
   loop pushes to `main`, and the timers write the same ledgers. Two copies of either overwrite each
   other.
-- Run `deploy_oracle.sh` only with `--probe-only`. A real deploy re-runs the sidecar installers,
-  which `enable --now` the timers, and it starts the API.
+- Run `deploy_oracle.sh` only with `--probe-only`. A real deploy starts the API. Before the guard
+  below, it also re-ran the sidecar installers, which `enable --now` the timers.
 - Deploy the VM with `deploy-oracle-gce.yml`. Dispatch it by hand from `main`; the `ref` input picks
   the commit. It connects over IAP with OS Login as `gha-retro@daatan`, through the same Workload
   Identity provider daatan's GCP deploy uses, so no SSH port and no AWS are involved. It reads the

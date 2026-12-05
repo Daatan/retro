@@ -44,7 +44,7 @@ def _creator(log: list):
         if request.method == "DELETE":
             return httpx.Response(200, json={})
         return httpx.Response(200, json={"name": f"projects/1/locations/global/cachedContents/{len(log)}",
-                                         "usageMetadata": {"totalTokenCount": 4244}})
+                                         "usageMetadata": {"totalTokenCount": 4277}})
     return handler
 
 
@@ -273,7 +273,7 @@ class TestCompleteStructuredCached:
             return SimpleNamespace(
                 choices=[SimpleNamespace(message=SimpleNamespace(content=_REPLY))],
                 usage=SimpleNamespace(prompt_tokens=4400, completion_tokens=80, total_tokens=4480,
-                                      cache_read_input_tokens=4244),
+                                      cache_read_input_tokens=4277),
                 _hidden_params={"provider_specific_fields": {"traffic_type": nxt}},
             )
 
@@ -316,7 +316,7 @@ class TestCompleteStructuredCached:
         self._patch(monkeypatch, "ON_DEMAND")
         _, usage = await llm.complete_structured_cached(VERTEX, GatekeeperOutput, "POST", cached_content="c",
                                                         max_tokens=200, timeout=90)
-        assert usage.get("cache_read_input_tokens") == 4244
+        assert usage.get("cache_read_input_tokens") == 4277
 
 
 class _FakeCache:
@@ -344,7 +344,7 @@ _ARGS = ("Ben Gvir: we will not sit in a government that releases terrorists.", 
 class TestCheckRelevanceShortForm:
     def _patch(self, monkeypatch, cached_outcome):
         cached = AsyncMock(side_effect=cached_outcome) if isinstance(cached_outcome, Exception) \
-            else AsyncMock(return_value=(cached_outcome, {"cache_read_input_tokens": 4244}))
+            else AsyncMock(return_value=(cached_outcome, {"cache_read_input_tokens": 4277}))
         plain = AsyncMock(return_value=(_V, {"prompt_tokens": 2100}))
         monkeypatch.setattr(gatekeeper, "complete_structured_cached", cached)
         monkeypatch.setattr(gatekeeper, "complete_structured", plain)
@@ -401,8 +401,8 @@ class TestCheckRelevanceShortForm:
 
 def test_the_cached_part_clears_the_vertex_minimum_with_margin():
     """Vertex refuses an explicit cache under 4,096 tokens. The cached part (system message + fixed
-    text) measured 4,244 tokens with countTokens on 2026-12-04, at 15,926 characters: a cut of more
-    than ~3.5% puts it under, and then every call silently takes the uncached path. Characters
+    text) measured 4,277 tokens with countTokens on 2026-12-05 (v4-sf2), at 15,907 characters: a cut
+    of more than ~4% puts it under, and then every call silently takes the uncached path. Characters
     stand in for tokens here (no network in CI); after a cut, re-measure with countTokens."""
     chars = len(llm.md_json_system_message(GatekeeperOutput)) + len(gatekeeper.RELEVANCE_SHORT_FORM_CACHED_TEXT)
     assert chars >= 15_800, f"cached part shrank to {chars} chars: re-measure it against 4,096 tokens"

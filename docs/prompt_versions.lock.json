@@ -14,9 +14,9 @@
   },
   "gatekeeper_relevance_short_form_cached": {
     "_comment": "retro#1099: /relevance short_form with RELEVANCE_CACHE_ENABLED. The fixed part (tm.gatekeeper.RELEVANCE_SHORT_FORM_CACHED_TEXT: RELEVANCE_PROMPT_PREFIX + the short_form block + 24 worked examples + the answer instruction) lives in a Vertex AI explicit context cache; RELEVANCE_SHORT_FORM_SUFFIX goes per call. hash/chars cover both. Same schema as `gatekeeper` (schema_hash), and the same language-hint tail block. The worked examples are prompt text like any other: editing one is a prompt edit (bump, PROMPT_VERSIONS.md row, re-run the acceptance eval), and the fixed part must stay above Vertex's 4,096-token cache minimum.",
-    "version": "v4-sf1",
-    "hash": "29f7f55d4ae6d5e9",
-    "chars": 15068
+    "version": "v4-sf2",
+    "hash": "ed05bdd71133e652",
+    "chars": 15049
   },
   "extractor": {
     "version": "v18",

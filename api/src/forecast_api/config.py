@@ -734,7 +734,7 @@ class ApiSettings(BaseSettings):
     # finishes — and pays for.
     relevance_flex_timeout_seconds: int = 25
     # retro#1099 — send /relevance's short_form calls with an explicit Vertex AI context cache: the
-    # fixed ~4.2k tokens of the prompt (prompt v4-sf1, with worked examples) are created once per
+    # fixed ~4.2k tokens of the prompt (prompt v4-sf2, with worked examples) are created once per
     # worker as a `cachedContents` resource and billed at a tenth of the input price on every call;
     # only the post and the claim are sent per call. Needs a `vertex_ai/` relevance_model. Any
     # failure (no cache, a rejected handle, a bad reply) answers through the ordinary v3-r1 path,

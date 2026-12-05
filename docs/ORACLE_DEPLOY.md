@@ -237,8 +237,8 @@ Until the cutover, on the VM:
 The rehearsal of 2026-12-05 shows what that means in practice. `/health` and the `--probe-only`
 probe (`/relevance` on Gemini via the VM's service account) passed. One `/forecast` returned 200 in
 30 s with 7 of 10 articles used. The extractor ran (Claude on Vertex), and so did the live gate
-(Bedrock, through the bridge). Search came from Brave alone; the nine SSM-backed providers were
-skipped. Jev's gate and corrector ran with `status=no_key`, failing open. Total RSS was 636 MB at
+(Bedrock, through the bridge). Search came from Brave alone; nine SSM-backed keys were missing
+(search providers, news-indexer, the BigQuery credential). Jev's gate and corrector ran with `status=no_key`, failing open. Total RSS was 636 MB at
 start and 785 MB after the forecast, out of 1960 MB.
 
 ## Deploy flow

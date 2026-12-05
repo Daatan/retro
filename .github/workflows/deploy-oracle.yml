@@ -1,38 +1,28 @@
-name: Deploy Oracle API
+name: Deploy Oracle API (EC2, fenced)
 
-# Auto-deploys the Oracle API on every merge to main. Invokes
-# infra/deploy_oracle.sh on the EC2 box via SSM Run Command — no SSH needed.
-# The script does git-fetch → reset → uv-sync → SIGHUP reload with a no-op
-# fast-path when the ref is already the last healthy deploy (.deployed_sha,
-# retro#1110), so path-filter misses here (e.g. data-only atlas commits from the
-# pipeline) are harmless and cheap.
+# FENCED at the step-3 cutover (Daatan/platform#72). Oracul is served from the GCE VM `oracul`;
+# the EC2 box's services are stopped and the box is kept only for a rollback. This workflow used to deploy the EC2 box on
+# every merge to main, invoking infra/deploy_oracle.sh over SSM Run Command.
+#
+# Its push trigger is removed on purpose; do not add it back. A deploy here ends with
+# `systemctl restart oracle-api` and re-runs the sidecar timer installers, which
+# `enable --now` metaculus-sync and polymarket-paper. On the fenced box that starts a second
+# writer of the same ledgers as the VM. The trigger is deleted rather than gated with `if:`,
+# because this file is in its own path filter: a gated trigger would still fire on the merge
+# that adds the gate.
+#
+# Deploy the VM with deploy-oracle-gce.yml.
+# The manual trigger below exists only for an EC2 rollback (docs/ORACLE_DEPLOY.md, "The cutover").
+# It refuses to run unless the `confirm` input is exactly EC2-ROLLBACK.
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - api/**
-      - pipeline/**
-      - metaculus/**
-      - infra/deploy_oracle.sh
-      - infra/oracle-api.service
-      - infra/metaculus-sync.service
-      - infra/metaculus-sync.timer
-      - infra/install_metaculus_timer.sh
-      - polymarket_paper/**
-      - infra/polymarket-paper.service
-      - infra/polymarket-paper.timer
-      - infra/install_polymarket_paper_timer.sh
-      - manifold_paper/**
-      - infra/manifold-paper.service
-      - infra/manifold-paper.timer
-      - infra/install_manifold_paper_timer.sh
-      - .github/workflows/deploy-oracle.yml
-
-  # Manual trigger — useful for redeploying the current main (e.g. after a
-  # hotfix on the box) or for pinning a deploy to an older SHA for rollback.
+  # No push trigger: see the header.
   workflow_dispatch:
     inputs:
+      confirm:
+        description: "EC2 is fenced (platform#72). Type EC2-ROLLBACK to deploy to it anyway; normal deploys go through deploy-oracle-gce.yml."
+        required: true
+        type: string
       ref:
         description: "git ref to deploy (default: current HEAD of main)"
         required: false
@@ -54,9 +44,26 @@ env:
   ORACLE_INSTANCE_ID: ${{ vars.ORACLE_INSTANCE_ID || 'i-00ac444b94c5ff9b2' }}
 
 jobs:
-  # Gate: the api/ + pipeline/ suites must pass before we touch the live box.
+  # The fence: nothing below runs unless the dispatcher typed EC2-ROLLBACK.
+  fence:
+    name: EC2 is fenced
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Require the rollback confirmation
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          if [[ "$CONFIRM" != "EC2-ROLLBACK" ]]; then
+            echo "::error::The EC2 box is fenced since the step-3 cutover (Daatan/platform#72). Deploy the live box with deploy-oracle-gce.yml. For an EC2 rollback, follow docs/ORACLE_DEPLOY.md, 'The cutover', and re-run with confirm=EC2-ROLLBACK."
+            exit 1
+          fi
+          echo "EC2 rollback deploy confirmed"
+
+  # Gate: the api/ + pipeline/ suites must pass before we touch the box.
   # Runs against the workflow ref (main HEAD); a red suite blocks the deploy.
   test:
+    needs: fence
     uses: ./.github/workflows/tests.yml
 
   deploy:

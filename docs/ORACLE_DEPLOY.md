@@ -232,7 +232,8 @@ Until the cutover, on the VM:
   VM's mode first. On a standby (no `/etc/oracul/active`), it runs `gce_bootstrap.sh` at the ref
   without `--start`: checkout, venv, `.env`, unit and drop-ins are synced, and nothing starts. Once
   the cutover has created the marker, it sends the command `deploy-oracle.yml` sends over SSM. Nothing
-  creates the marker except the cutover. `deploy-oracle.yml` still deploys the EC2 box on every merge.
+  creates the marker except the cutover. Until the cutover's fence step, `deploy-oracle.yml` deploys the EC2
+  box on every merge; see "The EC2 fence" below.
 - Expect a thinner search chain and no Jev. The keys that `_secret()` reads from SSM Parameter Store
   (several search providers, news-indexer, Jev) are not readable from the VM until they move to
   Secret Manager (Daatan/platform#81). Like any missing secret, they fail open: the provider is
@@ -342,6 +343,17 @@ No-op fast-path: when `<ref>` is the last healthy deploy and HEAD is already the
 > silently breaking production.
 
 ### Invocation
+
+> **The EC2 fence (step-3 cutover, Daatan/platform#72).** At window step W1, `deploy-oracle.yml` lost its
+> push trigger, and its manual run now refuses unless the `confirm` input is exactly `EC2-ROLLBACK`.
+> A deploy ends with `systemctl restart oracle-api` and re-runs the sidecar timer installers, so any
+> deploy to the fenced EC2 box would start a second writer of the VM's ledgers. The live box is the GCE
+> VM; deploy it with `deploy-oracle-gce.yml` ("The cutover" above). Paths 1 and 2 below describe the
+> EC2 box as it ran before the fence, and are kept for a rollback.
+>
+> **Rollback before the DNS flip (W6):** start EC2's services, then dispatch this workflow with
+> `confirm=EC2-ROLLBACK`. Reverting the fence PR also works, but its merge deploys to EC2 by itself:
+> the restored push trigger matches its own file in the path filter.
 
 There are two supported ways to deploy. **Normal operation is path 1 — do nothing; merge to `main` and let the workflow run.**
 

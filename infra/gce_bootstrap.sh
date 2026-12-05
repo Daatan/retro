@@ -41,10 +41,10 @@ AS_UBUNTU=(sudo -u ubuntu HOME=/home/ubuntu)
 # These drop-ins are committed but deliberately not installed. See the "systemd drop-ins" table in
 # docs/ORACLE_DEPLOY.md.
 #   jev-shadow-enabled.conf: parked since 2026-11-23 (Mark's call, cost).
-#   relevance-cache.conf:    retro#1099; enabling it is Mark's call.
-# This is the EC2 box's not-installed set as of 2026-12-05. Keep the two boxes equal: if a drop-in is
-# un-parked on EC2, take it out of this list too.
-PARKED=(jev-shadow-enabled.conf relevance-cache.conf)
+# relevance-cache.conf (retro#1099) left this list after the platform#72 cutover: Mark's call
+# 2026-12-05 was to turn it on, on the GCE VM only. Its rollback rule is in the file; a rollback puts
+# it back here. Keep this list equal to the live VM's not-installed set.
+PARKED=(jev-shadow-enabled.conf)
 
 # `bash -s` reads this script from stdin, and so could any child that reads stdin, eating the rest of
 # it. Everything therefore runs inside main(), which bash parses whole before running any of it.

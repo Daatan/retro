@@ -6,11 +6,14 @@
 # and changes nothing.
 #
 #   check                     read-only: what the window still needs (certs, push access, snapshots)
-#   certs                     Let's Encrypt certs for oracle. and bayes. by DNS-01 through Route 53. The
-#                             bridge role may only UPSERT/DELETE the two _acme-challenge TXT records.
-#   install                   batch tree at origin/main + pipeline venv; truthmachine.service with its
-#                             committed drop-ins and the GCE-only ADC drop-in, NOT enabled; the nginx
-#                             vhosts (needs the certs), nginx enabled and (re)loaded
+#   certs                     Let's Encrypt certs for oracle. and bayes. by DNS-01 through Route 53, so
+#                             they exist before the names point here. The bridge role may only
+#                             UPSERT/DELETE the two _acme-challenge TXT records.
+#   certs --webroot           after the DNS flip: switches renewal to HTTP-01 through nginx's
+#                             /var/www/certbot, which needs no DNS provider and no cloud credential.
+#                             Refuses while a name does not resolve to this VM.
+#   web                       the committed nginx vhosts from the API checkout (needs the certs), nginx
+#                             enabled and (re)loaded. Safe before the window: nothing points here yet.
 #   restore --after <UTC>     moves the VM's rehearsal state aside, then restores atlas/vault2, the
 #                             state archive and the one-off cutover/extra.tgz from S3. Refuses unless
 #                             all three are newer than <UTC> (e.g. 2026-12-06T09:30:00Z, the end of the
@@ -22,11 +25,13 @@
 #   activate --yes-cut-over   creates /etc/oracul/active, enables and starts oracle-api, checks /health,
 #                             the process environment and the functional probe
 #   batch                     needs the marker: checks push access and the bridge's snapshot writes,
-#                             then enables and starts truthmachine, installs the sidecar timers and the
+#                             then puts the batch tree at origin/main, syncs its venv, installs
+#                             truthmachine.service with its committed drop-ins and the GCE-only ADC
+#                             drop-in, enables and starts it, installs the sidecar timers and the
 #                             oracle-series cron
 #
-# Only `activate` creates the marker, and only `batch` starts the batch loop, a timer or the cron.
-# `batch` refuses without the marker. Nothing here touches a secret: the push credential for the
+# Only `activate` creates the marker, and only `batch` installs or starts the batch loop, a timer or
+# the cron. `batch` refuses without the marker, so truthmachine.service never exists on a standby. Nothing here touches a secret: the push credential for the
 # batch tree is set up by hand beforehand (see the runbook), and `check`/`batch` only test it.
 # Nothing is deleted: `restore` moves the rehearsal state to /home/ubuntu/cutover-aside-<ts>/.
 #
@@ -47,10 +52,11 @@ UV=/home/ubuntu/.local/bin/uv
 BUCKET="${ATLAS_SNAPSHOT_BUCKET:-truthmachine-atlas-snapshots-272007598366}"
 REGION=eu-central-1
 HOSTS=(oracle.daatan.com bayes.daatan.com)
-CERT_EMAIL=admin@daatan.com
+WEBROOT=/var/www/certbot
 EXTRA_KEY=cutover/extra.tgz
 EXTRA_DIRS=(raw_ingest v2_playground_jobs)
 SKIP_EXTRA=0
+WEBROOT_RENEWAL=0
 AS_UBUNTU=(sudo -u ubuntu HOME=/home/ubuntu)
 DRY=0
 
@@ -173,23 +179,59 @@ phase_check() {
   return 1
 }
 
-phase_certs() {
-  local h
-  for h in "${HOSTS[@]}"; do
-    act certbot certonly --dns-route53 --non-interactive --agree-tos -m "$CERT_EMAIL" \
-      --keep-until-expiring --cert-name "$h" -d "$h"
-  done
-  log "certs in place. Renewal uses dns-route53 too, through the bridge, while Route 53 holds the zone"
+vm_ip() {
+  curl -s -m 3 -H 'Metadata-Flavor: Google' \
+    http://metadata.google.internal/computeMetadata/v1/instance/network-interfaces/0/access-configs/0/external-ip
 }
 
-phase_install() {
-  local f n=0 h
-  systemctl is-active --quiet truthmachine && die "truthmachine is running here; install is for before the loop starts"
+# No contact address, like the EC2 box's ACME account (Let's Encrypt sends no expiry mail anyway).
+phase_certs() {
+  local h ip got
+  if [[ $WEBROOT_RENEWAL -eq 0 ]]; then
+    for h in "${HOSTS[@]}"; do
+      act certbot certonly --dns-route53 --non-interactive --agree-tos --register-unsafely-without-email \
+        --keep-until-expiring --cert-name "$h" -d "$h"
+    done
+    log "certs in place. They renew by DNS-01 through the bridge until: certs --webroot (after the DNS flip)"
+    return 0
+  fi
+  ip=$(vm_ip) || true
+  [[ -n "$ip" ]] || die "cannot read this VM's external IP from the metadata server"
+  [[ -e /etc/nginx/sites-enabled/oracle ]] || die "nginx vhosts not installed; run the web phase first"
+  for h in "${HOSTS[@]}"; do
+    got=$(getent ahostsv4 "$h" | awk 'NR==1 {print $1}')
+    [[ "$got" == "$ip" ]] || die "$h resolves to ${got:-nothing}, not this VM ($ip); HTTP-01 renewal needs the DNS flip first"
+  done
+  for h in "${HOSTS[@]}"; do
+    # reconfigure test-renews against the staging server and saves the new settings only if that works.
+    act certbot reconfigure --non-interactive --cert-name "$h" --webroot --webroot-path "$WEBROOT"
+  done
+  log "renewal is HTTP-01 through $WEBROOT now: no DNS provider or cloud credential involved"
+}
+
+phase_web() {
+  local h
   for h in "${HOSTS[@]}"; do
     [[ $DRY -eq 1 || -s /etc/letsencrypt/live/$h/fullchain.pem ]] || die "no cert for $h; run the certs phase first"
   done
+  # www-data must traverse /home/ubuntu for bayes' /pm-analysis/ alias; the EC2 box has 751 there.
+  act chmod o+x /home/ubuntu
+  act install -d -m 755 "$WEBROOT"
+  act install -m 644 "$API_DIR/infra/nginx/oracle.conf" /etc/nginx/sites-available/oracle
+  act install -m 644 "$API_DIR/infra/nginx/bayes.conf" /etc/nginx/sites-available/bayes
+  act ln -sfn /etc/nginx/sites-available/oracle /etc/nginx/sites-enabled/oracle
+  act ln -sfn /etc/nginx/sites-available/bayes /etc/nginx/sites-enabled/bayes
+  act nginx -t -q
+  act systemctl enable --quiet nginx
+  act systemctl reload-or-restart nginx
+  log "nginx serves oracle. and bayes. here (502 while oracle-api is stopped; nothing points here before DNS)"
+}
+
+# The batch tree at origin/main, its venv, and truthmachine.service with its drop-ins, not started.
+# Called only by phase_batch, after the marker check.
+install_batch_unit() {
+  local f n=0
   [[ -d $TM/.git ]] || die "$TM is not a git checkout"
-  # The batch tree: tracked files at origin/main. The loop re-syncs itself every cycle (ec2_run.sh).
   sync_tree
   act as_ubuntu git -C "$TM" config user.email pipeline@truthmachine
   act as_ubuntu git -C "$TM" config user.name "TruthMachine GCE"
@@ -197,8 +239,6 @@ phase_install() {
   if [[ $DRY -eq 0 ]]; then
     as_ubuntu "$UV" pip check --python "$TM/pipeline/.venv/bin/python" >/dev/null || die "uv pip check (pipeline)"
   fi
-  log "batch tree at $(as_ubuntu git -C "$TM" rev-parse --short HEAD), pipeline venv synced"
-
   act install -m 644 "$TM/infra/truthmachine.service" "$UNIT_DIR/truthmachine.service"
   act install -d -m 755 "$TM_DROPIN_DIR"
   for f in "$TM"/infra/truthmachine.service.d/*.conf; do
@@ -209,21 +249,9 @@ phase_install() {
   act install -m 644 "$TM/infra/gce/truthmachine.service.d/zz-gce-adc.conf" "$TM_DROPIN_DIR/zz-gce-adc.conf"
   act systemctl daemon-reload
   [[ $DRY -eq 1 || $n -gt 0 ]] || die "no committed drop-in in $TM/infra/truthmachine.service.d; the loop would run on code defaults"
-  log "installed truthmachine.service, $n committed drop-ins and zz-gce-adc.conf; NOT enabled"
-
-  # nginx: the committed vhosts. www-data must traverse /home/ubuntu for bayes' /pm-analysis/
-  # alias; the EC2 box has 751 there.
-  act chmod o+x /home/ubuntu
-  act install -d -m 755 /var/www/certbot
-  act install -m 644 "$TM/infra/nginx/oracle.conf" /etc/nginx/sites-available/oracle
-  act install -m 644 "$TM/infra/nginx/bayes.conf" /etc/nginx/sites-available/bayes
-  act ln -sfn /etc/nginx/sites-available/oracle /etc/nginx/sites-enabled/oracle
-  act ln -sfn /etc/nginx/sites-available/bayes /etc/nginx/sites-enabled/bayes
-  act nginx -t -q
-  act systemctl enable --quiet nginx
-  act systemctl reload-or-restart nginx
-  log "nginx serves oracle. and bayes. here (502 until oracle-api runs; nothing points here before DNS)"
+  log "batch tree at $(as_ubuntu git -C "$TM" rev-parse --short HEAD); truthmachine.service, $n committed drop-ins and zz-gce-adc.conf installed"
 }
+
 
 phase_restore() {
   local key kep lep xep aside d
@@ -244,8 +272,8 @@ phase_restore() {
   fi
   log "restoring from $key and latest.tgz ($(date -u -d "@$lep" '+%FT%TZ')), both after $AFTER"
 
-  # Tracked data/ first: `install` may have reset the tree days before the window, and the EC2
-  # box has stopped pushing by now.
+  # Tracked data/ first: the tree is days old (the loop has never run here), and the EC2 box has
+  # stopped pushing by now.
   sync_tree
   [[ $DRY -eq 1 ]] || log "batch tree at $(as_ubuntu git -C "$TM" rev-parse --short HEAD) = origin/main"
   aside="/home/ubuntu/cutover-aside-$(date -u +%Y%m%dT%H%M%SZ)"
@@ -286,7 +314,7 @@ phase_restore() {
 phase_activate() {
   local rc=0
   [[ -s $TM/data/settlement_verdict_cache/cache.db ]] || die "state not restored here (no settlement_verdict_cache); run restore first"
-  [[ -e /etc/nginx/sites-enabled/oracle ]] || die "nginx vhosts not installed; run install first"
+  [[ -e /etc/nginx/sites-enabled/oracle ]] || die "nginx vhosts not installed; run the web phase first"
   act install -d -m 755 "${MARKER%/*}"
   act touch "$MARKER"
   log "marker $MARKER created: this box is now the live Oracul (deploy-oracle-gce.yml deploys it for real)"
@@ -317,6 +345,7 @@ phase_batch() {
     as_ubuntu aws s3 rm --region "$REGION" --only-show-errors "s3://$BUCKET/snapshots/.gce-write-probe" || true
     log "bridge can write the snapshot bucket"
   fi
+  install_batch_unit
   act systemctl enable --quiet truthmachine
   act systemctl restart truthmachine
   if [[ $DRY -eq 0 ]]; then
@@ -338,19 +367,21 @@ phase_batch() {
 main() {
   local phase="${1:-}" yes=0 vm
   AFTER="" AFTER_EPOCH=""
-  [[ -n "$phase" ]] || { echo "usage: gce_cutover.sh check|certs|install|restore|activate|batch [--dry-run]" >&2; exit 2; }
+  [[ -n "$phase" ]] || { echo "usage: gce_cutover.sh check|certs [--webroot]|web|restore|activate|batch [--dry-run]" >&2; exit 2; }
   shift
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --dry-run) DRY=1; shift ;;
       --skip-extra) SKIP_EXTRA=1; shift ;;
+      --webroot) WEBROOT_RENEWAL=1; shift ;;
       --after) AFTER="${2:-}"; shift 2 || { echo "--after needs a value" >&2; exit 2; } ;;
       --yes-cut-over) yes=1; shift ;;
       *) echo "unknown argument: $1" >&2; exit 2 ;;
     esac
   done
   case "$phase" in
-    check|certs|install|batch) ;;
+    check|web|batch) ;;
+    certs) ;;
     restore)
       [[ "$AFTER" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] \
         || { echo "restore needs --after <YYYY-MM-DDTHH:MM:SSZ>, the end of the EC2 box's final snapshot" >&2; exit 2; }
@@ -359,6 +390,7 @@ main() {
       [[ $yes -eq 1 ]] || { echo "activate makes this box the live Oracul; pass --yes-cut-over" >&2; exit 2; } ;;
     *) echo "unknown phase: $phase" >&2; exit 2 ;;
   esac
+  [[ $WEBROOT_RENEWAL -eq 0 || $phase == certs ]] || { echo "--webroot is for the certs phase only" >&2; exit 2; }
 
   [[ $EUID -eq 0 ]] || die "run as root"
   vm=$(curl -s -m 3 -H 'Metadata-Flavor: Google' \

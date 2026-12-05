@@ -16,12 +16,30 @@ bad() { echo "FAIL $*"; fail=1; }
 body() { awk -v f="phase_$1() {" '$0 == f {on=1; next} on && /^}/ {exit} on' "$SCRIPT" | grep -v -E '^\s*#'; }
 code=$(grep -v -E '^\s*#' "$SCRIPT")
 
-# 1. Only `batch` starts the batch loop, a sidecar timer or the cron.
-for p in check certs install restore activate; do
-  if body "$p" | grep -q -E 'systemctl\s+(enable|start|restart|reload-or-restart)\s+(--quiet\s+)?truthmachine|install_[a-z_]+(timer|cron)\.sh|crontab'; then
-    bad "phase $p starts truthmachine, a timer or the cron"
-  else pass "phase $p starts no batch loop, timer or cron"; fi
+# 1. Only `batch` installs or starts the batch loop, a sidecar timer or the cron.
+for p in check certs web restore activate; do
+  if body "$p" | grep -q -E 'systemctl\s+(enable|start|restart|reload-or-restart)\s+(--quiet\s+)?truthmachine|install_[a-z_]+(timer|cron)\.sh|crontab|install_batch_unit|truthmachine\.service'; then
+    bad "phase $p installs or starts truthmachine, a timer or the cron"
+  else pass "phase $p installs and starts no batch loop, timer or cron"; fi
 done
+callers=$(grep -v -E '^\s*#' "$SCRIPT" | { grep -c 'install_batch_unit$' || true; })
+bline=$(body batch | { grep -n -E '^\s*install_batch_unit$' || true; } | cut -d: -f1)
+mline=$(body batch | { grep -n -F '[[ -e $MARKER ]] || die' || true; } | cut -d: -f1)
+if [[ $callers -eq 1 && -n "$bline" && -n "$mline" && $mline -lt $bline ]]; then
+  pass "the batch unit is installed only from batch, after its marker check"
+else bad "install_batch_unit called $callers times, or not after batch's marker check"; fi
+if grep -q -E 'UNIT_DIR/truthmachine\.service' <<<"$(awk '/^install_batch_unit\(\) \{/{on=1} on; on && /^}/{exit}' "$SCRIPT")"; then
+  pass "truthmachine.service is written only by install_batch_unit"
+else bad "install_batch_unit does not write truthmachine.service"; fi
+if [[ $(grep -v -E '^\s*#' "$SCRIPT" | grep -c 'UNIT_DIR/truthmachine\.service"') -eq 1 ]]; then
+  pass "and nowhere else"
+else bad "truthmachine.service is written outside install_batch_unit"; fi
+
+# 1b. HTTP-01 renewal only once the names resolve here.
+cbody=$(body certs)
+if awk '/certbot reconfigure/{exit} {print}' <<<"$cbody" | grep -q -F '[[ "$got" == "$ip" ]] || die'; then
+  pass "certs --webroot checks DNS before reconfiguring"
+else bad "certs --webroot reconfigures without checking DNS"; fi
 if body batch | grep -q -E 'systemctl\s+restart\s+truthmachine' && body batch | grep -q 'install_oracle_series_cron.sh'; then
   pass "batch starts the loop and installs the cron"
 else bad "batch does not start the loop or install the cron"; fi
@@ -134,6 +152,8 @@ expect 2 "unknown argument" check --bogus
 expect 2 "restore without --after" restore
 expect 2 "restore with a non-ISO --after" restore --after yesterday
 expect 2 "activate without --yes-cut-over" activate
+expect 2 "the retired install phase" install
+expect 2 "--webroot outside certs" web --webroot
 if [[ $EUID -ne 0 ]]; then
   set +e; out=$(bash "$SCRIPT" check 2>&1); rc=$?; set -e
   if [[ $rc -eq 1 && "$out" == *"run as root"* ]]; then pass "non-root -> refused"

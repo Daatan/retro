@@ -265,11 +265,12 @@ prints what it would do and changes nothing.
 | Phase | What it does |
 |---|---|
 | `check` | Read-only. Reports what the window still needs: certs, push access for the batch tree, the bridge identity, and how fresh the S3 snapshots are. |
-| `certs` | Gets Let's Encrypt certs for `oracle.` and `bayes.` by DNS-01 through Route 53. The bridge role may write only those two `_acme-challenge` TXT records. |
-| `install` | Resets the batch tree to `origin/main` and syncs its venv. Installs `truthmachine.service` with the committed drop-ins plus `infra/gce/truthmachine.service.d/zz-gce-adc.conf`, without enabling it. Installs the nginx vhosts and starts nginx. |
-| `restore --after <UTC>` | Resets the batch tree's tracked files to `origin/main` again, since `install` may have run days earlier. Moves the VM's rehearsal state to `/home/ubuntu/cutover-aside-<ts>/` (nothing is deleted). Restores atlas/vault2, the state archive and `cutover/extra.tgz`, then checks the result. Refuses on a live box, while the API runs, and unless all three objects are newer than `<UTC>`. |
+| `certs` | Gets Let's Encrypt certs for `oracle.` and `bayes.` by DNS-01 through Route 53, so they exist before the names point at the VM. The bridge role may write only those two `_acme-challenge` TXT records. Done 2026-12-05; they expire 2027-03-05. |
+| `certs --webroot` | Run after the DNS flip. Switches renewal to HTTP-01 through nginx's `/var/www/certbot`, which needs no DNS provider and no cloud credential, so the certs no longer depend on Route 53 or the bridge. Refuses while a name does not resolve to the VM. |
+| `web` | Installs the committed nginx vhosts from the API checkout and starts nginx. Safe before the window, because nothing points at the VM yet. |
+| `restore --after <UTC>` | Resets the batch tree's tracked files to `origin/main`. Moves the VM's rehearsal state to `/home/ubuntu/cutover-aside-<ts>/` (nothing is deleted). Restores atlas/vault2, the state archive and `cutover/extra.tgz`, then checks the result. Refuses on a live box, while the API runs, and unless all three objects are newer than `<UTC>`. |
 | `activate --yes-cut-over` | Creates `/etc/oracul/active` and starts `oracle-api`. Checks `/health`, the process environment and the functional probe. |
-| `batch` | Refuses without the marker, without push access and without the bridge's snapshot writes (`bridge_cutover.oracul`). Starts `truthmachine.service`, the sidecar timers and the oracle-series cron. |
+| `batch` | Refuses without the marker, without push access and without the bridge's snapshot writes (`bridge_cutover.oracul`). Resets the batch tree, syncs its venv, and installs `truthmachine.service` with the committed drop-ins plus `infra/gce/truthmachine.service.d/zz-gce-adc.conf`. Then starts it, the sidecar timers and the oracle-series cron. |
 
 `cutover/extra.tgz` is a one-off upload from the EC2 box in the window. It holds `data/raw_ingest`,
 the downloaded articles. That folder is too big for the per-cycle state snapshot, and without it
@@ -278,7 +279,8 @@ the loop fetches every cell's articles again. It also holds `data/v2_playground_
 The interlocks are pinned by `infra/tests/test_gce_cutover.sh`:
 
 - only `activate` creates the marker;
-- only `batch` starts the loop, a timer or the cron, and only with the marker;
+- only `batch` installs or starts the loop, a timer or the cron, and only with the marker, so `truthmachine.service` never exists on a standby;
+- `certs --webroot` checks DNS first;
 - `restore` refuses before it changes anything;
 - the script reads or writes no secret.
 

@@ -112,7 +112,7 @@ jobs:
           set -euo pipefail
           OUT=$(gcloud compute ssh "$VM" --project "$GCP_PROJECT" --zone "$GCP_ZONE" --tunnel-through-iap \
                   --quiet --strict-host-key-checking=no --ssh-key-expire-after=1h \
-                  --command 'if [ -f /etc/oracul/active ]; then echo ORACUL_MODE=active; else echo ORACUL_MODE=standby; fi')
+                  --command 'if [ -e /etc/oracul/active ]; then echo ORACUL_MODE=active; else echo ORACUL_MODE=standby; fi')
           MODE=$(sed -n 's/^ORACUL_MODE=\(active\|standby\)$/\1/p' <<<"$OUT" | tail -n 1)
           [[ -n "$MODE" ]] || { echo "::error::the VM gave no mode: $OUT"; exit 1; }
           echo "mode=$MODE" >> "$GITHUB_OUTPUT"

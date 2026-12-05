@@ -121,6 +121,14 @@ jobs:
       - name: Run deploy_oracle.sh behaviour tests
         run: bash infra/tests/test_deploy_oracle.sh
 
+      # gce_bootstrap.sh only runs on the GCE standby VM (Daatan/platform#72). Pin that it never
+      # enables a unit or installs the batch loop, a sidecar timer or a cron there.
+      - name: shellcheck gce_bootstrap.sh
+        run: shellcheck -S error infra/gce_bootstrap.sh infra/tests/test_gce_bootstrap.sh
+
+      - name: Run gce_bootstrap.sh guard tests
+        run: bash infra/tests/test_gce_bootstrap.sh
+
   pytest:
     needs: changes
     if: needs.changes.outputs.code == 'true'

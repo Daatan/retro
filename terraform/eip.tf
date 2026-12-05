@@ -40,12 +40,23 @@ data "aws_route53_zone" "daatan" {
 # Both records predate this stack and are imported, not created. TTL was lowered
 # from 300 to 60 ahead of the cutover so the one-time address change drained
 # quickly; 60 is kept because it also bounds any future re-point.
+#
+# Since the step-3 cutover (Daatan/platform#72) both names point at the GCE VM
+# `oracul`: its static address `oracul-ip`, reserved in Daatan/platform's gcp
+# module. The EIP above stays on the fenced EC2 box for a rollback: pointing
+# both records back at aws_eip.oracle.public_ip is the DNS half of it.
+# Daatan/platform's Cloud DNS copy of the zone (gcp/dns.tf) must carry the same
+# value.
+locals {
+  oracul_gce_ip = "34.107.45.59"
+}
+
 resource "aws_route53_record" "oracle" {
   zone_id = data.aws_route53_zone.daatan.zone_id
   name    = "oracle.daatan.com"
   type    = "A"
   ttl     = 60
-  records = [aws_eip.oracle.public_ip]
+  records = [local.oracul_gce_ip]
 }
 
 resource "aws_route53_record" "bayes" {
@@ -53,5 +64,5 @@ resource "aws_route53_record" "bayes" {
   name    = "bayes.daatan.com"
   type    = "A"
   ttl     = 60
-  records = [aws_eip.oracle.public_ip]
+  records = [local.oracul_gce_ip]
 }

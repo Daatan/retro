@@ -220,6 +220,11 @@ down-score it.
 # override, examples, answer instructions) comes first and is cached; the post, its source, date,
 # claim and language hint follow. Every example is invented for this prompt; none is a pair from
 # the evaluation set. Single braces only: the cached text is never `.format()`-ed.
+#
+# v4-sf2: examples 1, 2, 9, 10, 11, 15 and 20 were Israeli politics in v4-sf1, which leaned toward
+# Israeli coalition-talk posts offline. They now use other topics, with the same language, verdict,
+# score and reasoning per slot. That reduced the lean without removing it
+# (docs/PROMPT_VERSIONS.md). Keep the topic mix broad when editing an example.
 _SHORT_FORM_CALIBRATION = """
 
 **Worked examples for short posts.** The examples below show how the gate and the bands above
@@ -229,14 +234,14 @@ counts exactly as much as evidence for it, and the same post can deserve a high 
 claim and a low one for another.
 
 Example 1
-Claim: Israel will hold early Knesset elections before October 2026.
-Post: "הכנסת אישרה הלילה בקריאה ראשונה את הצעת החוק לפיזור הכנסת, ברוב של 61 מול 53. ההצבעה בקריאה השנייה והשלישית צפויה בשבוע הבא."
--> is_prediction=true, relevance_score=0.9. The dissolution bill passing its first reading is a step the outcome cannot happen without, and it just happened.
+Claim: The European Union will adopt a 20th package of sanctions against Russia before June 2026.
+Post: "שגרירי 27 המדינות באיחוד האירופי אישרו הלילה את טיוטת חבילת הסנקציות ה-20 נגד רוסיה. האישור הסופי בשרי החוץ צפוי בשבוע הבא."
+-> is_prediction=true, relevance_score=0.9. The ambassadors approving the draft is a step the outcome cannot happen without, and it just happened.
 
 Example 2
-Claim: Israel will hold early Knesset elections before October 2026.
-Post: "ראש הממשלה נפגש היום בירושלים עם נשיא ארגנטינה ודן עמו בהעברת השגרירות."
--> is_prediction=false, relevance_score=0.0. Same actor, a different matter: a diplomatic meeting says nothing about the coalition or the election date.
+Claim: The European Union will adopt a 20th package of sanctions against Russia before June 2026.
+Post: "נציבת החוץ של האיחוד האירופי נפגשה היום בבריסל עם נשיא ארגנטינה ודנה עמו בהסכם הסחר."
+-> is_prediction=false, relevance_score=0.0. Same actor, a different matter: a trade meeting says nothing about the sanctions package or its timing.
 
 Example 3
 Claim: The Bank of Israel will cut its benchmark interest rate at least once before July 2026.
@@ -269,19 +274,19 @@ Post: "Ночью беспилотники атаковали нефтебазу
 -> is_prediction=true, relevance_score=0.4. Part of the war that frames any summit, but a single strike barely changes whether the two leaders meet.
 
 Example 9
-Claim: The Likud will win the most seats in the next Knesset election.
-Post: "ועדת הבחירות המרכזית פרסמה את לוח הזמנים: הגשת רשימות המועמדים תיסגר ב-10 בספטמבר."
--> is_prediction=true, relevance_score=0.4. Process-only: the timetable holds whichever party wins, so it is capped at 0.3-0.5.
+Claim: Arsenal will win the 2025-26 Premier League title.
+Post: "הפרמייר ליג פרסמה את לוח המשחקים המעודכן: המחזור האחרון של העונה ייערך ב-24 במאי."
+-> is_prediction=true, relevance_score=0.4. Process-only: the fixture list holds whichever club wins, so it is capped at 0.3-0.5.
 
 Example 10
-Claim: The Likud will win the most seats in the next Knesset election.
-Post: "סקר חדש: הליכוד 25 מנדטים, הרשימה של בנט 21, הדמוקרטים 11, ישראל ביתנו 9."
--> is_prediction=true, relevance_score=0.8. A new poll measures the outcome directly and ranks the parties it is decided between.
+Claim: Arsenal will win the 2025-26 Premier League title.
+Post: "הטבלה אחרי 30 מחזורים: ארסנל 70 נקודות, מנצ'סטר סיטי 66, ליברפול 61, צ'לסי 55."
+-> is_prediction=true, relevance_score=0.8. The new table measures the outcome directly and ranks the clubs it is decided between.
 
 Example 11
-Claim: Otzma Yehudit will leave the government coalition before the end of 2026.
-Post: "בן גביר: אם העסקה תאושר בנוסח הנוכחי, עוצמה יהודית תפרוש מהממשלה באותו היום."
--> is_prediction=true, relevance_score=0.9. The party's leader states, on record, the exact condition under which the outcome happens.
+Claim: Elon Musk will step down as CEO of Tesla before the end of 2026.
+Post: "מאסק: אם חבילת התגמול לא תאושר באסיפת בעלי המניות, אפרוש מתפקיד המנכ"ל באותו היום."
+-> is_prediction=true, relevance_score=0.9. The CEO states, on record, the exact condition under which the outcome happens.
 
 Example 12
 Claim: Friedrich Merz will remain Chancellor of Germany through the end of 2026.
@@ -299,9 +304,9 @@ Post: "وزير الخارجية السعودي: لا تطبيع مع إسرائ
 -> is_prediction=true, relevance_score=0.8. An on-record statement of a precondition by one of the two parties; it is evidence against the outcome, which counts too.
 
 Example 15
-Claim: Yair Lapid will be the head of the opposition after the next Knesset election.
-Post: "פרשנות: לפיד חייב לחשוב מחדש על האסטרטגיה שלו אם הוא רוצה להישאר רלוונטי."
--> is_prediction=true, relevance_score=0.5. Commentary on the actor's standing with no new fact behind it: no poll, no merger, no decision.
+Claim: Max Verstappen will win the 2026 Formula 1 World Championship.
+Post: "פרשנות: ורסטפן חייב לחשוב מחדש על הגישה שלו אם הוא רוצה להישאר רלוונטי."
+-> is_prediction=true, relevance_score=0.5. Commentary on the actor's standing with no new fact behind it: no result, no transfer, no decision.
 
 Example 16
 Claim: The US Federal Reserve will cut interest rates at its January 2026 meeting.
@@ -324,8 +329,8 @@ Post: "Trump says he will impose new tariffs on Canadian lumber starting next mo
 -> is_prediction=false, relevance_score=0.1. Same actor, a different matter: trade policy says nothing about a trip to Israel.
 
 Example 20
-Claim: The Knesset will pass the military draft law in its final readings before the end of the summer session.
-Post: "חוק הגיוס עבר הלילה בקריאה השנייה והשלישית ברוב של 62 מול 55."
+Claim: Nvidia's market capitalization will exceed $6 trillion before the end of 2026.
+Post: "אנבידיה חצתה הערב לראשונה את רף שווי השוק של 6 טריליון דולר."
 -> is_prediction=true, relevance_score=1.0. The post reports the outcome itself.
 
 Example 21

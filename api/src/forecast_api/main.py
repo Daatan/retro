@@ -533,7 +533,7 @@ async def relevance(
     cached = False
     try:
         if body.short_form and _relevance_cache is not None:
-            # retro#1099: the cached v4-sf1 prompt, answered by the ordinary call on any failure.
+            # retro#1099: the cached v4-sf2 prompt, answered by the ordinary call on any failure.
             out, usage, cached = await check_relevance_short_form(
                 body.article_text, body.source_name, body.article_date, body.claim,
                 cache=_relevance_cache, language=body.language,

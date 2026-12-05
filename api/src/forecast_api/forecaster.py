@@ -103,7 +103,7 @@ RELEVANCE_GATEKEEPER_PROMPT_HASH = hashlib.sha256(RELEVANCE_GATEKEEPER_PROMPT.en
 # different text from v3-r1, so it has its own label and hash, and /relevance reports whichever
 # prompt actually answered. Same schema (GATEKEEPER_SCHEMA_HASH) and the same language-hint block.
 RELEVANCE_SHORT_FORM_CACHED_PROMPT = _RELEVANCE_SHORT_FORM_CACHED_TEXT + _RELEVANCE_SHORT_FORM_SUFFIX
-RELEVANCE_SHORT_FORM_CACHED_PROMPT_VERSION = "v4-sf1"
+RELEVANCE_SHORT_FORM_CACHED_PROMPT_VERSION = "v4-sf2"
 RELEVANCE_SHORT_FORM_CACHED_PROMPT_HASH = hashlib.sha256(
     RELEVANCE_SHORT_FORM_CACHED_PROMPT.encode()
 ).hexdigest()[:16]

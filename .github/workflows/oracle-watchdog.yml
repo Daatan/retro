@@ -1,0 +1,278 @@
+name: Oracle Watchdog (Jev + /relevance)
+#
+# Sends a Telegram message when the Oracul's Jev calls start failing, or when its POST /relevance
+# endpoint starts failing or goes quiet. The checks moved here from daatan's
+# oracle-jev-watchdog.yml (Daatan/daatan#2467, which records the history: daatan#1792, #1796,
+# #2275). That workflow reached the EC2 box over SSM. Since the step-3 cutover (Daatan/platform#72)
+# the live Oracul is the GCE VM `oracul`, and only this repo's CI identity can log in to it.
+#
+#   • Transport, the only provider-specific part. Workload Identity Federation as gha-retro@daatan,
+#     then `gcloud compute ssh --tunnel-through-iap` with OS Login, the same way
+#     deploy-oracle-gce.yml reaches the VM. infra/watchdog/on_box.sh and the two check scripts are
+#     sent over stdin and run with sudo. Moving the box to another provider means replacing the
+#     "Run the checks" transport only.
+#   • on_box.sh reads the cutover marker /etc/oracul/active and prints a mode:
+#       standby  this VM is not the live Oracul, so the run skips;
+#       warmup   the marker is younger than 3 whole hours, so the run skips. A first, stateless check
+#                would count the hours before the DNS flip as quiet and page a false alarm;
+#       active   both checks run against oracle_log.txt with their state files on the box.
+#     A test message or the broken-log drill also runs off active, with a throwaway state.
+#   • Scheduled hourly at :12; GitHub actually runs it every 3–7 h (daatan#1796). Each check counts
+#     the hours since the previous run (state on the box, 12 h cap) and prints one line.
+#     Edge-triggered: one 🚨 when a check turns broken, a reminder every 6 h while it stays broken,
+#     one ✅ on recovery, one ⚠️ for an outage that began and ended between two runs. Otherwise
+#     silent. The thresholds live in the scripts.
+#   • Jev is a fail-open pre-extraction gate (retro#850). An outage costs money, not answers: the
+#     2026-10-04 TypeSafe 402 ran ~6 h before anyone noticed. A /relevance outage loses
+#     news-indexer verdicts: the retro#1090 502s ran ~41 h with nothing alerting.
+#   • A failed check script, or a failed IAP session, turns the run red instead of sending a
+#     message. The box's own health is watched elsewhere.
+#   • Secrets: TELEGRAM_BOT_TOKEN and TELEGRAM_CLEAN_CHAT_ID (repository secrets, set by Mark).
+#     Once the VM is active, a run fails red while either is missing, so a missing secret shows up
+#     before an alert is lost.
+
+on:
+  schedule:
+    - cron: '12 * * * *'   # :12 past every hour, off the top-of-hour congestion
+  workflow_dispatch:
+    inputs:
+      test_message:
+        description: 'Send a sample message for each check, whatever the verdict, to test the Telegram leg. Off active, it runs with a throwaway state.'
+        type: choice
+        options: [none, alert, blip, recovered]
+        default: none
+      break_log:
+        description: 'Drill: point both checks at a log path that does not exist. The run must go red (Daatan/daatan#2467). It never touches the state.'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+env:
+  GCP_PROJECT: daatan
+  GCP_ZONE: europe-west3-a
+  VM: oracul
+  WIF_PROVIDER: projects/654644841675/locations/global/workloadIdentityPools/github/providers/github-actions
+  WIF_SERVICE_ACCOUNT: gha-retro@daatan.iam.gserviceaccount.com
+
+jobs:
+  check:
+    name: Jev and /relevance health
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Only main can authenticate to Google Cloud
+        run: |
+          if [[ "$GITHUB_REF" != refs/heads/main ]]; then
+            echo "::error::Running from $GITHUB_REF. The Workload Identity provider accepts this repository only from refs/heads/main; re-run from main."
+            exit 1
+          fi
+
+      - name: Checkout (infra/watchdog)
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout: infra/watchdog
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: ${{ env.WIF_PROVIDER }}
+          service_account: ${{ env.WIF_SERVICE_ACCOUNT }}
+
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+
+      - name: Run the checks on the Oracul VM
+        id: check
+        env:
+          TEST_MESSAGE: ${{ inputs.test_message || 'none' }}
+          BREAK_LOG_INPUT: ${{ inputs.break_log && 'true' || 'false' }}
+        run: |
+          set -euo pipefail
+          [[ "$TEST_MESSAGE" =~ ^(none|alert|blip|recovered)$ ]] || { echo "::error::test_message must be none, alert, blip or recovered"; exit 1; }
+          BREAK=0; [[ "$BREAK_LOG_INPUT" == true ]] && BREAK=1
+          FORCE=0; [[ "$TEST_MESSAGE" != none || "$BREAK" == 1 ]] && FORCE=1
+
+          # The scripts travel with the run, so the checks are this commit's whatever the VM has
+          # deployed. Only validated 0/1 flags and base64 text are interpolated.
+          REMOTE="$RUNNER_TEMP/on_box_run.sh"
+          {
+            printf 'export FORCE=%s BREAK_LOG=%s\n' "$FORCE" "$BREAK"
+            printf 'export JEV_B64=%s\n' "$(base64 -w 0 infra/watchdog/check-oracle-jev.sh)"
+            printf 'export REL_B64=%s\n' "$(base64 -w 0 infra/watchdog/check-oracle-relevance.sh)"
+            cat infra/watchdog/on_box.sh
+          } > "$REMOTE"
+
+          if ! OUT=$(gcloud compute ssh "$VM" --project "$GCP_PROJECT" --zone "$GCP_ZONE" --tunnel-through-iap \
+                       --quiet --strict-host-key-checking=no --ssh-key-expire-after=1h \
+                       --command 'sudo bash -s' < "$REMOTE" 2> "$RUNNER_TEMP/ssh.err"); then
+            tail -n 20 "$RUNNER_TEMP/ssh.err"
+            echo "::error::IAP session to $VM failed"
+            exit 1
+          fi
+          echo "$OUT"
+
+          MODE=$(sed -n 's/^WATCHDOG_MODE=\(standby\|warmup\|active\)$/\1/p' <<<"$OUT" | tail -n 1)
+          [[ -n "$MODE" ]] || { echo "::error::on_box.sh printed no WATCHDOG_MODE line"; exit 1; }
+          echo "mode=$MODE" >> "$GITHUB_OUTPUT"
+          if [[ "$MODE" != active && "$FORCE" != 1 ]]; then
+            echo "::notice::The VM is in $MODE mode: nothing to watch yet"
+            echo "skipped=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          FAILED=""
+          LINE=$(printf '%s\n' "$OUT" | grep '^JEV|' | tail -1 || true)
+          if [ -n "$LINE" ]; then
+            IFS='|' read -r _ ACTION HOUR ERR OK NBROKEN NHOURS FIRST LAST TOP <<< "$LINE"
+            {
+              echo "action=$ACTION"
+              echo "hour=$HOUR"
+              echo "err=$ERR"; echo "ok=$OK"
+              echo "nbroken=$NBROKEN"; echo "nhours=$NHOURS"; echo "first=$FIRST"; echo "last=$LAST"
+              echo "top_b64=$(printf '%s' "$TOP" | base64 -w 0)"
+            } >> "$GITHUB_OUTPUT"
+            [ "$ACTION" = "error" ] && FAILED+="Jev check script: $TOP. "
+          else
+            FAILED+="no JEV| line in output. "
+          fi
+
+          RLINE=$(printf '%s\n' "$OUT" | grep '^REL|' | tail -1 || true)
+          if [ -n "$RLINE" ]; then
+            IFS='|' read -r _ R_ACTION R_HOUR R_ERR R_OK R_NBROKEN R_NHOURS R_FIRST R_LAST R_REASON R_STATUS R_TOP <<< "$RLINE"
+            {
+              echo "rel_action=$R_ACTION"
+              echo "rel_hour=$R_HOUR"
+              echo "rel_err=$R_ERR"; echo "rel_ok=$R_OK"
+              echo "rel_nbroken=$R_NBROKEN"; echo "rel_nhours=$R_NHOURS"; echo "rel_first=$R_FIRST"; echo "rel_last=$R_LAST"
+              echo "rel_reason=$R_REASON"; echo "rel_status=$R_STATUS"
+              echo "rel_top_b64=$(printf '%s' "$R_TOP" | base64 -w 0)"
+            } >> "$GITHUB_OUTPUT"
+            [ "$R_ACTION" = "error" ] && FAILED+="/relevance check script: $R_TOP. "
+          else
+            FAILED+="no REL| line in output. "
+          fi
+
+          if [ "$TEST_MESSAGE" != "none" ]; then
+            { echo "action=$TEST_MESSAGE"; echo "rel_action=$TEST_MESSAGE"; echo "test=true"; } >> "$GITHUB_OUTPUT"
+          fi
+          if [ -n "$FAILED" ]; then
+            echo "::error::$FAILED"
+            exit 1
+          fi
+
+      - name: Require the Telegram secrets
+        if: ${{ !cancelled() && steps.check.outputs.mode != '' && steps.check.outputs.skipped != 'true' }}
+        env:
+          BOT: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          CLEAN: ${{ secrets.TELEGRAM_CLEAN_CHAT_ID }}
+        run: |
+          missing=""
+          [ -n "$BOT" ] || missing+=" TELEGRAM_BOT_TOKEN"
+          [ -n "$CLEAN" ] || missing+=" TELEGRAM_CLEAN_CHAT_ID"
+          if [ -n "$missing" ]; then
+            echo "::error::Repository secret(s) missing:$missing. This watchdog cannot send an alert until they are set."
+            exit 1
+          fi
+
+      - name: Notify Telegram (Jev)
+        if: ${{ !cancelled() && contains(fromJSON('["alert","blip","recovered"]'), steps.check.outputs.action) }}
+        env:
+          BOT: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          CHAT: ${{ secrets.TELEGRAM_CLEAN_CHAT_ID }}
+          ACTION: ${{ steps.check.outputs.action }}
+          HOUR: ${{ steps.check.outputs.hour }}
+          ERR: ${{ steps.check.outputs.err }}
+          OK: ${{ steps.check.outputs.ok }}
+          NBROKEN: ${{ steps.check.outputs.nbroken }}
+          NHOURS: ${{ steps.check.outputs.nhours }}
+          FIRST: ${{ steps.check.outputs.first }}
+          LAST: ${{ steps.check.outputs.last }}
+          TOP_B64: ${{ steps.check.outputs.top_b64 }}
+          TEST: ${{ steps.check.outputs.test }}
+        run: |
+          if [ -z "$BOT" ] || [ -z "$CHAT" ]; then
+            echo "::error::TELEGRAM_BOT_TOKEN or TELEGRAM_CLEAN_CHAT_ID is not set: Jev $ACTION NOT sent"
+            exit 1
+          fi
+          # The script already strips <>&"| from the status text, so it is HTML-safe.
+          TOP=$(printf '%s' "$TOP_B64" | base64 -d)
+          FIX='Likely: OpenRouter key weekly limit or balance (402), or a provider outage.\nFix: raise the limit / top up on openrouter.ai, or switch provider — retro <code>infra/jev-provider.sh</code>.'
+          case "$ACTION" in
+            alert)
+              MSG=$(printf '🚨 <b>Oracle: Jev calls are failing</b>\n\nHour %s:00 (box time): %s errors, %s ok. Broken %s of the last %s checked hours (since %s:00).\nMost common error: <code>%s</code>\n\nFail-open, so forecasts still work, but every article now goes to full Haiku extraction (the Jev gate saves nothing).\n'"$FIX" \
+                "$HOUR" "$ERR" "$OK" "$NBROKEN" "$NHOURS" "$FIRST" "$TOP") ;;
+            blip)
+              MSG=$(printf '⚠️ <b>Oracle: Jev was failing, now recovered</b>\n\nBroken %s of the last %s checked hours (%s:00 – %s:00, box time); hour %s:00 is fine again (%s ok, %s errors).\nMost common error: <code>%s</code>\n\nIf this was a 402, the key limit was hit and will be hit again.\n'"$FIX" \
+                "$NBROKEN" "$NHOURS" "$FIRST" "$LAST" "$HOUR" "$OK" "$ERR" "$TOP") ;;
+            *)
+              MSG=$(printf '✅ <b>Oracle: Jev calls recovered</b>\n\nHour %s:00 (box time): %s ok, %s errors.' \
+                "$HOUR" "$OK" "$ERR") ;;
+          esac
+          if [ "$TEST" = "true" ]; then
+            MSG=$(printf '🧪 TEST — manual run with real counts, ignore\n\n%s' "$MSG")
+          fi
+          curl -sf -X POST "https://api.telegram.org/bot${BOT}/sendMessage" \
+            --data-urlencode "chat_id=${CHAT}" \
+            --data-urlencode "text=${MSG}" \
+            -d "parse_mode=HTML" -d "disable_web_page_preview=true" >/dev/null
+          echo "Sent: $ACTION"
+
+      - name: Notify Telegram (/relevance)
+        if: ${{ !cancelled() && contains(fromJSON('["alert","blip","recovered"]'), steps.check.outputs.rel_action) }}
+        env:
+          BOT: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          CHAT: ${{ secrets.TELEGRAM_CLEAN_CHAT_ID }}
+          ACTION: ${{ steps.check.outputs.rel_action }}
+          HOUR: ${{ steps.check.outputs.rel_hour }}
+          ERR: ${{ steps.check.outputs.rel_err }}
+          OK: ${{ steps.check.outputs.rel_ok }}
+          NBROKEN: ${{ steps.check.outputs.rel_nbroken }}
+          NHOURS: ${{ steps.check.outputs.rel_nhours }}
+          FIRST: ${{ steps.check.outputs.rel_first }}
+          LAST: ${{ steps.check.outputs.rel_last }}
+          REASON: ${{ steps.check.outputs.rel_reason }}
+          STATUS: ${{ steps.check.outputs.rel_status }}
+          TOP_B64: ${{ steps.check.outputs.rel_top_b64 }}
+          TEST: ${{ steps.check.outputs.test }}
+        run: |
+          if [ -z "$BOT" ] || [ -z "$CHAT" ]; then
+            echo "::error::TELEGRAM_BOT_TOKEN or TELEGRAM_CLEAN_CHAT_ID is not set: /relevance $ACTION NOT sent"
+            exit 1
+          fi
+          # The script already strips <>&"| from the status and error text, so both are HTML-safe.
+          TOP=$(printf '%s' "$TOP_B64" | base64 -d)
+          EFFECT='news-indexer judge v2 retries each article 4 times, then retires it with no verdict, so its coverage never reaches open forecasts.'
+          REQUEUE='Once fixed, re-queue the articles judge v2 gave up on during the outage (retro#1090 recovery).'
+          case "$ACTION" in
+            alert)
+              if [ "$REASON" = "quiet" ]; then
+                MSG=$(printf '🚨 <b>Oracle: /relevance has gone quiet</b>\n\nHour %s:00 (box time): %s calls (%s ok, %s errors); normally ~1,500-2,000 an hour. Broken %s of the last %s checked hours (since %s:00).\n\nEither news-indexer judge v2 stopped calling, its calls no longer reach the box, or oracle-api stopped logging.' \
+                  "$HOUR" "$((ERR + OK))" "$OK" "$ERR" "$NBROKEN" "$NHOURS" "$FIRST")
+              else
+                MSG=$(printf '🚨 <b>Oracle: /relevance is failing</b>\n\nHour %s:00 (box time): %s errors (mostly %s), %s ok. Broken %s of the last %s checked hours (since %s:00).\nMost common error: <code>%s</code>\n\n%s\n%s' \
+                  "$HOUR" "$ERR" "$STATUS" "$OK" "$NBROKEN" "$NHOURS" "$FIRST" "$TOP" "$EFFECT" "$REQUEUE")
+              fi ;;
+            blip)
+              MSG=$(printf '⚠️ <b>Oracle: /relevance was failing, now recovered</b>\n\nBroken %s of the last %s checked hours (%s:00 – %s:00, box time); hour %s:00 is fine again (%s ok, %s errors).\nMost common error: <code>%s</code>\n\n%s\n%s' \
+                "$NBROKEN" "$NHOURS" "$FIRST" "$LAST" "$HOUR" "$OK" "$ERR" "$TOP" "$EFFECT" "$REQUEUE") ;;
+            *)
+              MSG=$(printf '✅ <b>Oracle: /relevance recovered</b>\n\nHour %s:00 (box time): %s ok, %s errors.\nNow re-queue the articles judge v2 gave up on during the outage (retro#1090 recovery).' \
+                "$HOUR" "$OK" "$ERR") ;;
+          esac
+          if [ "$TEST" = "true" ]; then
+            MSG=$(printf '🧪 TEST — manual run with real counts, ignore\n\n%s' "$MSG")
+          fi
+          curl -sf -X POST "https://api.telegram.org/bot${BOT}/sendMessage" \
+            --data-urlencode "chat_id=${CHAT}" \
+            --data-urlencode "text=${MSG}" \
+            -d "parse_mode=HTML" -d "disable_web_page_preview=true" >/dev/null
+          echo "Sent: /relevance $ACTION"

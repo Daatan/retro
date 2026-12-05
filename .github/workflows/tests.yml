@@ -129,6 +129,14 @@ jobs:
       - name: Run gce_bootstrap.sh guard tests
         run: bash infra/tests/test_gce_bootstrap.sh
 
+      # gce_cutover.sh makes the VM the live Oracul (Daatan/platform#72). Pin its interlocks: only
+      # `activate` creates the marker, only `batch` starts the loop, and no secret is touched.
+      - name: shellcheck gce_cutover.sh
+        run: shellcheck -S error infra/gce_cutover.sh infra/tests/test_gce_cutover.sh
+
+      - name: Run gce_cutover.sh guard tests
+        run: bash infra/tests/test_gce_cutover.sh
+
   pytest:
     needs: changes
     if: needs.changes.outputs.code == 'true'

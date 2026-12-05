@@ -247,6 +247,14 @@ probe (`/relevance` on Gemini via the VM's service account) passed. One `/foreca
 (search providers, news-indexer, the BigQuery credential). Jev's gate and corrector ran with `status=no_key`, failing open. Total RSS was 636 MB at
 start and 785 MB after the forecast, out of 1960 MB.
 
+`deploy_oracle.sh` also guards the timers itself (step 2a). On GCE (DMI product name
+`Google Compute Engine`) without `/etc/oracul/active`, it installs no sidecar timer, in a deploy or
+in a rollback, and logs `GCE standby (no /etc/oracul/active): sidecar timers not installed`. On the
+EC2 box, and wherever the product name cannot be read, nothing changes. This is a safety net for a
+by-hand run, and the `--probe-only` rule above stands: a real deploy would still start the API. As
+with any change to the script, each box runs the copy already in its checkout, so the guard
+protects the VM only once its checkout holds it. `gce_bootstrap.sh` syncs that checkout.
+
 ## Deploy flow
 
 `infra/deploy_oracle.sh` runs on the box (as `ubuntu` from the workflow, as root from a by-hand SSM run) and does:

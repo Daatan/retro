@@ -43,6 +43,10 @@ HEALTH_URL="${DEPLOY_HEALTH_URL:-http://127.0.0.1:8001/health}"
 HEALTH_SLEEP="${DEPLOY_HEALTH_SLEEP:-1}"
 # The last deploy that came up healthy. Untracked; written only at the end of a good deploy.
 DEPLOYED_FILE="$API_DIR/.deployed_sha"
+# GCE standby guard (Daatan/platform#72, step 2a): how this box tells GCE from EC2, and the marker
+# the cutover creates on the GCE VM once it, not the EC2 box, runs the Oracul.
+PRODUCT_NAME_FILE="${DEPLOY_PRODUCT_NAME_FILE:-/sys/class/dmi/id/product_name}"
+ACTIVE_MARKER="${DEPLOY_ACTIVE_MARKER:-/etc/oracul/active}"
 
 log() { echo "[deploy_oracle $(date '+%H:%M:%S')] $*"; }
 
@@ -238,7 +242,23 @@ cd "$API_DIR/api"   # the steps below ran from api/ before retro#1110; keep it t
 # than only when these specific files changed. Metaculus sync (retro#754),
 # Polymarket paper bot (retro#620; its installer also runs the bot project's
 # uv sync), Manifold paper bot (retro#918).
+#
+# Not on the GCE standby (Daatan/platform#72). Each timer writes a ledger that exists once, so the
+# timers run on one box only, and until the cutover that box is EC2. On GCE (DMI product name
+# "Google Compute Engine") they are installed only once the cutover has created $ACTIVE_MARKER.
+# Anywhere else, the EC2 box included, and when the product name cannot be read, nothing changes.
+# Like the rest of this script, the guard runs from the copy already on the box, so it protects a
+# box only after its checkout holds this version: on the VM, gce_bootstrap.sh syncs it.
+on_gce_standby() {
+  local product=""
+  product=$(cat "$PRODUCT_NAME_FILE" 2>/dev/null) || true
+  [[ "$product" == "Google Compute Engine" && ! -e "$ACTIVE_MARKER" ]]
+}
 install_sidecars() {
+  if on_gce_standby; then
+    log "GCE standby (no $ACTIVE_MARKER): sidecar timers not installed"
+    return 0
+  fi
   if [[ -f "$API_DIR/infra/install_metaculus_timer.sh" ]]; then
     log "re-installing metaculus-sync timer..."
     sudo bash "$API_DIR/infra/install_metaculus_timer.sh" || return 1

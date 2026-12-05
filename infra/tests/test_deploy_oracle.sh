@@ -18,6 +18,8 @@
 # inconclusive and keep the deploy; the key never reaches argv or the log.
 # And the drop-in drift warning (retro#1118): names each committed/installed difference,
 # never content, never installs or reloads, and cannot fail or roll back a deploy.
+# And the GCE standby guard (Daatan/platform#72): on GCE without the active marker the sidecar
+# timers are never installed, in a deploy or a rollback; anywhere else nothing changes.
 set -uo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -94,6 +96,9 @@ KEY="dummy-probe-key-7f3a"
 # The unit's EnvironmentFile; ORACLE_API_KEYS shares the prefix and must not be read.
 printf 'ORACLE_API_KEYS={"relay":{"key":"not-this-one"}}\nORACLE_API_KEY="%s"\n' "$KEY" > "$W/box.env"
 printf 'DATA_DIR=/x\n' > "$W/nokey.env"
+# The DMI product name: the EC2 box's by default, so no case depends on the runner's hardware.
+printf 't4g.small\n' > "$W/product_ec2"
+printf 'Google Compute Engine\n' > "$W/product_gce"
 
 run_deploy() {  # per-run logs: out.log, probe_argv.log, probe_stdin.log, sleep.log
   : > "$W/probe_argv.log"; : > "$W/probe_stdin.log"; : > "$W/sleep.log"
@@ -104,6 +109,7 @@ run_deploy() {  # per-run logs: out.log, probe_argv.log, probe_stdin.log, sleep.
   DEPLOY_PROBE_URL="http://test.invalid/relevance" DEPLOY_ENV_FILE="${FAKE_ENV:-$W/box.env}" \
   DEPLOY_PROBE_BODY_FILE="$DIR/deploy_probe_relevance.json" \
   DEPLOY_DROPIN_DIR="${FAKE_DROPIN_DIR:-$W/dropins}" \
+  DEPLOY_PRODUCT_NAME_FILE="${FAKE_PRODUCT:-$W/product_ec2}" DEPLOY_ACTIVE_MARKER="${FAKE_MARKER:-$W/no-marker}" \
     bash "$DEPLOY" "$@" > "$W/out.log" 2>&1
 }
 probes()  { lines "$W/probe_argv.log"; }
@@ -366,6 +372,44 @@ cp "$SRC/b.conf" "$SRC/c.conf" "$W/dropins/"
 C27=$(commit 27)
 run_deploy; rc=$?
 check "in sync: the deploy is kept, no drift output" "[[ $rc -eq 0 && \$(marker) == '$C27' ]] && ! grep -q 'drop-in drift' '$W/out.log'"
+
+# --- 28. GCE standby: no marker, no sidecar timers --------------------------
+# The checkout has carried install_metaculus_timer.sh since C12.
+installs() { grep -c install_metaculus_timer "$W/sudo.log"; }
+C28=$(commit 28)
+i0=$(installs)
+FAKE_PRODUCT="$W/product_gce" run_deploy; rc=$?
+check "GCE standby: the deploy is kept"             "[[ $rc -eq 0 && \$(marker) == '$C28' ]]"
+check "GCE standby: no sidecar installer runs"      "[[ \$(installs) -eq $i0 ]]"
+check "GCE standby: says why"                       "grep -q 'GCE standby (no .*): sidecar timers not installed' '$W/out.log'"
+
+# --- 29. GCE standby, every probe fails: the rollback installs nothing either -
+C29=$(commit 29)
+i0=$(installs)
+FAKE_PRODUCT="$W/product_gce" FAKE_PROBE="502 502 502 200" run_deploy; rc=$?
+check "GCE standby rollback: rolled back"           "[[ $rc -ne 0 && \$(head_of) == '$C28' && \$(marker) == '$C28' ]]"
+check "GCE standby rollback: no sidecar installer"  "[[ \$(installs) -eq $i0 ]]"
+
+# --- 30. GCE after the cutover: the marker exists, the timers are installed ---
+touch "$W/active-marker"
+C30=$(commit 30)
+i0=$(installs)
+FAKE_PRODUCT="$W/product_gce" FAKE_MARKER="$W/active-marker" run_deploy; rc=$?
+check "GCE active: the deploy is kept"              "[[ $rc -eq 0 && \$(marker) == '$C30' ]]"
+check "GCE active: the sidecar installer runs"      "[[ \$(installs) -eq \$(( $i0 + 1 )) ]] && ! grep -q 'GCE standby' '$W/out.log'"
+
+# --- 31. An unreadable product name changes nothing --------------------------
+C31=$(commit 31)
+i0=$(installs)
+FAKE_PRODUCT="$W/no-such-file" run_deploy; rc=$?
+check "no product name: the deploy is kept"         "[[ $rc -eq 0 && \$(marker) == '$C31' ]]"
+check "no product name: the sidecar installer runs" "[[ \$(installs) -eq \$(( $i0 + 1 )) ]]"
+
+# --- 32. EC2 (the default product name) with a stray marker: unchanged --------
+C32=$(commit 32)
+i0=$(installs)
+FAKE_MARKER="$W/active-marker" run_deploy; rc=$?
+check "EC2: the sidecar installer runs, marker or not" "[[ $rc -eq 0 && \$(installs) -eq \$(( $i0 + 1 )) ]]"
 
 echo "== $pass passed, $fail failed =="
 [[ $fail -eq 0 ]]

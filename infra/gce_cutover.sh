@@ -338,10 +338,17 @@ phase_batch() {
   push_ok || die "the batch tree cannot push to origin/main; set up its credential first (runbook P4)"
   log "batch tree can push"
   if [[ $DRY -eq 0 ]]; then
-    local err
-    err=$(as_ubuntu aws s3api put-object --region "$REGION" --bucket "$BUCKET" --key snapshots/.gce-write-probe \
-            --body /dev/null 2>&1 >/dev/null) \
-      || die "the bridge cannot write s3://$BUCKET (${err//$'\n'/ }); AccessDenied means bridge_cutover.oracul = true is not applied yet (runbook W4)"
+    local err probe
+    # aws-cli v2 refuses /dev/null as a blob ("must be a path to a file"), so the probe uploads an
+    # empty regular file that ubuntu can read. The window's first real run died here (platform#72).
+    probe=$(mktemp) || die "mktemp failed"
+    chmod 644 "$probe"
+    if ! err=$(as_ubuntu aws s3api put-object --region "$REGION" --bucket "$BUCKET" --key snapshots/.gce-write-probe \
+                 --body "$probe" 2>&1 >/dev/null); then
+      rm -f "$probe"
+      die "the bridge cannot write s3://$BUCKET (${err//$'\n'/ }); AccessDenied means bridge_cutover.oracul = true is not applied yet (runbook W4)"
+    fi
+    rm -f "$probe"
     as_ubuntu aws s3 rm --region "$REGION" --only-show-errors "s3://$BUCKET/snapshots/.gce-write-probe" || true
     log "bridge can write the snapshot bucket"
   fi
@@ -366,6 +373,9 @@ phase_batch() {
 # it. Everything therefore runs inside main(), which bash parses whole before running any of it.
 main() {
   local phase="${1:-}" yes=0 vm
+  # as_ubuntu inherits the caller's working directory. Over IAP that is the operator's home, which
+  # ubuntu cannot read, and `uv` then fails looking for a uv.toml there (platform#72, W7).
+  cd / || exit 1
   AFTER="" AFTER_EPOCH=""
   [[ -n "$phase" ]] || { echo "usage: gce_cutover.sh check|certs [--webroot]|web|restore|activate|batch [--dry-run]" >&2; exit 2; }
   shift

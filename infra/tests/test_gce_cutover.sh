@@ -44,6 +44,12 @@ if body batch | grep -q -E 'systemctl\s+restart\s+truthmachine' && body batch | 
   pass "batch starts the loop and installs the cron"
 else bad "batch does not start the loop or install the cron"; fi
 
+# 1b. Bugs the window's first real `batch` run hit (platform#72, W7).
+if grep -v -E '^\s*#' "$SCRIPT" | grep -q -E -- '--body\s+/dev/null'; then bad "an aws upload uses --body /dev/null (aws-cli v2 rejects it)"
+else pass "no aws upload reads its body from /dev/null"; fi
+if awk '/^main\(\) \{/{on=1} on' "$SCRIPT" | grep -q -E '^\s*cd /( |$)'; then pass "main() leaves the caller's working directory"
+else bad "main() runs in the caller's working directory (as_ubuntu cannot read an IAP user's home)"; fi
+
 # 2. `batch` checks the marker before anything else.
 first=$(body batch | grep -v -E '^\s*$' | head -n1)
 if [[ "$first" == *'[[ -e $MARKER ]] || die'* ]]; then pass "batch refuses without the marker, first thing"

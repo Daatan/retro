@@ -54,15 +54,15 @@ installed`, `… is installed but not committed`, then a count. File names only,
 deploy log is the public Actions log. It is a warning, never a sync, and it is expected while a
 drop-in is parked on purpose or not applied yet (see the table's notes).
 
-On the GCE VM every deploy prints three expected warnings (first seen at W8, 2026-12-06):
+On the GCE VM every deploy prints two expected warnings (first seen at W8, 2026-12-06):
 - `zz-gce-adc.conf is installed but not committed`. It is committed, but in
   `infra/gce/oracle-api.service.d/`, which the check does not read.
 - `jev-shadow-enabled.conf is committed but not installed`. It was not installed on the EC2 box
   either, so the VM matches.
-- `relevance-cache.conf is committed but not installed`. retro#1099 is applied by hand after the
-  cutover.
 
-Any other warning on the VM is real drift.
+Until retro#1099's `relevance-cache.conf` is installed by hand (after the cutover, see the table), a
+third one, `relevance-cache.conf is committed but not installed`, is expected too. Any other warning
+on the VM is real drift.
 
 Rollback: delete the file on the host, daemon-reload, restart. What is actually running is the
 `event=stage_modes` line each worker logs at startup (`docs/ORACLE_VARIABLES.md`, retro#866).

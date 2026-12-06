@@ -141,10 +141,46 @@ trap 'rm -rf "$T"' EXIT
   [[ $rc -ne 0 ]] && ok "push_ok fails on an unreachable remote" || no "push_ok passed on an unreachable remote"
   [[ "$out" != *s3cr3t-tok* && "$out" == *"git: "* ]] && ok "push_ok logs git's error without the URL credential" || no "credential leaked or no error: $out"
 
+  # The certbot deploy hook lands executable, byte-identical to the committed file.
+  API_DIR="$ROOT"; RENEW_HOOK="$T/le/renewal-hooks/deploy/reload-nginx.sh"
+  DRY=1 install_renew_hook >/dev/null
+  [[ ! -e "$RENEW_HOOK" ]] && ok "install_renew_hook: dry-run writes nothing" || no "install_renew_hook wrote under --dry-run"
+  DRY=0 install_renew_hook >/dev/null
+  [[ -x "$RENEW_HOOK" ]] && cmp -s "$RENEW_HOOK" "$ROOT/infra/gce/certbot-deploy-reload-nginx.sh" \
+    && ok "install_renew_hook installs the hook executable and unchanged" || no "hook not installed, or not executable"
+
   DRY=1; out=$(act false 2>&1) && [[ "$out" == *"would run: false"* ]] && ok "act logs under --dry-run" || no "act dry-run"
   DRY=0; (act false >/dev/null 2>&1); [[ $? -eq 1 ]] && ok "act stops on a failure" || no "act did not stop"
 ) | tee "$T/lib.out"
 grep -q '^FAIL' "$T/lib.out" && fail=1
+
+# 7b. The certbot deploy hook (platform#72, after W9). certonly has no installer, so nothing else
+# reloads nginx after a renewal. Run with stub systemctl/nginx that record their calls.
+HOOK="$ROOT/infra/gce/certbot-deploy-reload-nginx.sh"
+if [[ "$(body certs | grep -v -E '^\s*$' | sed -n 2p)" =~ ^[[:space:]]*install_renew_hook$ ]]; then
+  pass "both forms of certs install the hook, first thing"
+else bad "phase certs does not start with install_renew_hook"; fi
+hook_run() {  # <nginx active: 0|3> <nginx -t rc>; prints the calls, returns the hook's rc
+  local d="$T/stub$1$2" rc
+  mkdir -p "$d"
+  printf '#!/bin/sh\necho "systemctl $*" >> "%s/calls"\n[ "$1" = is-active ] && exit %s\nexit 0\n' "$d" "$1" > "$d/systemctl"
+  printf '#!/bin/sh\necho "nginx $*" >> "%s/calls"\nexit %s\n' "$d" "$2" > "$d/nginx"
+  chmod +x "$d/systemctl" "$d/nginx"
+  set +e; PATH="$d:$PATH" RENEWED_LINEAGE=/etc/letsencrypt/live/oracle.daatan.com sh "$HOOK" >/dev/null 2>&1; rc=$?; set -e
+  cat "$d/calls"; return $rc
+}
+set +e; calls=$(hook_run 0 0); rc=$?; set -e
+if [[ $rc -eq 0 && "$calls" == *"nginx -t -q"* && "$calls" == *"systemctl reload nginx"* ]]; then
+  pass "hook: nginx running -> config test, then reload"
+else bad "hook with nginx running: rc=$rc calls=$calls"; fi
+set +e; calls=$(hook_run 3 0); rc=$?; set -e
+if [[ $rc -eq 0 && "$calls" != *reload* && "$calls" != *"nginx -t"* ]]; then
+  pass "hook: nginx not running -> no reload, exit 0 (safe on a standby)"
+else bad "hook with nginx stopped: rc=$rc calls=$calls"; fi
+set +e; calls=$(hook_run 0 1); rc=$?; set -e
+if [[ $rc -ne 0 && "$calls" != *"systemctl reload"* ]]; then
+  pass "hook: a failed config test -> no reload, non-zero exit"
+else bad "hook with a bad config: rc=$rc calls=$calls"; fi
 
 # 8. Refusals that need no root: argument checks come first and exit 2.
 expect() {  # <rc> <what> <args...>

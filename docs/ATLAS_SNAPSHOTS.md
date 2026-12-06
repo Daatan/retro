@@ -89,14 +89,14 @@ No cross-account access. No access to any other S3 bucket in the account.
 
 ### 3. Seed the first snapshot (optional)
 
-The first backup will land on the next pipeline cycle. If you want to verify the path eagerly, run it once via SSM:
+The first backup will land on the next pipeline cycle. If you want to verify the path eagerly, run it once on the box. The live box is the GCE VM `oracul` since 2026-12-05, reached over IAP (it has no SSM; its S3 writes go through the bridge role, `docs/ORACLE_DEPLOY.md`):
 
 ```bash
-aws ssm send-command --region eu-central-1 \
-  --instance-ids i-00ac444b94c5ff9b2 \
-  --document-name AWS-RunShellScript \
-  --parameters 'commands=["sudo -u ubuntu bash /home/ubuntu/truthmachine/infra/snapshot_atlas.sh"]'
+gcloud compute ssh oracul --project daatan --zone europe-west3-a --tunnel-through-iap \
+  --command 'sudo -u ubuntu HOME=/home/ubuntu bash /home/ubuntu/truthmachine/infra/snapshot_atlas.sh'
 ```
+
+Before 2026-12-05 this ran over SSM on the EC2 box `i-00ac444b94c5ff9b2`, which is now fenced.
 
 Then verify:
 

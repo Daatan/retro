@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Runs ON EC2 — called by ``logs.sh settlement`` via SSM.
+"""Runs ON the Oracul box (the GCE VM ``oracul``) — called by ``logs.sh settlement`` over IAP.
 
 Pairs each ``event=settlement_semantic_gates`` shadow line (retro#691, PR #698)
 with the ``event=settlement_verifier`` verdict emitted on the same vote-set, and

@@ -65,8 +65,8 @@ jobs:
       - name: shellcheck ec2_run.sh
         run: shellcheck -S error infra/ec2_run.sh
 
-      - name: shellcheck logs.sh
-        run: shellcheck -S error infra/logs.sh
+      - name: shellcheck logs.sh / monitor.sh / oracul_remote.sh
+        run: shellcheck -S error infra/logs.sh infra/monitor.sh infra/oracul_remote.sh
 
       - name: Run ec2_run.sh guard regression tests
         run: bash infra/tests/test_ec2_run_guards.sh

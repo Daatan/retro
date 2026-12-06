@@ -1,6 +1,6 @@
-Check the status of the Factum Atlas pipeline running on the EC2 server (truthmachine-pipeline, i-00ac444b94c5ff9b2, eu-central-1).
+Check the status of the Factum Atlas pipeline running on the Oracul GCE VM (`oracul`, project `daatan`, zone `europe-west3-a`). It has been the live box since the step-3 cutover, 2026-12-05 (Daatan/platform#72). The old EC2 box `i-00ac444b94c5ff9b2` is fenced, and its services are stopped: don't query it.
 
-Connect via AWS SSM (no SSH key on this instance) and run this single command block:
+Connect over IAP: `gcloud compute ssh oracul --project daatan --zone europe-west3-a --tunnel-through-iap`, with OS Login. The VM has no SSM. Then run this single command block:
 
 ```bash
 python3 - <<'PY'
@@ -89,7 +89,7 @@ Report back in this format:
 - **Since last /progress:** +X done | +Y no_pred | +Z failed
 - **Last log lines:** (last 5 lines)
 
-Loop liveness without SSM: `curl -s https://oracle.daatan.com/health | jq .batch_loop` shows the
+Loop liveness without a shell on the box: `curl -s https://oracle.daatan.com/health | jq .batch_loop` shows the
 heartbeat written at the end of every cycle (retro#996). Use `last_cycle_ok_at` to tell a dead
 loop from an idle one; an idle loop with a drained queue makes no atlas commits. A `failed`
 count that stays flat between calls may be cells parked after 3 failed passes (retro#959), not

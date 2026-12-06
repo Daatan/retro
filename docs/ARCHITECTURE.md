@@ -455,6 +455,17 @@ weighted_brier  = brier × weight
 ## Deployment
 
 ### Infrastructure
+
+> **The live box has been the GCE VM `oracul` since 2026-12-05** (step-3 cutover, Daatan/platform#72).
+> - **Machine:** `e2-small` (2 GiB RAM), 30 GB disk, project `daatan`, zone `europe-west3-a`, static
+>   IP `34.107.45.59`. Defined in Daatan/platform `gcp/compute.tf`.
+> - **Access:** IAP with OS Login: `gcloud compute ssh oracul --project daatan --zone europe-west3-a
+>   --tunnel-through-iap`. There is no SSM and no open SSH port.
+> - **Snapshots:** daily (`daatan-daily-snapshot`), 7 kept.
+> - **Deploys:** `deploy-oracle-gce.yml` ([ORACLE_DEPLOY.md](./ORACLE_DEPLOY.md)).
+>
+> The EC2 box described below is fenced: its services are stopped, and it is kept only for a rollback.
+
 - **EC2**: `t4g.small` (2 GiB RAM), Ubuntu, `eu-central-1` (Frankfurt)
 - **Access**: AWS SSM Session Manager (no SSH key — instance has no key pair)
 - **Instance name**: `truthmachine-pipeline` (`i-00ac444b94c5ff9b2`)

@@ -54,6 +54,16 @@ installed`, `… is installed but not committed`, then a count. File names only,
 deploy log is the public Actions log. It is a warning, never a sync, and it is expected while a
 drop-in is parked on purpose or not applied yet (see the table's notes).
 
+On the GCE VM every deploy prints three expected warnings (first seen at W8, 2026-12-06):
+- `zz-gce-adc.conf is installed but not committed`. It is committed, but in
+  `infra/gce/oracle-api.service.d/`, which the check does not read.
+- `jev-shadow-enabled.conf is committed but not installed`. It was not installed on the EC2 box
+  either, so the VM matches.
+- `relevance-cache.conf is committed but not installed`. retro#1099 is applied by hand after the
+  cutover.
+
+Any other warning on the VM is real drift.
+
 Rollback: delete the file on the host, daemon-reload, restart. What is actually running is the
 `event=stage_modes` line each worker logs at startup (`docs/ORACLE_VARIABLES.md`, retro#866).
 `/relevance`'s model and Flex tier are not stages, so they are not on that line: they are in the
@@ -200,10 +210,13 @@ service environment would therefore send the TypeSafe key to whichever provider 
 
 ## GCE standby (Daatan/platform#72)
 
-The Oracul is moving to the GCE VM `oracul` (project `daatan`, zone `europe-west3-a`) as part of the
-AWS exit (Daatan/platform#68). Until the cutover, the EC2 box is the only live one. `oracle.` and
-`bayes.daatan.com` point at it, and only it runs the batch loop, the sidecar timers and the
-oracle-series cron.
+Since the step-3 cutover on 2026-12-05 (AWS exit, Daatan/platform#68), the Oracul runs on the GCE
+VM `oracul` (project `daatan`, zone `europe-west3-a`). `oracle.` and `bayes.daatan.com` point at it,
+and only it runs the batch loop, the sidecar timers and the oracle-series cron. Merges deploy it
+(`deploy-oracle-gce.yml`). The EC2 box is fenced and kept only for a rollback.
+
+The rest of this section describes how the VM was brought up as a standby. The "Until the cutover"
+rules apply again to any new standby, such as a rebuilt VM.
 
 `infra/gce_bootstrap.sh` makes the VM a standby for the API only. It does five things:
 
@@ -267,11 +280,20 @@ prints what it would do and changes nothing.
 |---|---|
 | `check` | Read-only. Reports what the window still needs: certs, push access for the batch tree, the bridge identity, and how fresh the S3 snapshots are. |
 | `certs` | Gets Let's Encrypt certs for `oracle.` and `bayes.` by DNS-01 through Route 53, so they exist before the names point at the VM. The bridge role may write only those two `_acme-challenge` TXT records. Done 2026-12-05; they expire 2027-03-05. |
-| `certs --webroot` | Run after the DNS flip. Switches renewal to HTTP-01 through nginx's `/var/www/certbot`, which needs no DNS provider and no cloud credential, so the certs no longer depend on Route 53 or the bridge. Refuses while a name does not resolve to the VM. |
+| `certs --webroot` | Run after the DNS flip. Switches renewal to HTTP-01 through nginx's `/var/www/certbot`, which needs no DNS provider and no cloud credential, so the certs no longer depend on Route 53 or the bridge. Refuses while a name does not resolve to the VM. Done 2026-12-06 (W9); `certbot renew --dry-run` passes for both certs. **No deploy hook reloads nginx after a renewal** (see below). |
 | `web` | Installs the committed nginx vhosts from the API checkout and starts nginx. Safe before the window, because nothing points at the VM yet. |
 | `restore --after <UTC>` | Resets the batch tree's tracked files to `origin/main`. Moves the VM's rehearsal state to `/home/ubuntu/cutover-aside-<ts>/` (nothing is deleted). Restores atlas/vault2, the state archive and `cutover/extra.tgz`, then checks the result. Refuses on a live box, while the API runs, and unless all three objects are newer than `<UTC>`. |
 | `activate --yes-cut-over` | Creates `/etc/oracul/active` and starts `oracle-api`. Checks `/health`, the process environment and the functional probe. |
 | `batch` | Refuses without the marker, without push access and without the bridge's snapshot writes (`bridge_cutover.oracul`). Resets the batch tree, syncs its venv, and installs `truthmachine.service` with the committed drop-ins plus `infra/gce/truthmachine.service.d/zz-gce-adc.conf`. Then starts it, the sidecar timers and the oracle-series cron. |
+
+**Cert renewal on the VM.** `certbot.timer` renews by HTTP-01 through `/var/www/certbot`, and
+`/etc/letsencrypt/renewal-hooks/` is empty. The certs came from `certbot certonly`, which has no
+installer, so nothing reloads nginx after a renewal. The EC2 box's came from `certbot --nginx`,
+whose installer did reload it. The certs expire on 2027-03-05, and the timer renews them about 30
+days earlier, around 2027-02-03. nginx keeps serving the old cert until it is reloaded. Until a
+deploy hook exists (`systemctl reload nginx`), reload nginx on the VM by hand after the renewal:
+`sudo systemctl reload nginx`. To check which cert is being served, run
+`openssl s_client -connect oracle.daatan.com:443 -servername oracle.daatan.com </dev/null | openssl x509 -noout -enddate`.
 
 `cutover/extra.tgz` is a one-off upload from the EC2 box in the window. It holds `data/raw_ingest`,
 the downloaded articles. That folder is too big for the per-cycle state snapshot, and without it
@@ -309,6 +331,15 @@ is **active**, and the checks run with their state in `/var/lib/daatan-{jev,rele
 - **Drill:** `break_log` points both checks at a missing log; the run must go red.
 - **Secrets:** it needs the repository secrets `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CLEAN_CHAT_ID`.
   Once the VM is active, every run fails red while either is missing.
+  - Both were set on 2026-12-06, with the same values daatan uses. The source is GCP Secret Manager
+    `daatan-env-prod`.
+  - A `test_message=recovered` run that day delivered both messages. The notify steps use
+    `curl -sf`, so a bad token or a wrong chat id turns the step red.
+  - To rotate the token, change it in each place it lives: the daatan bundle, daatan's Actions
+    secrets and this repository's.
+- **When the VM is down:** the IAP session fails and the run goes red (`IAP session to oracul
+  failed`). It sends **no** Telegram message, so a dead VM shows only as red runs.
+  Daatan/daatan#2468 adds a 5-minute `/health` page from daatan's `watchdog.yml`.
 - **Tests:** `infra/tests/test_oracle_watchdog.py`.
 
 ## Deploy flow

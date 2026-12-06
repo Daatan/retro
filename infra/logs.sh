@@ -10,39 +10,17 @@
 #   bash infra/logs.sh settlement [YYYY-MM-DD]
 #                                   — settlement shadow-gate vs verifier report
 #                                     (reads the ORACLE log, not the pipeline one)
+#
+# Reads the live Oracul, the GCE VM `oracul`, over IAP (infra/oracul_remote.sh). Needs gcloud
+# logged in with OS Login access to the VM.
 
-INSTANCE="i-00ac444b94c5ff9b2"
-REGION="eu-central-1"
+# shellcheck source=infra/oracul_remote.sh
+source "$(dirname "$0")/oracul_remote.sh"
+
 LOG="/home/ubuntu/truthmachine/pipeline_log.txt"
 # The Oracle API logs somewhere else entirely, and journald has neither
 # (repo CLAUDE.md). Settlement events are only ever in this one.
 ORACLE_LOG="/home/ubuntu/truthmachine/oracle_log.txt"
-
-run_remote() {
-  local CMD_ID
-  CMD_ID=$(aws ssm send-command \
-    --region "$REGION" \
-    --instance-ids "$INSTANCE" \
-    --document-name "AWS-RunShellScript" \
-    --parameters "commands=[\"$1\"]" \
-    --query "Command.CommandId" --output text 2>/dev/null)
-  # Poll rather than sleep a fixed 6s: a tail returns instantly, but a scan of
-  # the 350MB oracle log does not, and a fixed wait silently returns a partial
-  # answer that reads like a complete one.
-  local STATUS
-  for _ in $(seq 1 40); do
-    STATUS=$(aws ssm get-command-invocation \
-      --region "$REGION" --command-id "$CMD_ID" --instance-id "$INSTANCE" \
-      --query "Status" --output text 2>/dev/null)
-    case "$STATUS" in Success|Failed|Cancelled|TimedOut) break ;; esac
-    sleep 3
-  done
-  aws ssm get-command-invocation \
-    --region "$REGION" \
-    --command-id "$CMD_ID" \
-    --instance-id "$INSTANCE" \
-    --query "StandardOutputContent" --output text 2>/dev/null
-}
 
 MODE="${1:-tail}"
 ARG="${2:-30}"
@@ -69,7 +47,7 @@ case "$MODE" in
     SINCE="${2:-$(date -u -d '7 days ago' +%F 2>/dev/null || date -u -v-7d +%F)}"
     echo "=== Settlement shadow-gate report (since $SINCE) ==="
     # The script ships in both checkouts — the batch tree self-syncs from main,
-    # the API tree is rewritten by deploy-oracle.yml. Prefer whichever is there.
+    # the API tree is rewritten by deploy-oracle-gce.yml. Prefer whichever is there.
     run_remote "for D in /home/ubuntu/truthmachine /home/ubuntu/oracle-api; do \
       if [ -f \$D/infra/settlement_report.py ]; then \
         python3 \$D/infra/settlement_report.py --log $ORACLE_LOG --since $SINCE; exit 0; fi; \

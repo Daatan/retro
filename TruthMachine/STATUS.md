@@ -29,8 +29,8 @@ Snapshot as of last update:
 
 | Metric | Value |
 |--------|-------|
-| EC2 instance | `i-00ac444b94c5ff9b2` (eu-central-1) |
-| Instance type | t4g.small (ARM64, Ubuntu 24.04) |
+| Host | GCE VM `oracul` (project `daatan`, `europe-west3-a`) since 2026-12-05 (Daatan/platform#72); the EC2 box `i-00ac444b94c5ff9b2` is fenced, kept for a rollback |
+| Machine type | e2-small (x86, 2 GB; the EC2 box was a t4g.small, ARM64) |
 | Batch pipeline service | `truthmachine.service` — **running** |
 | Oracle API service | `oracle-api.service` — **running** (auto-deploys on merge to main via `.github/workflows/deploy-oracle-gce.yml`, on the GCE VM `oracul`) |
 
@@ -44,7 +44,7 @@ The pipeline loop (`infra/ec2_run.sh`) runs continuously: it sleeps 300s between
 | Test console | ✅ Live at [daatan.github.io/retro/oracle-test.html](https://daatan.github.io/retro/oracle-test.html) |
 | Pipeline wired (web_search → gatekeeper → extractor → aggregate) | ✅ Complete |
 | Leaderboard credibility weighting (TrueSkill) | ✅ Complete |
-| EC2 deployment (`oracle-api.service`) | ✅ Running |
+| Deployment (`oracle-api.service`) | ✅ Running on the GCE VM `oracul` (EC2 until 2026-12-05) |
 | DNS + TLS (`oracle.daatan.com`) | ✅ Live |
 | nginx vhost (`infra/nginx/oracle.conf`) | ✅ Deployed |
 | `/health` endpoint with version | ✅ Live (`0.1.0`) |
@@ -210,22 +210,25 @@ _Models corrected 2026-10-21; the rest of this snapshot is as of its date._
 ## Monitoring
 
 ```bash
-# Quick status via SSM
-bash /home/mark/projects/retro/infra/monitor.sh
+# Quick status of the GCE VM `oracul`, over IAP (infra/oracul_remote.sh)
+bash infra/monitor.sh
 
 # Live log tail
-aws ssm send-command --region eu-central-1 \
-  --instance-ids i-00ac444b94c5ff9b2 \
-  --document-name AWS-RunShellScript \
-  --parameters 'commands=["tail -30 ~/truthmachine/pipeline_log.txt"]'
+bash infra/logs.sh tail 30
 
-# Git log (EC2 commits progress here)
+# Git log (the batch loop commits progress here)
 cd /home/mark/projects/retro && git fetch && git log --oneline -10
 ```
 
 ---
 
 ## Instance Details
+
+> **The live host is the GCE VM `oracul`** since 2026-12-05: project `daatan`, zone
+> `europe-west3-a`, static IP `34.107.45.59`, same workdir, services and log paths as below. Reach it
+> with `gcloud compute ssh oracul --project daatan --zone europe-west3-a --tunnel-through-iap`; it has no SSM. Its identity and
+> secrets are in `docs/ORACLE_DEPLOY.md`. The table below is the **fenced EC2 box**, kept only for a
+> rollback.
 
 | Field | Value |
 |-------|-------|

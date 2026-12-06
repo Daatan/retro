@@ -1,5 +1,5 @@
 #!/bin/bash
-# Runs ON EC2 — called by monitor.sh via SSM.
+# Runs ON the Oracul box (the GCE VM `oracul`) — called by monitor.sh over IAP.
 # Outputs structured stats without complex quoting.
 
 WORKDIR="/home/ubuntu/truthmachine"

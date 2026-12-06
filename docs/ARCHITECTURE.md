@@ -105,11 +105,12 @@ retro/
 │   │                            # reload isn't healthy, then a canned POST /relevance probe that rolls
 │   │                            # back only if every attempt fails (retro#1115; docs/ORACLE_DEPLOY.md).
 │   │                            # Fails red on failure.
-│   ├── monitor.sh               # Local monitoring script (polls EC2 via SSM)
-│   ├── logs.sh                  # Tail EC2 pipeline logs via SSM
-│   ├── settlement_report.py     # Runs ON EC2: settlement shadow gates vs verifier
+│   ├── monitor.sh               # Local monitoring script (the GCE VM `oracul`, over IAP)
+│   ├── logs.sh                  # Tail the Oracul's pipeline/oracle logs over IAP
+│   ├── oracul_remote.sh         # Sourced by both: run one command on the VM as ubuntu
+│   ├── settlement_report.py     # Runs ON the Oracul box: settlement shadow gates vs verifier
 │   ├── check_keys.sh            # Verify every secret web_search.py reads resolves (SSM /retro/prod/secrets/*) + Bedrock access
-│   ├── remote_stats.sh          # Fetch pipeline progress stats from EC2
+│   ├── remote_stats.sh          # Runs ON the Oracul box: pipeline progress stats for monitor.sh
 │   ├── oracle-api.service       # systemd unit for the Oracle API (gunicorn + uvicorn workers)
 │   ├── truthmachine.service     # systemd unit for the pipeline batch process
 │   ├── oracle-api.service.d/    # systemd drop-ins (Environment= flag overrides), hand-synced — see docs/ORACLE_DEPLOY.md
@@ -588,7 +589,8 @@ refused sync. The check also runs once at startup, before `.env` is sourced.
 
 ### Monitor from Local Machine
 ```bash
-bash infra/monitor.sh
+bash infra/monitor.sh        # the GCE VM `oracul`, over IAP (needs gcloud + OS Login)
+bash infra/logs.sh tail 50
 ```
 
 ### Stop / Restart
@@ -596,7 +598,7 @@ The loop runs under systemd with `Restart=always` (30 s), so a bare `kill` of `e
 comes back on its own, and a hand-started `nohup` copy would run beside the service's.
 
 ```bash
-# On EC2 (via SSM):
+# On the GCE VM `oracul` (over IAP: gcloud compute ssh oracul --project daatan --zone europe-west3-a --tunnel-through-iap):
 sudo systemctl stop truthmachine
 
 # Restart:

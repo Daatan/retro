@@ -8,7 +8,9 @@
 #   check                     read-only: what the window still needs (certs, push access, snapshots)
 #   certs                     Let's Encrypt certs for oracle. and bayes. by DNS-01 through Route 53, so
 #                             they exist before the names point here. The bridge role may only
-#                             UPSERT/DELETE the two _acme-challenge TXT records.
+#                             UPSERT/DELETE the two _acme-challenge TXT records. Both forms of the
+#                             phase also install the certbot deploy hook that reloads nginx after a
+#                             renewal (infra/gce/certbot-deploy-reload-nginx.sh).
 #   certs --webroot           after the DNS flip: switches renewal to HTTP-01 through nginx's
 #                             /var/www/certbot, which needs no DNS provider and no cloud credential.
 #                             Refuses while a name does not resolve to this VM.
@@ -53,6 +55,7 @@ BUCKET="${ATLAS_SNAPSHOT_BUCKET:-truthmachine-atlas-snapshots-272007598366}"
 REGION=eu-central-1
 HOSTS=(oracle.daatan.com bayes.daatan.com)
 WEBROOT=/var/www/certbot
+RENEW_HOOK=/etc/letsencrypt/renewal-hooks/deploy/reload-nginx.sh
 EXTRA_KEY=cutover/extra.tgz
 EXTRA_DIRS=(raw_ingest v2_playground_jobs)
 SKIP_EXTRA=0
@@ -163,6 +166,8 @@ phase_check() {
       log "cert $h: $(openssl x509 -enddate -noout -in "/etc/letsencrypt/live/$h/fullchain.pem")"
     else missing+=("cert for $h (phase certs)"); fi
   done
+  if [[ -x $RENEW_HOOK ]]; then log "certbot deploy hook: $RENEW_HOOK"
+  else missing+=("certbot deploy hook $RENEW_HOOK (phase certs)"); fi
   [[ -s $TM/.env ]] || missing+=("$TM/.env (gce_bootstrap.sh)")
   if push_ok; then log "batch tree can push to origin/main"
   else missing+=("push access for $TM (the batch tree's credential, set up by hand)"); fi
@@ -184,9 +189,18 @@ vm_ip() {
     http://metadata.google.internal/computeMetadata/v1/instance/network-interfaces/0/access-configs/0/external-ip
 }
 
+# certonly has no installer, so without this hook nothing reloads nginx after certbot.timer renews a
+# cert, and nginx keeps serving the old one until it expires. The hook does nothing while nginx is
+# not running, so it is safe on a standby before the web phase.
+install_renew_hook() {
+  act install -D -m 755 "$API_DIR/infra/gce/certbot-deploy-reload-nginx.sh" "$RENEW_HOOK"
+  log "certbot deploy hook in place: $RENEW_HOOK reloads nginx after each renewal"
+}
+
 # No contact address, like the EC2 box's ACME account (Let's Encrypt sends no expiry mail anyway).
 phase_certs() {
   local h ip got
+  install_renew_hook
   if [[ $WEBROOT_RENEWAL -eq 0 ]]; then
     for h in "${HOSTS[@]}"; do
       act certbot certonly --dns-route53 --non-interactive --agree-tos --register-unsafely-without-email \

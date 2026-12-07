@@ -48,8 +48,8 @@ Later additions to the same path:
   inside the cache TTL to read the write, so the extractor prepends `PROMPT_PREFIX` to the
   prompt uncached (`cached_prefix=None`). The prefix is still sent — from 2026-08-21 to
   09-26 it was dropped entirely on these calls, which retro#876 fixed. Multi-article
-  `/forecast` requests share a `CacheWriteCoordinator`: the first call writes the cache,
-  the rest wait for it and then read it.
+  `/forecast` requests shared a `CacheWriteCoordinator`: the first call wrote the cache,
+  the rest waited for it and then read it. **Off since retro#1178** (see below).
 - **Single-article requests cache again (retro#894, 2026-10-03).** The "nobody reads the
   write" premise above is about one request; the prefix (~22.8k tokens: instructor's schema
   system message + `PROMPT_PREFIX`) is identical across *every* extractor call system-wide,
@@ -58,6 +58,16 @@ Later additions to the same path:
   hit rate ~58% vs a 21.7% break-even → ~$1.2/day; worst case (no reads) −$0.73/day.
   `extractor_cache_single_article` (`EXTRACTOR_CACHE_SINGLE_ARTICLE`, default `true`) sends
   the cache block on 1-article calls; `false` restores the uncached-prefix behaviour above.
+- **No cache-write coordinator (retro#1178, 2026-12-07).** The coordinator's wait counted
+  against each article's 35 s `per_article_timeout_seconds`, so a waiting article paid two
+  Haiku 5.5 extractions (~13 s each) inside one budget. On 12-05..12-07, 8.5% of articles in
+  multi-article requests timed out, against none in single-article ones, and daatan records
+  those as terminal `oracle_omitted`. The write it saved is rarely needed: 92.9% of
+  single-article calls, which never coordinate, already read the cache left by the previous
+  call, and only ~6% of multi-article requests start more than 5 min after one. On those, each
+  of the N−1 later calls writes the prefix instead of reading it: cents a day.
+  `extractor_cache_coordinator` (`EXTRACTOR_CACHE_COORDINATOR`, `api/`, default `false`) puts
+  the retro#564 wait back.
   The instructions are sent either way. Check: daatan `oracle_call_logs.cacheReadTokens` for
   `source='news-indexer'` 48 h after deploy — revert if fewer than ~20% of pushes show a read.
 - **Extraction memo (retro#895).** A separate, coarser lever: an extractor call whose whole

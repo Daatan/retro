@@ -30,6 +30,7 @@
 "extraction_memo_enabled",
 "extraction_memo_path",
 "extraction_memo_ttl_hours",
+"extractor_cache_coordinator",
 "extractor_shadow_model",
 "extractor_shadow_timeout_seconds",
 "forecast_relevance_bar",

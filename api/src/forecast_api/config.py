@@ -150,6 +150,16 @@ class ApiSettings(BaseSettings):
     # (2 x 35s) still fit inside the 90s outer budget.
     per_article_timeout_seconds: int = 35
 
+    # retro#1178: the retro#564 cache-write coordinator made every extractor call in a
+    # multi-article /forecast wait for the first one to finish, and that wait counted against
+    # the per-article ceiling above. A waiting article paid two extractions (~13 s each on Haiku
+    # 5.5 with thinking) inside one 35 s budget: 8.5% of articles in multi-article requests
+    # timed out (12-05..12-07), and daatan stamps those terminal `oracle_omitted`. The write it
+    # saved is rarely needed: the cached prefix is shared by every extractor call system-wide,
+    # and 92.9% of single-article calls, which never coordinate, already read the cache. Off =
+    # every article's extraction starts at once. On restores the retro#564 wait (rollback).
+    extractor_cache_coordinator: bool = False
+
     # Cap article body fed to LLMs (both the gatekeeper relevance screen and the
     # extractor). The thesis is usually in the lead, but the relevance signal can
     # sit deeper, so we keep a generous window before latency/$$ diminish returns.

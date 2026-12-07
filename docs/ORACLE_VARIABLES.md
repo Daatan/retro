@@ -3417,6 +3417,17 @@ thinking block. Rollback to 4.5 is one line in `extractor-model.conf` (see its h
 config default; thinking is ignored for 4.5. The CloudWatch extractor alarms
 (`terraform/monitoring.tf`) are keyed on `extractor_model_id`, which still names 4.5 (retro#1008).
 
+## 2026-12-07 — no extractor cache-write coordinator (retro#1178)
+
+The retro#564 coordinator made every extractor call in a multi-article `/forecast` wait for the
+first one to finish, and the wait counted against that article's `per_article_timeout_seconds`.
+A waiting article timed out about 8.5% of the time, and daatan stamps those `oracle_omitted`.
+Off by default now; the variable is the rollback.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `extractor_cache_coordinator` (`EXTRACTOR_CACHE_COORDINATOR`, `api/src/forecast_api/config.py`) | `false` | `true` restores the retro#564 behaviour: in a multi-article request the first extractor call writes the prompt cache while the others wait, inside their own per-article timeouts. `false`: every article's extraction starts at once and usually reads the cache the previous request left. No effect on single-article requests. Rollback is this env var in an oracle-api drop-in plus a restart. |
+
 ## 2026-12-03 — Claude on Vertex AI, by config only (Daatan/platform#69)
 
 Part of the move off AWS. Any Claude role can run on Vertex AI instead of Bedrock by changing its

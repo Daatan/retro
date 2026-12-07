@@ -1481,6 +1481,21 @@ class ArticleOutcome(NamedTuple):
     claim_scope: str | None
 
 
+def _cache_coordinator_for(n_articles: int) -> CacheWriteCoordinator | None:
+    """The retro#564 cache-write coordinator for one request, or None (the default).
+
+    With one, the first extractor call writes the prompt cache and every other call in the
+    request waits for it to finish before starting, inside its own per-article timeout. Off
+    since retro#1178 (``extractor_cache_coordinator``): the prefix is usually already warm from
+    the previous call, and the wait timed out articles. A single-article request has nothing to
+    coordinate either way; whether its call carries the cache block is
+    ``extractor_cache_single_article`` (retro#894, tm/config.py).
+    """
+    if n_articles < 2 or not grouped(settings).extraction.extractor_cache_coordinator:
+        return None
+    return CacheWriteCoordinator()
+
+
 async def _process_article_bounded(
     result: SearchResult,
     question: str,
@@ -2726,12 +2741,7 @@ async def _run_forecast_inner(
     timings: list[dict] = []
     article_debugs: list[ArticleDebug] = []
     is_single_article = len(search_results) == 1
-    # retro#564: coordinator gates only the FIRST extractor call so it writes the cache;
-    # every other call in the batch waits for that one write, then proceeds concurrently,
-    # reading from the now-warm cache (no further serialization). A single-article request
-    # makes only one call, so there is nothing to coordinate; whether that call carries the
-    # cache block is settings.extractor_cache_single_article (retro#894, tm/config.py).
-    cache_coordinator = None if is_single_article else CacheWriteCoordinator()
+    cache_coordinator = _cache_coordinator_for(len(search_results))
     outcomes = await asyncio.gather(
         *[
             _process_article_bounded(

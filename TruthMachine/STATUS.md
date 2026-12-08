@@ -8,7 +8,7 @@ _Last updated: 2026-08-08. The "Current State" snapshot below ages fast — cros
 
 TruthMachine is a retroactive media prediction pipeline. It:
 1. **Ingests** news articles from 27 Israeli/international sources via GNews API (see `docs/ARCHITECTURE.md` "Ingest Sources" for the current list)
-2. **Extracts** forward-looking predictions from each article using AWS Bedrock (LLM)
+2. **Extracts** forward-looking predictions from each article with an LLM (Claude Haiku 5.5 on Vertex AI since 2026-12-03; AWS Bedrock before)
 3. **Aggregates** predictions into a cell signal per (event × source) pair
 4. **Renders** the Factum Atlas — an HTML matrix of prediction signals
 5. **Publishes** the atlas to GitHub (`factum_atlas.html` on `main`)
@@ -48,7 +48,7 @@ The pipeline loop (`infra/ec2_run.sh`) runs continuously: it sleeps 300s between
 | DNS + TLS (`oracle.daatan.com`) | ✅ Live |
 | nginx vhost (`infra/nginx/oracle.conf`) | ✅ Deployed |
 | `/health` endpoint with version | ✅ Live (`0.1.0`) |
-| daatan secrets (`ORACLE_URL` + `ORACLE_API_KEY`) | ✅ In AWS Secrets Manager (`daatan-env-{prod,staging}`) |
+| daatan secrets (`ORACLE_URL` + `ORACLE_API_KEY`) | ✅ In Google Secret Manager, project `daatan` (`daatan-env-{prod,staging}`); in AWS Secrets Manager before daatan moved to Google Cloud |
 | daatan integration (`oracle.ts` wired into context + express guess routes) | ✅ Live in daatan v1.9.0 |
 | Search provider expansion (BrightData + Nimbleway + ScrapingBee) | ✅ Live (2026-04-28) — 6 paid providers + DDG; ScrapingBee removed 2026-09-22 (#843), never served a search |
 | Secrets Manager read permission (`daatan-secrets-read` on `truthmachine-ec2-role`) | ✅ Applied |
@@ -85,10 +85,10 @@ ec2_run.sh (systemd loop)
 ```
 
 **Models:**
-_Models corrected 2026-10-21; the rest of this snapshot is as of its date._
-- Gatekeeper: `bedrock/us.amazon.nova-micro-v1:0`
-- Extractor: `bedrock/us.anthropic.claude-haiku-5-5`, adaptive thinking. Since retro#921; it was Haiku 4.5 from retro#778 and Nova Lite before that.
-- Article aggregator: `bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0` (`aggregator_model`, retro#911)
+_Models corrected 2026-12-08 (Daatan/platform#69: the batch lane's drop-ins under `infra/truthmachine.service.d/`); the rest of this snapshot is as of its date._
+- Gatekeeper: `vertex_ai/gemini-3.5-flash-lite` since 2026-12-04 (`gatekeeper-vertex-batch.conf`). The code default, `bedrock/us.amazon.nova-micro-v1:0`, is what `/forecast`'s live gate still runs.
+- Extractor: `vertex_ai/claude-haiku-5-5@default` since 2026-12-03 (`vertex-claude-batch.conf`; code default `bedrock/us.anthropic.claude-haiku-5-5`), adaptive thinking. Haiku 5.5 since retro#921; it was Haiku 4.5 from retro#778 and Nova Lite before that.
+- Article aggregator: `vertex_ai/claude-haiku-4-5@20251001` since 2026-12-03 (`vertex-claude-batch.conf`; code default `bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0`; `aggregator_model`, retro#911)
 
 ---
 

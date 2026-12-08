@@ -72,7 +72,7 @@ Daatan's goal is to create a definitive reliability layer for the information ec
 
 ## Appendix A: LLM & NLP Pipeline
 
-**Hybrid architecture:** High-volume filtering uses fast models (AWS Bedrock Nova Micro); nuanced forensic elicitation uses Claude Haiku 5.5 with adaptive thinking for both the batch pipeline and the live Oracul API (since 2026-10-19, retro#921; Haiku 4.5 before). The two lanes were converged on 2026-09-08 (retro#778). Batch previously ran the cheaper Nova Lite, until measured call volume showed the cost gap between the two lanes was negligible. Heavy models are called only when necessary.
+**Hybrid architecture:** High-volume filtering uses fast models: Gemini 3.5 Flash-Lite on Vertex AI for the batch gatekeeper and `/relevance`, and Nova Micro on AWS Bedrock for the live `/forecast` gate. Nuanced forensic elicitation uses Claude Haiku 5.5 with adaptive thinking for both the batch pipeline and the live Oracul API (since 2026-10-19, retro#921; Haiku 4.5 before), on Vertex AI since 2026-12-03 (Daatan/platform#69). The two lanes were converged on 2026-09-08 (retro#778). Batch previously ran the cheaper Nova Lite, until measured call volume showed the cost gap between the two lanes was negligible. Heavy models are called only when necessary.
 
 **Multilingual elicitation:** The pipeline natively processes Hebrew and English, capturing signals in Israeli media before they surface in international coverage.
 
@@ -90,14 +90,14 @@ Daatan's goal is to create a definitive reliability layer for the information ec
 
 ## Appendix C: Infrastructure
 
-**Compute:** AWS EC2 t4g.small (Graviton, ARM), `eu-central-1` (Frankfurt). Access via AWS SSM only (the instance has no SSH key pair).
+**Compute:** Google Cloud VM `oracul` (e2-small, project `daatan`, `europe-west3-a`) since 2026-12-05 (Daatan/platform#72), reached over IAP with OS Login. Before that an AWS EC2 t4g.small (Graviton, ARM) in `eu-central-1` (Frankfurt), reached via AWS SSM only. That box is fenced and kept only for a rollback.
 
 **Storage (MVP):** Filesystem JSON — one file per event/source pair (~900 atlas entries). Migrates to PostgreSQL + pgvector as data volume and API demand grows.
 
 **Orchestration:** `truthmachine.service` (batch pipeline loop) + `oracle-api.service` (FastAPI forecast API at `oracle.daatan.com`).
 
-**LLM:** AWS Bedrock.
-- Nova Micro is the gatekeeper.
+**LLM:** moving off AWS Bedrock (Daatan/platform#69). Every Claude role runs on Vertex AI since 2026-12-03.
+- The gatekeeper: Gemini 3.5 Flash-Lite on Vertex AI for the batch pipeline (since 2026-12-04) and `/relevance`. The live `/forecast` gate is still Nova Micro on Bedrock.
 - Claude Haiku 5.5 with adaptive thinking is the extractor. It has been the shared default for the batch pipeline and the live Oracul API since retro#921 (2026-10-19). Before that it was Haiku 4.5, shared since 2026-09-08.
 - The batch aggregator and the API's judge stages stay on Haiku 4.5 through their own settings (retro#911).
 - See `docs/PROMPT_CACHING.md` and `docs/EXTRACTOR_MODEL_SURVEY.md`. The live Oracul API additionally calls Jev (TypeSafe System One, not Bedrock) for shadow/gate/`evidence_class` stages — see `CLAUDE.md`.

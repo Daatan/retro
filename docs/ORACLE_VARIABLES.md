@@ -3415,7 +3415,9 @@ made Nova Lite worse (retro#683 v9b/v9c).
 Haiku 5.x model it sends `thinking: disabled`, so a small `max_tokens` is not eaten by a
 thinking block. Rollback to 4.5 is one line in `extractor-model.conf` (see its header) plus the
 config default; thinking is ignored for 4.5. The CloudWatch extractor alarms
-(`terraform/monitoring.tf`) are keyed on `extractor_model_id`, which still names 4.5 (retro#1008).
+(`terraform/monitoring.tf`) are keyed on `extractor_model_id`, which names Haiku 5.5 since retro#1010
+(applied 2026-10-21, retro#1008). Since 2026-12-03 the live extractor is set by
+`vertex-claude-extractor.conf`, which wins over `extractor-model.conf` (see the 2026-12-03 entry below).
 
 ## 2026-12-07 — no extractor cache-write coordinator (retro#1178)
 
@@ -3448,10 +3450,13 @@ carry a thinking block. Prompt caching needed one change: `llm.py`'s cache allow
 `vertex_ai/claude-` (`docs/PROMPT_CACHING.md`). `api/tests/test_model_request_goldens.py` pins the
 three Vertex ids' requests next to their Bedrock twins.
 
-**Caches keyed on the model id re-fill once per switched role:** the extraction memo, the
-response cache, the subject-card and event-decomposition stores and the settlement verdict store.
-The last one matters: switching the judge re-decides every cached settlement verdict on that
-forecast's next recompute (see the judge drop-in's header).
+**Caches keyed on the model id re-fill once per switched role:** the extraction memo and the
+response cache. The three judge-keyed stores (subject card, event decomposition, settlement
+verdict) would too, and the last one matters: without an alias, switching the judge would
+re-decide every cached settlement verdict on that forecast's next recompute. So
+`api/src/forecast_api/cache_model_id.py` maps the Vertex id of Haiku 4.5 to the Bedrock one in
+those three stores' keys, and the judge switch (applied 2026-12-03 23:46 UTC) keeps their cached
+entries instead of re-deciding them (`docs/ORACLE_DEPLOY.md`; the judge drop-in's header).
 
 **Alarms:** the CloudWatch extractor alarms (`terraform/monitoring.tf`) read `AWS/Bedrock`
 metrics, so they see no traffic once the extractor runs on Vertex AI.

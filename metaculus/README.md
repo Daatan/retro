@@ -130,8 +130,9 @@ so **the schedule can be installed before the credentials exist** (retro#725):
 until that file is placed, each activation is skipped cleanly rather than
 failing every 20 minutes. That file holds `METACULUS_API_KEY`, `ORACLE_API_KEY`
 (the named capped relay key, never the primary) and `METACULUS_TOURNAMENT`. The
-box role can read `metaculus/*` in Secrets Manager (`infra/iam/README.md` section 3),
-but nothing pulls it automatically — the file is placed by hand.
+fenced EC2 box's role can read `metaculus/*` in Secrets Manager (`infra/iam/README.md`
+section 3), but nothing pulls it automatically, on that box or on the live GCE VM
+`oracul`: the file is placed by hand.
 
 Logs go to the journal, **not** to `truthmachine/oracle_log.txt` — that file is
 the Oracul API's convention, is already ~341 MB and is unrotated, and a job that
@@ -151,8 +152,10 @@ run a manual dry run without touching the box.
   the live oracle-api host — required before any real (even unscored) run
   (retro#725). Neither has `/home/ubuntu/truthmachine/.env.metaculus`, which the
   timer is gated on.
-- The systemd units are committed but **not yet installed on the box** — run
-  `infra/install_metaculus_timer.sh` there once the credentials are placed.
+- The timer is installed: every deploy to the active box runs
+  `infra/install_metaculus_timer.sh` (`infra/deploy_oracle.sh`, `install_sidecars`;
+  `docs/ORACLE_DEPLOY.md`, "Sidecar timers on the box"), so it fires and skips
+  until `.env.metaculus` exists.
 - Still points at `bot-testing-area` (unscored) — deliberately not pointed at
   a real AIB/MiniBench tournament yet.
 

@@ -31,8 +31,11 @@ cd api
 # 1. print the ready-to-run prod dump command
 uv run python scripts/scan_outlier_estimates.py sql
 
-# 2. run that on the daatan PROD box (i-04ea44d4243d35624) — the DB is there,
-#    NOT on the Oracul box — and bring the file back (see "The dump" below)
+# 2. run that on the daatan PROD box — the DB is there, NOT on the Oracul box —
+#    and bring the file back (see "The dump" below). Since the 2026-12-07 cutover
+#    that box is the GCE VM `daatan-prod` (gcloud compute ssh daatan-prod --project daatan
+#    --zone europe-west3-a --tunnel-through-iap). The EC2 i-04ea44d4243d35624 that the
+#    script's printed command still names has been stopped since 2026-12-08.
 
 # 3. score it, gated on the deployed commit
 uv run python scripts/scan_outlier_estimates.py score stage_a.jsonl \
@@ -184,6 +187,11 @@ Reported, not asserted — both are Stage A results in their own right.
   computed.
 
 ## The dump
+
+> **Historical (AWS era):** the SSM transport below applied to the daatan prod EC2 box, which has
+> been stopped since 2026-12-08. Prod is the GCE VM `daatan-prod`, reached over IAP, with no SSM.
+> A GCE procedure for bringing the dump back is still to be written (retro#1183). The one-object-per-line
+> format below holds either way.
 
 ~16 MB of JSONL over the current corpus. **SSM truncates output at ~24 KB and
 errors hide mid-output**, so never pull it through `get-command-invocation`:

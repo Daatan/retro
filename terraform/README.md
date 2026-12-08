@@ -1,12 +1,18 @@
 # retro/terraform
 
-Infrastructure-as-code for the **Oracul / TruthMachine box** (`i-00ac444b94c5ff9b2`)
-— the EC2 instance that serves `oracle.daatan.com` (Oracle FastAPI), `bayes.daatan.com`
-(BayesOracle), and runs the `truthmachine.service` batch pipeline.
+> **The EC2 box is fenced.** Since the step-3 cutover (2026-12-05, Daatan/platform#72) the live
+> Oracul is the GCE VM `oracul` (project `daatan`). `oracle.` and `bayes.daatan.com` point at it
+> (`eip.tf`). This stack still describes the EC2 box, which is kept only for a rollback, and the
+> AWS resources around it. Its Bedrock-keyed pieces predate the extractor's move to Vertex AI
+> (2026-12-03, Daatan/platform#69): see `docs/ORACLE_VARIABLES.md`, the 2026-12-03 entry.
+
+Infrastructure-as-code for the **Oracul / TruthMachine EC2 box** (`i-00ac444b94c5ff9b2`)
+— the EC2 instance that served `oracle.daatan.com` (Oracle FastAPI), `bayes.daatan.com`
+(BayesOracle), and ran the `truthmachine.service` batch pipeline until the cutover.
 
 This box was hand-provisioned and operated out-of-band (via `infra/*.sh` over SSM).
-It is load-bearing for daatan (the forecast path calls it through `ORACLE_URL`), so it
-is brought under terraform here to make it auditable and rebuildable.
+It was load-bearing for daatan (the forecast path calls it through `ORACLE_URL`), so it
+was brought under terraform here to make it auditable and rebuildable.
 
 ## State
 - Backend: S3 `daatan-terraform-state`, key `retro/terraform.tfstate`, region `eu-central-1`.
@@ -18,7 +24,9 @@ is brought under terraform here to make it auditable and rebuildable.
   guards the box against accidental replacement.
 - The security group `sg-0c9c7cee5ebcf853d` ("openclaw-sg") is **referenced by id**, not
   managed here — it predates this stack.
-- `eip.tf` — Elastic IP + Route53 records (below).
+- `eip.tf` — the Elastic IP, which stays on the fenced box for a rollback, and the Route53 A records
+  for `oracle.` and `bayes.daatan.com`. Since the cutover the records point at the GCE VM's
+  static address, not at the EIP; pointing them back at the EIP is the DNS half of a rollback.
 - `cognito.tf` — the Oracul MCP Cognito user pool, domain, resource server, Google IdP and
   the `claude` / `m2m` app clients (see `docs/ORACLE_MCP.md`). Reads the Google OAuth client
   from SSM `/retro/prod/secrets/COGNITO_GOOGLE_OAUTH`; `plan` fails if that parameter is missing.

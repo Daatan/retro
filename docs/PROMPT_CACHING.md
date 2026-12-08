@@ -1,5 +1,11 @@
 # Bedrock prompt caching — gatekeeper/extractor cost reduction
 
+> **Provider note (2026-12-08):** written for AWS Bedrock. Since 2026-12-03 every Claude role,
+> the extractor on both lanes included, runs on Vertex AI (the `vertex-claude-*.conf` drop-ins,
+> Daatan/platform#69). Vertex takes the same `cache_control` block (below). The batch gatekeeper
+> runs Gemini 3.5 Flash-Lite since 2026-12-04. Only `/forecast`'s live gatekeeper is still Nova
+> Micro on Bedrock. The Bedrock measurements below are kept as the record.
+
 ## Why
 
 July 2026 cost analysis found the article extractor (`pipeline/src/tm/extractor.py`)
@@ -42,8 +48,10 @@ Later additions to the same path:
   Vertex takes the same Anthropic `cache_control` block, and litellm 1.110 passes it through
   unchanged. Without it a switch to a `vertex_ai/claude-*` extractor would send the ~22.8k-token
   prefix at full price on every call. Other `vertex_ai/` models (Gemini) still get the flat
-  string. Not yet measured against live Vertex AI: `api/scripts/smoke_claude_vertex.py` checks
-  the write-then-read on the box before a `vertex-claude-*.conf` drop-in is installed.
+  string. The drop-ins are installed (the live extractor's since 2026-12-03 14:39 UTC,
+  `docs/ORACLE_DEPLOY.md`). Their apply steps require `api/scripts/smoke_claude_vertex.py`'s
+  write-then-read to pass on the box first. No measurement on live Vertex traffic is recorded
+  here yet.
 - **Single-article requests (retro#564, retro#876).** A lone article has no second call
   inside the cache TTL to read the write, so the extractor prepends `PROMPT_PREFIX` to the
   prompt uncached (`cached_prefix=None`). The prefix is still sent — from 2026-08-21 to
@@ -81,7 +89,7 @@ Later additions to the same path:
   writes), matching the ~54 extractor-call gaps/day that fall between 5 min and 1 h — each
   of those becomes a read with the 1h TTL, about −$1.2/day. Check: CloudWatch
   `AWS/Bedrock` `CacheWriteInputTokenCount` / `CacheReadInputTokenCount` for the Haiku model
-  ID, day before vs day after.
+  ID, day before vs day after. (Bedrock only: the extractor's calls left Bedrock on 2026-12-03.)
   **Tried and rolled back:** enabled 2026-10-06 07:17 via the oracle-api drop-in; Haiku prefix writes did not fall (≈1.48M tokens/day before, 1.4–1.66M/day after) while each write cost 2×. Removed 2026-10-09; the default `""` (5-minute cache) is live. Cause unresolved (retro#906): log cache creation/read on every extractor call and confirm `ttl` is actually sent before trying again.
 
 ## What did NOT change
@@ -109,7 +117,7 @@ production prompt/schema, not a synthetic stand-in:
 | Model | Role | Result |
 |---|---|---|
 | `bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0` | live `oracle-api` extractor until retro#921 (now Haiku 5.5 + thinking; caching on 5.5 not re-measured) | 4/4 clean runs. Call 1: `cache_creation_input_tokens=9394`. Calls 2-4: `cache_read_input_tokens=9394`, `write=0`. **9,394 of 10,135 total input tokens (~93%) landed in the cached prefix.** |
-| `bedrock/amazon.nova-micro-v1:0` | gatekeeper (both `oracle-api` and `truthmachine.service`; `/relevance` runs on Gemini via a drop-in) | 4/4 clean runs with the real gatekeeper prompt. Call 1 write=1182, calls 2-4 read=1182 (~90% of that call's tokens). |
+| `bedrock/amazon.nova-micro-v1:0` | gatekeeper: `oracle-api`'s live gate. It was also the batch `truthmachine.service` gatekeeper until that moved to Gemini 3.5 Flash-Lite on 2026-12-04; `/relevance` runs on Gemini via a drop-in | 4/4 clean runs with the real gatekeeper prompt. Call 1 write=1182, calls 2-4 read=1182 (~90% of that call's tokens). |
 | `bedrock/amazon.nova-lite-v1:0` | batch `truthmachine.service` extractor default until retro#778 (2026-09-08) — batch now defaults to Haiku like live | Caching itself works when a call succeeds (`cache_read_input_tokens` populated correctly) — but see the finding below, which is unrelated to caching. |
 
 **A real, pre-existing bug surfaced while verifying this, filed separately —

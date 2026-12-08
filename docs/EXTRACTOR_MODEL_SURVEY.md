@@ -411,10 +411,19 @@ served another model's cached answer.
   `GEMINI_MODEL` constant in `src/lib/llm/index.ts`; see daatan for its own decoupling.
 
 **The knobs**
-- Live lane (`oracle-api`): `EXTRACTOR_MODEL` in `infra/oracle-api.service.d/extractor-model.conf`.
-  Drop-ins are hand-synced over SSM, not by deploy (the file's header has the command).
-- Batch lane (`truthmachine.service`): `EXTRACTOR_MODEL` in the box's `~/truthmachine/.env`,
-  otherwise the `tm/config.py` default. Two places: change both, or decide not to.
+- Live lane (`oracle-api`): `EXTRACTOR_MODEL` in `infra/oracle-api.service.d/vertex-claude-extractor.conf`,
+  Claude Haiku 5.5 on Vertex AI since 2026-12-03 (Daatan/platform#69). It sorts after
+  `extractor-model.conf` and wins, so `extractor-model.conf` (the Bedrock pin) is a no-op on the
+  live box. Drop-ins are hand-synced on the box, not by deploy (`docs/ORACLE_DEPLOY.md`, "systemd
+  drop-ins"). On the GCE VM `oracul` that means over IAP; it has no SSM.
+- Batch lane (`truthmachine.service`): `EXTRACTOR_MODEL` in
+  `infra/truthmachine.service.d/vertex-claude-batch.conf` (same model, same date), otherwise the
+  `tm/config.py` default. Two drop-ins: change both, or decide not to.
+- **Warning: an `EXTRACTOR_MODEL` line in the box's `~/truthmachine/.env` would override both
+  drop-ins and move both lanes off Vertex AI.** That file is `oracle-api`'s `EnvironmentFile`,
+  which outranks every drop-in, and the batch loop sources it over its unit's variables. Both
+  Vertex drop-ins therefore require `.env` to set none of their variables (`docs/ORACLE_DEPLOY.md`,
+  "Claude on Vertex AI"; the files' headers).
 - `EXTRACTOR_MAX_TOKENS` (default 8000 since retro#921, was 2200): raise it together with a
   thinking model — Gemini 3.8 Flash hit `finish_reason=length` at 2200 in the retro#909
   re-test, and Haiku 5.5 with thinking uses ~2.7k completion tokens per article.

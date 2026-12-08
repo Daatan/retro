@@ -52,11 +52,33 @@ html.js #stage > section:not(.active) { display: none !important }
 html.js #stage > section.active { animation: fadein 320ms ease-out both }
 x-shape[kind="arrow-right"] { clip-path: polygon(0 32%, 58% 32%, 58% 0, 100% 50%, 58% 100%, 58% 68%, 0 68%) }
 #bar { position: fixed; right: 16px; bottom: 12px; display: flex; gap: 8px; align-items: center;
-       font: 600 14px/1 Inter, Arial, sans-serif; color: #B8C4D4; opacity: .55; transition: opacity .2s; user-select: none }
+       font: 600 14px/1 Inter, Arial, sans-serif; color: #E6ECF3; background: rgba(11, 18, 28, .78);
+       border-radius: 10px; padding: 4px; opacity: .8; transition: opacity .2s; user-select: none }
 #bar:hover { opacity: 1 }
 #bar button { font: inherit; color: inherit; background: #1B2A3E; border: 1px solid #2C3D55; border-radius: 6px;
               padding: 6px 10px; cursor: pointer }
 #count { min-width: 56px; text-align: center }
+/* Reading mode (html.read): a portrait phone cannot show a 1920x1080 canvas legibly, so the slides
+   are laid out one under another on a 960px-wide canvas, zoomed to the screen width (--z), with
+   their rows stacked as columns. Navigation is plain scrolling. */
+html.read, html.read body { height: auto; overflow: auto }
+html.read #stage { position: static; transform: none; width: auto; height: auto }
+html.read #stage > section, html.read.js #stage > section:not(.active) {
+  display: flex !important; position: relative; width: 960px; height: auto; min-height: 0;
+  padding: 72px 56px; gap: 36px; zoom: var(--z, .4); animation: none }
+html.read #stage > section * { animation: none !important; opacity: 1 !important; transform: none !important }
+html.read #stage > section [style*="display:flex"]:not([style*="flex-direction:column"]):not([style*="flex-direction: column"]):not(.keep-row) {
+  flex-direction: column !important; align-items: stretch !important }
+html.read #stage > section [style*="grid-template-columns"]:not(.keep-row) { grid-template-columns: 1fr !important }
+/* 24px reads as ~10px at phone zoom: lift the small text sizes to 30px (~12px on screen) */
+html.read #stage > section :is(.text, .tag, .eyebrow, .num, [style*="font-size:24px"]) { font-size: 30px !important }
+html.read #stage > section .row:not(.keep-row) { flex-direction: column !important; align-items: stretch !important }
+html.read #stage > section .keep-row { gap: 12px !important }
+html.read #stage > section .keep-row .bar { width: 100% !important }
+html.read #stage > section .keep-row .mono { font-size: 22px !important }
+html.read #stage > section x-shape[kind="arrow-right"] { transform: rotate(90deg) !important; align-self: center !important }
+html.read #stage > section [style*="width:"]:not(x-shape) { max-width: 100% }
+html.read #bar { display: none }
 html:not(.js) body { overflow: auto }
 html:not(.js) #stage { position: static; transform: none }
 html:not(.js) #stage > section { position: relative; margin-bottom: 16px }
@@ -79,12 +101,17 @@ viewer_js = """
   var slides = Array.prototype.slice.call(stage.children);
   var count = document.getElementById('count');
   var cur = 0;
+  var phone = window.matchMedia('(max-width: 760px) and (orientation: portrait)');
+  function reading() { return root.classList.contains('read'); }
   function fit() {
+    root.classList.toggle('read', phone.matches);
     var s = Math.min(window.innerWidth / 1920, window.innerHeight / 1080);
     stage.style.setProperty('--s', s);
+    root.style.setProperty('--z', document.documentElement.clientWidth / 960);
   }
   function show(n, push) {
     n = Math.max(0, Math.min(slides.length - 1, n));
+    if (reading()) { if (push === false && n > 0) slides[n].scrollIntoView(); return; }
     slides[cur].classList.remove('active');
     cur = n; slides[cur].classList.add('active');
     count.textContent = (cur + 1) + ' / ' + slides.length;
@@ -102,13 +129,13 @@ viewer_js = """
     else if (k === 'End') { show(slides.length - 1); e.preventDefault(); }
   });
   document.addEventListener('click', function (e) {
-    if (e.target.closest('#bar') || window.getSelection().toString()) return;
+    if (reading() || e.target.closest('#bar') || window.getSelection().toString()) return;
     show(e.clientX < window.innerWidth / 3 ? cur - 1 : cur + 1);
   });
   var x0 = null;
   document.addEventListener('touchstart', function (e) { x0 = e.touches[0].clientX; }, { passive: true });
   document.addEventListener('touchend', function (e) {
-    if (x0 === null) return; var dx = e.changedTouches[0].clientX - x0; x0 = null;
+    if (x0 === null || reading()) return; var dx = e.changedTouches[0].clientX - x0; x0 = null;
     if (Math.abs(dx) > 40) show(cur + (dx < 0 ? 1 : -1));
   });
   window.addEventListener('hashchange', function () { show(fromHash(), false); });

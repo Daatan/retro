@@ -129,7 +129,7 @@ retro/
 ├── docs/                        # Architecture, Oracul API/deploy/MCP/variables references
 ├── case-studies/                # Interactive case study pages
 ├── .github/workflows/
-│   ├── deploy-atlas.yml         # Deploy the root HTML pages, bayesoracle/ and studies/ to GitHub Pages
+│   ├── deploy-atlas.yml         # Deploy the root HTML pages, bayesoracle/, studies/ and decks/ to GitHub Pages
 │   ├── deploy-oracle-gce.yml    # On push to main affecting api/, pipeline/, metaculus/, polymarket_paper/, manifold_paper/ or their infra units, redeploy the Oracul VM over IAP (WIF, no static keys)
 │   ├── deploy-oracle.yml        # Fenced EC2 deploy (Daatan/platform#72): manual only, refuses without confirm=EC2-ROLLBACK
 │   ├── oracle-watchdog.yml      # Hourly Jev + /relevance checks on the VM over IAP, Telegram on change
@@ -629,7 +629,7 @@ sudo systemctl restart truthmachine
 
 | Workflow | Trigger | Effect |
 |---|---|---|
-| `deploy-atlas.yml`  | push to `main` touching `factum_atlas.html`, `oracle-test.html`, `oracle-v2-test.html`, `oracle-mcp-test.html`, `bayesoracle/**`, `studies/**` or the workflow itself; or manual `workflow_dispatch` | Deploys to **https://daatan.github.io/retro/** via GitHub Pages. The batch pipeline (on the GCE VM `oracul` since 2026-12-05) commits and pushes `factum_atlas.html` after each cycle, which triggers this. |
+| `deploy-atlas.yml`  | push to `main` touching `factum_atlas.html`, `oracle-test.html`, `oracle-v2-test.html`, `oracle-mcp-test.html`, `bayesoracle/**`, `studies/**`, `decks/**` or the workflow itself; or manual `workflow_dispatch` | Deploys to **https://daatan.github.io/retro/** via GitHub Pages. The batch pipeline (on the GCE VM `oracul` since 2026-12-05) commits and pushes `factum_atlas.html` after each cycle, which triggers this. If the deploy step finds no artifact (upstream race, actions/deploy-pages#451), it retries once in the same run after 20 s. A re-run of a failed run cannot recover, because it adds a second artifact. Dispatch a fresh run instead. |
 | `deploy-oracle-gce.yml` | push to `main` touching `api/**`, `pipeline/**`, `metaculus/**`, `polymarket_paper/**`, `manifold_paper/**`, `infra/deploy_oracle.sh`, `infra/oracle-api.service`, the three sidecars' `infra/` service/timer/installer files, or the workflow itself; or manual `workflow_dispatch` from `main` | Authenticates to Google Cloud by Workload Identity Federation as `gha-retro` (no static keys), reads the VM's mode over IAP, and on the active VM runs `infra/deploy_oracle.sh <sha>` as `ubuntu`; on a standby it only syncs with `gce_bootstrap.sh`. |
 | `deploy-oracle.yml` | manual `workflow_dispatch` only, with `confirm=EC2-ROLLBACK` | The fenced EC2 path (Daatan/platform#72): OIDC to AWS, `aws ssm send-command` to the old box to run `infra/deploy_oracle.sh`. Its push trigger was removed at the cutover; never re-add it. |
 | `oracle-watchdog.yml` | hourly schedule (`:12`); or manual `workflow_dispatch` with `test_message` / `break_log` | Reaches the GCE VM `oracul` over IAP as `gha-retro` and runs `infra/watchdog/on_box.sh`: on the active box, the Jev and `POST /relevance` checks, with edge-triggered Telegram messages. It skips on a standby and for 3 h after the cutover (Daatan/daatan#2467, `docs/ORACLE_DEPLOY.md`). |

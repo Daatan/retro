@@ -31,7 +31,7 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: ${{ steps.deployment.outputs.page_url || steps.deployment_retry.outputs.page_url }}
 
     steps:
       - name: Checkout
@@ -77,6 +77,22 @@ jobs:
         with:
           path: _site
 
+      # deploy-pages v5 can miss an artifact uploaded a moment earlier in the same job: it lists 0
+      # "github-pages" artifacts and fails at once, without retrying (upstream actions/deploy-pages
+      # #451 and #458; the retry fix #455 is not merged). It failed 3 times in a row on 2026-12-08.
+      # Retry here, in the same run, once the listing has caught up. Re-running a failed run
+      # cannot recover: the re-run uploads a second "github-pages" artifact, and deploy-pages
+      # refuses two. Dispatch a fresh run instead.
       - name: Deploy to GitHub Pages
         id: deployment
+        continue-on-error: true
+        uses: actions/deploy-pages@v5
+
+      - name: Wait before retrying the deploy
+        if: steps.deployment.outcome == 'failure'
+        run: sleep 20
+
+      - name: Deploy to GitHub Pages (retry)
+        id: deployment_retry
+        if: steps.deployment.outcome == 'failure'
         uses: actions/deploy-pages@v5

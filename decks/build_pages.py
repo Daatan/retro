@@ -101,13 +101,21 @@ viewer_js = """
   var slides = Array.prototype.slice.call(stage.children);
   var count = document.getElementById('count');
   var cur = 0;
-  var phone = window.matchMedia('(max-width: 760px) and (orientation: portrait)');
+  // A portrait screen up to 760px wide. Measured here, not with matchMedia: Firefox's MediaQueryList
+  // can still hold the old answer inside the resize event.
+  function phone() { return window.innerWidth <= 760 && window.innerHeight > window.innerWidth; }
   function reading() { return root.classList.contains('read'); }
   function fit() {
-    root.classList.toggle('read', phone.matches);
+    var was = reading(), top = cur;
+    var narrow = phone();
+    if (was && !narrow) {  // leaving reading mode (a phone turned sideways): page to the slide on screen
+      for (var i = 0; i < slides.length; i++) { if (slides[i].getBoundingClientRect().bottom > window.innerHeight / 3) { top = i; break; } }
+    }
+    root.classList.toggle('read', narrow);
     var s = Math.min(window.innerWidth / 1920, window.innerHeight / 1080);
     stage.style.setProperty('--s', s);
     root.style.setProperty('--z', document.documentElement.clientWidth / 960);
+    if (was !== reading()) show(top, false);
   }
   function show(n, push) {
     n = Math.max(0, Math.min(slides.length - 1, n));

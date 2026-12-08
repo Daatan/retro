@@ -184,17 +184,18 @@ Progress: 3/250 (1.2%) | done: 2 | no_pred: 1 | failed: 0
 ## Pipeline stages
 
 > These are the **batch/backfill** lane's stages. The live `/forecast` lane runs the same
-> gatekeeper and extractor but a different orchestration and a
+> gatekeeper prompt and extractor (its gate on a different model: Nova Micro, the code default,
+> while the batch gate runs Gemini) but a different orchestration and a
 > different set of per-article outcome labels. Both lanes, plus everything upstream of them
 > (discovery, cosine retrieval, the two rescue paths) and the complete drop taxonomy, are
 > documented in [funnel.md](https://github.com/Daatan/docs/blob/main/funnel.md).
 
 | Stage | File | Model | Purpose |
 |---|---|---|---|
-| 1 | `gatekeeper.py` | `bedrock/us.amazon.nova-micro-v1:0` | graded topic/evidence-relevance gate (emits relevance_score; passes indirect evidence, not just explicit predictions) |
-| 2 | `extractor.py` | `bedrock/us.anthropic.claude-haiku-5-5` with adaptive thinking (since retro#921; Haiku 4.5 from retro#778) | extract up to 5 predictions per article (requested fields include: quote, claim, stance, claim_strength (alias `certainty`), settled, quantitative_estimate, evidence_class, fact_signal, event_actors, event_target, is_occurrence, verified, event_date, event_date_reference — see `PredictionExtraction` in `pipeline/src/tm/models.py`) |
+| 1 | `gatekeeper.py` | `vertex_ai/gemini-3.5-flash-lite` since 2026-12-04 (`infra/truthmachine.service.d/gatekeeper-vertex-batch.conf`; code default `bedrock/us.amazon.nova-micro-v1:0`) | graded topic/evidence-relevance gate (emits relevance_score; passes indirect evidence, not just explicit predictions) |
+| 2 | `extractor.py` | `vertex_ai/claude-haiku-5-5@default` since 2026-12-03 (`infra/truthmachine.service.d/vertex-claude-batch.conf`; code default `bedrock/us.anthropic.claude-haiku-5-5`) with adaptive thinking (Haiku 5.5 since retro#921; Haiku 4.5 from retro#778) | extract up to 5 predictions per article (requested fields include: quote, claim, stance, claim_strength (alias `certainty`), settled, quantitative_estimate, evidence_class, fact_signal, event_actors, event_target, is_occurrence, verified, event_date, event_date_reference — see `PredictionExtraction` in `pipeline/src/tm/models.py`) |
 | 3 | `runner.py` | — | orchestrate stages 1+2 per article |
-| 4 | `aggregator.py` | `aggregator_model`, Haiku 4.5. Its own knob since retro#911. Used only for the article-level collapse of high-spread predictions. | collapse article predictions → CellSignal |
+| 4 | `aggregator.py` | `aggregator_model`, Haiku 4.5 (`vertex_ai/claude-haiku-4-5@20251001` since 2026-12-03, `vertex-claude-batch.conf`). Its own knob since retro#911. Used only for the article-level collapse of high-spread predictions. | collapse article predictions → CellSignal |
 | 5 | `orchestrator.py` | — | batch across all events × sources |
 | 6 | `backtest.py` | LightGBM | compare predictions to Polymarket via Brier score |
 

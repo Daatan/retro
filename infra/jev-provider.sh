@@ -4,6 +4,13 @@
 #                    infra/jev-provider.sh openrouter      # switch (typesafe|openrouter|clef-flash|clef)
 # Clef also needs SSM /retro/prod/secrets/CLOUDFLARE_AI_API_TOKEN and CLOUDFLARE_ACCOUNT_ID, and
 # runs log-only (uncalibrated). See docs/ORACLE_DEPLOY.md § Switching the Jev provider.
+#
+# WARNING: NO EFFECT ON THE GCE VM `oracul`, the live Oracul since 2026-12-05 (Daatan/platform#72).
+# Its .env, written from Secret Manager `oracul-env`, sets JEV_PROVIDER=openrouter, and the env
+# outranks this SSM parameter (api/src/forecast_api/jev_shadow.py, resolve_provider), so the VM
+# never reads it (Daatan/platform#81). Switching there needs a new `oracul-env` version, the VM's
+# .env rewritten from it, and a restart of oracle-api instead (docs/ORACLE_DEPLOY.md, same
+# section). What this script writes only reaches the fenced EC2 box.
 set -euo pipefail
 NAME=/retro/prod/secrets/JEV_PROVIDER
 if [[ $# -eq 0 ]]; then

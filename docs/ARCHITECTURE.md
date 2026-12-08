@@ -98,7 +98,8 @@ retro/
 │   ├── snapshot_atlas.sh        # Tar data/atlas + data/vault2 → S3 (per-cycle + latest.tgz)
 │   ├── restore_atlas.sh         # Pull latest.tgz from S3 if data/atlas/ is empty (fresh boot only)
 │   ├── snapshot_state.sh / restore_state.sh  # Back up / restore the small non-rebuildable box state (ledgers, series) to S3 (PR#1015)
-│   ├── jev-provider.sh          # Show or switch the live Jev provider via SSM (retro#901)
+│   ├── jev-provider.sh          # Show or switch the SSM Jev provider (retro#901); no effect on the GCE VM,
+│   │                            # whose .env sets JEV_PROVIDER (docs/ORACLE_DEPLOY.md)
 │   ├── install_oracle_series_cron.sh + oracle-series.crontab  # bayesoracle node-series cron (retro#577, #896)
 │   ├── deploy_oracle.sh         # Zero-downtime API deploy: fetch → reset → uv sync → reload, then a
 │   │                            # consecutive-200 health gate that escalates to a full restart if the
@@ -139,7 +140,7 @@ retro/
 │   ├── metaculus-sync.yml       # Manual Metaculus sync (the schedule is the systemd timer)
 │   └── pm_analysis_refresh.yml  # bayesoracle/ PM-analysis data refresh — schedule OFF since retro#937, manual dispatch only (commits to main, see CLAUDE.md)
 │   (.github/dependabot.yml      # weekly uv / github-actions / docker version-update PRs, retro#994)
-├── factum_atlas.html            # Generated atlas (committed by EC2 after each cycle)
+├── factum_atlas.html            # Generated atlas (committed by the batch loop after each cycle)
 ├── oracle-test.html             # Oracul API test console (deployed to GitHub Pages)
 ├── oracle-v2-test.html          # Oracle 2.0 playground (key-based)
 ├── oracle-mcp-test.html         # Oracul MCP test console (Cognito OAuth)
@@ -359,7 +360,7 @@ git push → GitHub Actions → GitHub Pages
 | Keywords | `bedrock/us.amazon.nova-micro-v1:0` (`gatekeeper_model`) | One-time: generate search keywords per event (via `tm.llm`) |
 | Jev skip-gate + shadow + `evidence_class` corrector (live lane only) | TypeSafe System One, Jev 1.13; the requested model depends on the provider: `typesafe/jev-1.13` under the `openrouter` preset (prod), `jev-1.13.0` under `typesafe`, `jev_model` only on the legacy path (retro#863/#901; `api/src/forecast_api/jev_shadow.py`, not Bedrock, not LiteLLM) | Typed judgments, no generation: one `noul` per sentence. Shadow extraction next to Haiku (retro#840, `JEV_SHADOW_ENABLED`) and, since retro#850, a skip-gate in front of the extractor — `max_noul` predicts an empty Haiku extraction at AUC 0.93; `JEV_GATE_ENABLED` logs the verdict, `JEV_GATE_ENFORCE` skips the call when set (committed `jev-gate-enforce.conf`, threshold 0.07; the live value is the `event=stage_modes` startup line); `JEV_GATE_AB_ENABLED` (retro#849) logs a second pass 1 on a core-event rewrite of the question. The shadow's pass 2 also logs Jev's `evidence_class` (retro#851) and, on Haiku-settled claims, an `event_date` picked from code-found candidates (`jev_dates.py`, retro#873). Since retro#851, `jev_class.py` re-reads each claim's quote with the whole article and picks its `evidence_class`: `JEV_CLASS_ENABLED` logs `event=jev_class`, `JEV_CLASS_ENFORCE` replaces Haiku's class before anchor provenance and the class weights (fail-open to Haiku's, `jev_class_timeout_seconds` 1.5). All default off; see the drop-ins in `docs/ORACLE_DEPLOY.md`. Provider and key: `JEV_PROVIDER` (env → SSM `/retro/prod/secrets/JEV_PROVIDER` → legacy `JEV_SHADOW_API_URL`/`JEV_MODEL`/`JEV_API_KEY_SSM_NAME`); prod goes through OpenRouter with SSM `/retro/prod/secrets/OPENROUTER_JEV_API_KEY`, while `/retro/prod/secrets/TYPESAFE_API_KEY` is the direct-TypeSafe key. A non-empty `TYPESAFE_API_KEY` env var outranks the provider's key and is sent to whichever provider is active (prod leaves it unset). See `docs/ORACLE_VARIABLES.md` 2026-09-22 onward. |
 
-The code defaults are AWS Bedrock ids, but prod overrides most of them with drop-ins (Daatan/platform#69, the AWS exit; `docs/ORACLE_DEPLOY.md`). Every Claude role (extractor, aggregator, judge, daatan's Sonnet second opinion) runs on Vertex AI since 2026-12-03. Query distillation and the batch gatekeeper run on Gemini 3.5 Flash-Lite since 2026-12-04. `/forecast`'s live gatekeeper stays on Nova Micro, with a log-only Flash-Lite shadow. `/relevance` has been on Vertex Gemini since 2026-10-30 (drop-in `relevance-model-vertex.conf`, WIF credential, retro#1038). Its `short_form` calls can be billed at Vertex Flex PayGo with a standard-tier fallback: `RELEVANCE_FLEX_ENABLED`, code default off, drop-in `relevance-flex.conf` (retro#1098). Those calls can also cite a Vertex explicit context cache holding the fixed part of their prompt (v4-sf2): `RELEVANCE_CACHE_ENABLED`, code default off, drop-in `relevance-cache.conf`, `tm/vertex_cache.py` (retro#1099). Override via env vars in `pipeline/src/tm/config.py`. The API-side Bedrock stages are settlement verifier, subject gate, premise verifier, event decomposition, v2 and `/llm`. They fall back to `judge_model` (Haiku 4.5), not to the extractor (retro#911). `/relevance` and query distillation have their own `RELEVANCE_MODEL` / `QUERY_DISTILL_MODEL`; unset, they use the gatekeeper's model. The full list is in `docs/EXTRACTOR_MODEL_SURVEY.md` ("Model choices elsewhere"). The `model_api_base` and `model_api_key` settings allow routing through any LiteLLM-compatible provider (OpenRouter, etc.).
+The code defaults are AWS Bedrock ids, but prod overrides most of them with drop-ins (Daatan/platform#69, the AWS exit; `docs/ORACLE_DEPLOY.md`). Every Claude role (extractor, aggregator, judge, daatan's Sonnet second opinion) runs on Vertex AI since 2026-12-03. Query distillation and the batch gatekeeper run on Gemini 3.5 Flash-Lite since 2026-12-04. `/forecast`'s live gatekeeper stays on Nova Micro, with a log-only Flash-Lite shadow. `/relevance` has been on Vertex Gemini since 2026-10-30 (drop-in `relevance-model-vertex.conf`, retro#1038; a WIF credential on the EC2 box, the VM's own service account on GCE). Its `short_form` calls can be billed at Vertex Flex PayGo with a standard-tier fallback: `RELEVANCE_FLEX_ENABLED`, code default off, drop-in `relevance-flex.conf` (retro#1098). Those calls can also cite a Vertex explicit context cache holding the fixed part of their prompt (v4-sf2): `RELEVANCE_CACHE_ENABLED`, code default off, drop-in `relevance-cache.conf`, `tm/vertex_cache.py` (retro#1099). Override via env vars in `pipeline/src/tm/config.py`. The API-side Bedrock stages are settlement verifier, subject gate, premise verifier, event decomposition, v2 and `/llm`. They fall back to `judge_model` (Haiku 4.5), not to the extractor (retro#911). `/relevance` and query distillation have their own `RELEVANCE_MODEL` / `QUERY_DISTILL_MODEL`; unset, they use the gatekeeper's model. The full list is in `docs/EXTRACTOR_MODEL_SURVEY.md` ("Model choices elsewhere"). The `model_api_base` and `model_api_key` settings allow routing through any LiteLLM-compatible provider (OpenRouter, etc.).
 
 **[UPDATED 2026-09-08, retro#778] The Extractor row above is now the shared default for both
 lanes.** `oracle-api.service` (the `/forecast` path most callers hit) additionally pins
@@ -372,6 +373,12 @@ Mark's decision was to converge both lanes onto one model/prompt unless doing so
 and at that volume ratio it wasn't. See `retro/CLAUDE.md`'s infra cheat-sheet for the same note.
 The other committed drop-ins in that directory switch on default-off shadow stages (Jev, precursor
 match, retry-relaxed search) — listed in `docs/ORACLE_DEPLOY.md`.
+
+> **Since 2026-12-03 (Daatan/platform#69)** both lanes run the extractor on Vertex AI:
+> `vertex-claude-extractor.conf` on the live lane, `infra/truthmachine.service.d/vertex-claude-batch.conf`
+> on the batch lane. The live one sorts after `extractor-model.conf` and wins, so that Bedrock pin
+> is a no-op. An `EXTRACTOR_MODEL` line in `~/truthmachine/.env` would override both drop-ins
+> (`docs/EXTRACTOR_MODEL_SURVEY.md`, "The knobs").
 
 Before shipping ANY extractor prompt edit, run the A/B harness against a fixed case sample on the live model — see [`docs/AB_HARNESS.md`](./AB_HARNESS.md) (retro#470).
 
@@ -537,6 +544,11 @@ recovery. Full design + IAM in [`docs/ATLAS_SNAPSHOTS.md`](ATLAS_SNAPSHOTS.md).
 
 ### Required Secrets
 
+> **The live GCE VM reads these keys from its environment.** Its `.env` is written from Secret
+> Manager `oracul-env` (Daatan/platform#81), and `_secret()` tries the env before SSM. The SSM
+> parameters and AWS secrets below are what the fenced EC2 box reads. A new or renamed key has to
+> land in both places (`CLAUDE.md`).
+
 Search-provider keys migrated off Secrets Manager to SSM Parameter Store per
 docs#122 (free `SecureString`, same read pattern via `_secret()`):
 
@@ -553,7 +565,7 @@ docs#122 (free `SecureString`, same read pattern via `_secret()`):
 | `/retro/prod/secrets/GCP_SA_KEY_JSON` | GDELT BigQuery fallback (optional; EC2 only. On the GCE VM BigQuery uses ADC, its own SA: Daatan/platform#81) |
 | `/retro/prod/secrets/NEWS_INDEXER_URL` / `NEWS_INDEXER_API_KEY` | news-indexer provider (optional) |
 | `/retro/prod/secrets/TYPESAFE_API_KEY` | Jev (TypeSafe System One) — `jev_shadow` / `jev_gate` / `jev_class` (optional; missing → `skip=no_key`, fail-open) |
-| `/retro/prod/secrets/JEV_PROVIDER` | Which Jev-API provider is live (`typesafe` / `openrouter` / `clef-flash` / `clef`), re-read every 60 s — retro#901 |
+| `/retro/prod/secrets/JEV_PROVIDER` | Which Jev-API provider is live (`typesafe` / `openrouter` / `clef-flash` / `clef`), re-read every 60 s — retro#901. **Not read on the GCE VM:** its `.env` sets `JEV_PROVIDER`, which outranks SSM (`docs/ORACLE_DEPLOY.md`, "Switching the Jev provider") |
 | `/retro/prod/secrets/CLOUDFLARE_AI_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` | Cloudflare Workers AI (Clef), only when `JEV_PROVIDER` is a Clef model |
 | `/retro/prod/secrets/OPENROUTER_JEV_API_KEY` | Jev via OpenRouter (`JEV_API_KEY_SSM_NAME`, 2026-10-04: TypeSafe direct credits ran out, Mark bills through OpenRouter) |
 | `/daatan/shared/secrets/ORACLE_API_KEY` | `duel_report.py`'s SSM fallback for the Oracle `x-api-key` — one parameter, also read by daatan's app, so the two sides can't drift (docs#122 group 3; fixed the `daatan/oracle-api-key` dead reference below) |
@@ -570,6 +582,12 @@ Remaining secrets stay in AWS Secrets Manager (`eu-central-1`):
 > **A missing secret does not fail loudly here.** `_secret()` returns `None` on a miss and the provider is then treated as *not configured* and skipped — no exception, only a WARNING line (summarised by `_log_unresolved_secrets()`), so the search chain just gets quieter. After adding or renaming any provider secret, run `bash infra/check_keys.sh`, which asserts that every secret `web_search.py` reads actually resolves.
 
 ### Bootstrap on an existing EC2 instance
+
+> **EC2 only. Never run this on the fenced EC2 box `i-00ac444b94c5ff9b2` while the GCE VM is live.**
+> Its last step starts `truthmachine.service` (below), a second batch writer next to the VM's: two
+> writers of the same ledgers overwrite each other. The live Oracul is the GCE VM `oracul` since
+> 2026-12-05 (Daatan/platform#72). A rebuilt VM is set up with `infra/gce_bootstrap.sh` and
+> `infra/gce_cutover.sh` (`docs/ORACLE_DEPLOY.md`, "GCE standby").
 
 ```bash
 # On the instance (via SSM session):
@@ -611,12 +629,13 @@ sudo systemctl restart truthmachine
 
 | Workflow | Trigger | Effect |
 |---|---|---|
-| `deploy-atlas.yml`  | push to `main` touching `factum_atlas.html`, `oracle-test.html`, `oracle-v2-test.html`, `oracle-mcp-test.html`, `bayesoracle/**`, `studies/**` or the workflow itself; or manual `workflow_dispatch` | Deploys to **https://daatan.github.io/retro/** via GitHub Pages. The EC2 pipeline commits and pushes `factum_atlas.html` after each cycle, which triggers this. |
+| `deploy-atlas.yml`  | push to `main` touching `factum_atlas.html`, `oracle-test.html`, `oracle-v2-test.html`, `oracle-mcp-test.html`, `bayesoracle/**`, `studies/**` or the workflow itself; or manual `workflow_dispatch` | Deploys to **https://daatan.github.io/retro/** via GitHub Pages. The batch pipeline (on the GCE VM `oracul` since 2026-12-05) commits and pushes `factum_atlas.html` after each cycle, which triggers this. |
 | `deploy-oracle-gce.yml` | push to `main` touching `api/**`, `pipeline/**`, `metaculus/**`, `polymarket_paper/**`, `manifold_paper/**`, `infra/deploy_oracle.sh`, `infra/oracle-api.service`, the three sidecars' `infra/` service/timer/installer files, or the workflow itself; or manual `workflow_dispatch` from `main` | Authenticates to Google Cloud by Workload Identity Federation as `gha-retro` (no static keys), reads the VM's mode over IAP, and on the active VM runs `infra/deploy_oracle.sh <sha>` as `ubuntu`; on a standby it only syncs with `gce_bootstrap.sh`. |
 | `deploy-oracle.yml` | manual `workflow_dispatch` only, with `confirm=EC2-ROLLBACK` | The fenced EC2 path (Daatan/platform#72): OIDC to AWS, `aws ssm send-command` to the old box to run `infra/deploy_oracle.sh`. Its push trigger was removed at the cutover; never re-add it. |
 | `oracle-watchdog.yml` | hourly schedule (`:12`); or manual `workflow_dispatch` with `test_message` / `break_log` | Reaches the GCE VM `oracul` over IAP as `gha-retro` and runs `infra/watchdog/on_box.sh`: on the active box, the Jev and `POST /relevance` checks, with edge-triggered Telegram messages. It skips on a standby and for 3 h after the cutover (Daatan/daatan#2467, `docs/ORACLE_DEPLOY.md`). |
 
-OIDC auth uses an IAM role whose ARN is stored as the `AWS_DEPLOY_ROLE_ARN` repo
+The rest of this paragraph is about the fenced `deploy-oracle.yml` only; `deploy-oracle-gce.yml`
+involves no AWS. Its OIDC auth uses an IAM role whose ARN is stored as the `AWS_DEPLOY_ROLE_ARN` repo
 variable. The role's trust + permissions are scoped to GH runs from this repo on
 `main` (a `workflow_dispatch` too, but only when dispatched from `main`) and to `ssm:SendCommand` on the one oracle
 instance with the `AWS-RunShellScript` document only. Templates live in

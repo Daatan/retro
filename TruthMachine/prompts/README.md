@@ -15,8 +15,8 @@ Each prompt corresponds to a pipeline stage. They are designed to be composed se
 
 | Reference file | Live counterpart | Live model | Notes |
 |---|---|---|---|
-| `01_gatekeeper.md` | `tm/gatekeeper.py` (`PROMPT_PREFIX` / `PROMPT_SUFFIX`) | `bedrock/us.amazon.nova-micro-v1:0` | Live prompt is a **topic-relevance** filter (softened from "is_prediction" in PR #47); reason-first schema since retro#1024 |
-| `02_forensic_extraction.md` | `tm/extractor.py` (`PROMPT_PREFIX` / `PROMPT_SUFFIX`) | `bedrock/us.anthropic.claude-haiku-5-5` (adaptive thinking) | The live schema has grown well past the original 5 fields — `ExtractionOutput` in `tm/models.py` and `docs/PROMPT_VERSIONS.md` are authoritative |
+| `01_gatekeeper.md` | `tm/gatekeeper.py` (`PROMPT_PREFIX` / `PROMPT_SUFFIX`) | `vertex_ai/gemini-3.5-flash-lite` for the batch lane (since 2026-12-04) and `/relevance`; `bedrock/us.amazon.nova-micro-v1:0` for `/forecast`'s live gate | Live prompt is a **topic-relevance** filter (softened from "is_prediction" in PR #47); reason-first schema since retro#1024 |
+| `02_forensic_extraction.md` | `tm/extractor.py` (`PROMPT_PREFIX` / `PROMPT_SUFFIX`) | `vertex_ai/claude-haiku-5-5@default` on both lanes since 2026-12-03 (adaptive thinking; Bedrock before) | The live schema has grown well past the original 5 fields — `ExtractionOutput` in `tm/models.py` and `docs/PROMPT_VERSIONS.md` are authoritative |
 | `02b_article_aggregator.md` | `tm/aggregator.py` (`AGGREGATOR_PROMPT`) | `aggregator_model`, Claude Haiku 4.5 | Article-level collapse of high-spread predictions |
 | `03_consensus_meter.md` | — | — | **Reference only** — no live call-site |
 | `03_ground_truth.md` | — | — | **Reference only** — outcomes are set by hand in `data/events/*.json` |

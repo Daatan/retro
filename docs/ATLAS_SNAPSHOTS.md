@@ -1,11 +1,11 @@
 # Atlas Snapshots — S3 Backup & Restore
 
-The pipeline holds ~14 MB of expensive-to-regenerate state on EC2 that isn't in git:
+The pipeline holds ~14 MB of expensive-to-regenerate state on the Oracul box (the GCE VM `oracul` since 2026-12-05; the EC2 box before) that isn't in git:
 
 - `data/atlas/` — per-cell `entry_*.json` + `cell_signal.json` (the aggregated LLM output per event × source).
 - `data/vault2/` — raw articles + their extracted predictions (what the LLM calls actually produced).
 
-Losing it would cost ~$0.05–$0.15 in re-run Bedrock fees plus ~a day of wall time to re-ingest and re-extract from scratch, *if* GNews/Brave quotas cooperate. This document describes the S3-based backup that makes that loss recoverable.
+Losing it would cost ~$0.05–$0.15 in re-run LLM fees (measured on Bedrock) plus ~a day of wall time to re-ingest and re-extract from scratch, *if* GNews/Brave quotas cooperate. This document describes the S3-based backup that makes that loss recoverable.
 
 What is **not** backed up:
 
@@ -16,7 +16,7 @@ What is **not** backed up:
 ## Topology
 
 ```
-EC2 (truthmachine.service)
+Oracul box (truthmachine.service; the GCE VM since 2026-12-05)
   ├── data/atlas/       ─┐
   └── data/vault2/      ─┴→ snapshot_atlas.sh  →  s3://truthmachine-atlas-snapshots-<ACCOUNT_ID>/
                                                     ├── latest.tgz                  (versioned, 7d noncurrent retention)
@@ -32,7 +32,7 @@ EC2 (truthmachine.service)
 ## Wiring
 
 - **Backup** ([`infra/snapshot_atlas.sh`](../infra/snapshot_atlas.sh)) — called at the tail of `run_pipeline()` in [`infra/ec2_run.sh`](../infra/ec2_run.sh) on every cycle. Runs unconditionally after extraction; exits 0 non-fatally on any failure so a broken S3 never stalls the pipeline.
-- **Restore** ([`infra/restore_atlas.sh`](../infra/restore_atlas.sh)) — called between data-dir creation (step 6) and service start (step 7) in [`infra/ec2_bootstrap.sh`](../infra/ec2_bootstrap.sh). Only restores if `data/atlas/` is empty (never clobbers a populated box). Exits 0 non-fatally if no snapshot exists (fresh account starts empty).
+- **Restore** ([`infra/restore_atlas.sh`](../infra/restore_atlas.sh)) — called between data-dir creation (step 6) and service start (step 7) in [`infra/ec2_bootstrap.sh`](../infra/ec2_bootstrap.sh). Only restores if `data/atlas/` is empty (never clobbers a populated box). Exits 0 non-fatally if no snapshot exists (fresh account starts empty). That is the EC2 path; on the GCE VM the `restore` phase of [`infra/gce_cutover.sh`](../infra/gce_cutover.sh) runs it, with `restore_state.sh` (Daatan/platform#72).
 
 ## One-time setup
 
@@ -67,7 +67,7 @@ aws s3api put-bucket-lifecycle-configuration --bucket "$BUCKET" --lifecycle-conf
 
 ### 2. One-time IAM setup
 
-Attach an inline policy to the existing `truthmachine-ec2-role` (the instance role already attached to the pipeline box):
+Attach an inline policy to the existing `truthmachine-ec2-role` (the instance role attached to the EC2 box; the GCE VM writes through its bridge role instead, `docs/ORACLE_DEPLOY.md`):
 
 ```bash
 ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
@@ -110,7 +110,8 @@ aws s3 ls --region eu-central-1 s3://truthmachine-atlas-snapshots-<ACCOUNT_ID>/
 ### Manual restore (e.g. to a new box)
 
 ```bash
-# Assumes truthmachine-ec2-role is attached and ATLAS_SNAPSHOT_BUCKET points at the bucket
+# Assumes the box can read the bucket (truthmachine-ec2-role on EC2, the bridge role on the GCE VM)
+# and ATLAS_SNAPSHOT_BUCKET points at it
 bash /home/ubuntu/truthmachine/infra/restore_atlas.sh
 ```
 
@@ -125,6 +126,7 @@ aws s3 cp --region eu-central-1 \
   s3://truthmachine-atlas-snapshots-<ACCOUNT_ID>/snapshots/2026-04-17T15-30-00Z.tgz \
   /tmp/restore.tgz
 
+# on the live box (the GCE VM `oracul`, over IAP), never the fenced EC2 box:
 # stop the service, wipe runtime state, extract, restart
 sudo systemctl stop truthmachine
 rm -rf /home/ubuntu/truthmachine/data/atlas /home/ubuntu/truthmachine/data/vault2

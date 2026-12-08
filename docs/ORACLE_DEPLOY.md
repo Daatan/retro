@@ -1,10 +1,12 @@
 # Oracul API — Deploy
 
-Zero-downtime deploy flow for the Oracul API on the retro EC2 box.
+Zero-downtime deploy flow for the Oracul API. Since the step-3 cutover (2026-12-05,
+Daatan/platform#72) the box is the GCE VM `oracul`. Before that it was the retro EC2 box, which is
+now fenced and kept only for a rollback ("GCE standby" and "The EC2 fence" below).
 
 ## Topology
 
-One EC2 box, **two independent checkouts** of this repo:
+One box (the GCE VM `oracul`; the EC2 box before 2026-12-05), **two independent checkouts** of this repo:
 
 | Path | Role | Git lifecycle |
 |------|------|---------------|
@@ -60,9 +62,9 @@ On the GCE VM every deploy prints two expected warnings (first seen at W8, 2026-
 - `jev-shadow-enabled.conf is committed but not installed`. It was not installed on the EC2 box
   either, so the VM matches.
 
-Until retro#1099's `relevance-cache.conf` is installed by hand (after the cutover, see the table), a
-third one, `relevance-cache.conf is committed but not installed`, is expected too. Any other warning
-on the VM is real drift.
+Until 2026-12-06 a third one, `relevance-cache.conf is committed but not installed`, was expected
+too. retro#1099's drop-in was installed by hand on the VM at 09:26 UTC that day (see the table),
+so only the two above remain. Any other warning on the VM is real drift.
 
 Rollback: delete the file on the host, daemon-reload, restart. What is actually running is the
 `event=stage_modes` line each worker logs at startup (`docs/ORACLE_VARIABLES.md`, retro#866).
@@ -93,13 +95,13 @@ grep 'event=effective_config ' /home/ubuntu/truthmachine/oracle_log.txt | tail -
 | `jev-shadow-enabled.conf` | `JEV_SHADOW_ENABLED=true`. **Parked, not live:** off on the box since 2026-11-23 10:35 UTC (Mark's call 2026-11-19, cost). The file sits in `/etc/systemd/system/oracle-api.service.d.parked/` as `jev-shadow-enabled.conf.off-20261119`; `stage_modes` reads `jev_shadow=off`. Only pass 2 stopped: the skip-gate's pass 1 and the `evidence_class` corrector keep running. To re-enable, move the file back, daemon-reload, restart. Rows already logged stay (retro#942). | retro#840, retro#849 |
 | `jev-gate-enabled.conf` | `JEV_GATE_ENABLED=true` (shadow; not `JEV_GATE_ENFORCE`) | retro#850 |
 | `jev-gate-enforce.conf` | `JEV_GATE_ENFORCE=true`, `JEV_GATE_THRESHOLD=0.07` | retro#850 |
-| `jev-openrouter.conf` | Jev URL/key/model = OpenRouter — fallback only; SSM `JEV_PROVIDER` decides (below) | retro#901 |
+| `jev-openrouter.conf` | Jev URL/key/model = OpenRouter — fallback only; `JEV_PROVIDER` decides (below): the environment on the GCE VM, SSM on the EC2 box | retro#901 |
 | `jev-class-enabled.conf` | `JEV_CLASS_ENABLED=true`, `JEV_CLASS_ENFORCE=true` | retro#851 |
 | `jev-segment-v2.conf` | `JEV_SEGMENT_V2=true` | retro#943 |
 | `pool-shadow-a.conf` | `POOL_SHADOW_A_ENABLED=true` (log-only Jev-weighted pool shadow; live since 2026-10-17) | retro#955 |
-| `relevance-model-vertex.conf` | `RELEVANCE_MODEL` = Gemini 3.5 Flash-Lite on Vertex + `VERTEXAI_PROJECT`/`VERTEXAI_LOCATION`/`GOOGLE_APPLICATION_CREDENTIALS` (WIF config, no key). `/relevance` only. **Live since 2026-10-30 11:15 UTC.** WIF config at `/home/ubuntu/.config/gcloud/oracul-wif.json`. | retro#1038 |
+| `relevance-model-vertex.conf` | `RELEVANCE_MODEL` = Gemini 3.5 Flash-Lite on Vertex + `VERTEXAI_PROJECT`/`VERTEXAI_LOCATION`/`GOOGLE_APPLICATION_CREDENTIALS` (WIF config, no key). `/relevance` only. **Live since 2026-10-30 11:15 UTC.** WIF config at `/home/ubuntu/.config/gcloud/oracul-wif.json` (the EC2 box). On the GCE VM, `zz-gce-adc.conf` unsets that path, so Vertex calls use the VM's own service account ("GCE standby" below). | retro#1038 |
 | `relevance-flex.conf` | `RELEVANCE_FLEX_ENABLED=true` + `RELEVANCE_FLEX_TIMEOUT_SECONDS=25`: `/relevance`'s Vertex calls on `short_form` requests go to Flex PayGo (half price, ~7–10 s), falling back to one standard call on any Flex failure; other `/relevance` requests keep the standard tier. Needs `relevance-model-vertex.conf`. **Applied 2026-12-04 11:55 UTC**, after news-indexer's lane concurrency (ni#547) went live (retro#1100). | retro#1098 |
-| `relevance-cache.conf` | `RELEVANCE_CACHE_ENABLED=true`: `/relevance`'s `short_form` calls cite a Vertex AI explicit context cache holding the fixed ~4.2k tokens of prompt **v4-sf2** (one cache per worker, billed at a tenth of the input price); only the post and claim go per call. A prompt change as well as a billing one: verdicts report `v4-sf2`. Any cache failure answers through the ordinary `v3-r1` call. Needs `relevance-model-vertex.conf`; independent of `relevance-flex.conf`. **GCE VM only, applied by hand after the platform#72 cutover** (Mark's call 2026-12-05). Not in `gce_bootstrap.sh`'s `PARKED` list; the file holds the IAP one-liner, the checks and the rollback rule. | retro#1099 |
+| `relevance-cache.conf` | `RELEVANCE_CACHE_ENABLED=true`: `/relevance`'s `short_form` calls cite a Vertex AI explicit context cache holding the fixed ~4.2k tokens of prompt **v4-sf2** (one cache per worker, billed at a tenth of the input price); only the post and claim go per call. A prompt change as well as a billing one: verdicts report `v4-sf2`. Any cache failure answers through the ordinary `v3-r1` call. Needs `relevance-model-vertex.conf`; independent of `relevance-flex.conf`. **GCE VM only, applied by hand after the platform#72 cutover** (Mark's call 2026-12-05). **Applied 2026-12-06 09:26 UTC** (retro#1099). Not in `gce_bootstrap.sh`'s `PARKED` list; the file holds the IAP one-liner, the checks and the rollback rule. | retro#1099 |
 | `vertex-claude-sonnet.conf` | `REQUEST_MODEL_MAP` = daatan's Bedrock Sonnet 5.5 id → `vertex_ai/claude-sonnet-5-5@default`, + `CLAUDE_VERTEX_LOCATION`/`VERTEXAI_PROJECT`/`GOOGLE_APPLICATION_CREDENTIALS`. Moves daatan's evidence second opinion (a `/forecast` body `model`) to Vertex AI. **Applied 2026-12-03 14:12 UTC** (Daatan/platform#69). | Daatan/platform#69 |
 | `vertex-claude-extractor.conf` | `EXTRACTOR_MODEL=vertex_ai/claude-haiku-5-5@default` + the same three Vertex variables. Sorts after `extractor-model.conf`, so it wins over the Bedrock pin. **Live since 2026-12-03 14:39 UTC** (Daatan/platform#69). | Daatan/platform#69 |
 | `vertex-claude-judge.conf` | `JUDGE_MODEL=vertex_ai/claude-haiku-4-5@20251001` + the same three Vertex variables. **Applied 2026-12-03 23:46 UTC**, last (fail-open judges: see its header). The judge-keyed stores alias this id to the Bedrock one (`cache_model_id.py`), so cached verdicts carry over. | Daatan/platform#69 |
@@ -183,6 +185,29 @@ and `CALIBRATE_EDGES_MODEL` (offline, env per run).
 
 ## Switching the Jev provider (retro#901)
 
+> **On the GCE VM `oracul` the SSM switch below changes nothing.** The VM's `.env`, written from
+> Secret Manager `oracul-env`, sets `JEV_PROVIDER=openrouter`, and `JEV_PROVIDER` in the
+> environment outranks SSM (`resolve_provider()` in `api/src/forecast_api/jev_shadow.py`). The VM
+> never reads the SSM parameter: its 2026-12-05 rehearsal logged
+> `event=jev_provider name=openrouter source=env` (Daatan/platform#81). `infra/jev-provider.sh`
+> writes that parameter, so it reaches only the fenced EC2 box.
+>
+> Switching on the VM therefore means three steps:
+> 1. a new `oracul-env` version with the new `JEV_PROVIDER` line;
+> 2. the VM's `.env` rewritten from it;
+> 3. a restart of `oracle-api` (restart, not reload: an environment change needs a restart).
+>
+> If the new provider is `typesafe`, the same version must carry `TYPESAFE_API_KEY`. Never leave
+> that key set next to another provider (the key precedence hazard below; Daatan/platform#81).
+>
+> `infra/gce_bootstrap.sh` writes `.env` from `oracul-env`. On 2026-12-05 a standby dispatch of
+> `deploy-oracle-gce.yml` ran it. On the active VM that workflow runs `deploy_oracle.sh` instead,
+> which does not re-read `oracul-env`. A procedure for step 2 on the active VM is still to be
+> written (retro#1183). It is also undecided whether `jev-provider.sh` should refuse to run against
+> the VM's setup, or `JEV_PROVIDER` should leave `oracul-env` so that SSM decides again.
+>
+> Everything below in this section describes the EC2 box, where the SSM parameter decides.
+
 Jev-API calls (skip-gate, shadow, `evidence_class` corrector) go to the provider named in SSM
 `/retro/prod/secrets/JEV_PROVIDER`. Each worker re-reads it every 60 s — **no restart, no deploy**:
 
@@ -206,7 +231,8 @@ in the environment overrides SSM; with neither, the explicit `JEV_SHADOW_API_URL
 **Key precedence hazard.** `forecaster.py` passes `settings.typesafe_api_key` to every Jev call,
 and a non-empty value wins over the active provider's own key. Setting `TYPESAFE_API_KEY` in the
 service environment would therefore send the TypeSafe key to whichever provider is live
-(OpenRouter, Cloudflare); prod leaves it unset, so each provider reads its own SSM key.
+(OpenRouter, Cloudflare). Prod leaves it unset, so each provider reads its own key: on the GCE VM
+from the environment (`oracul-env`), on the EC2 box from SSM (Daatan/platform#81).
 
 ## GCE standby (Daatan/platform#72)
 
@@ -252,7 +278,8 @@ Until the cutover, on the VM:
   Secret Manager (Daatan/platform#81). Like any missing secret, they fail open: the provider is
   skipped, with an `event=search_secret_missing` line. Bedrock calls (`/forecast`'s live gate) do
   work. The VM reaches AWS through its bridge role, which allows Bedrock before the cutover but not
-  the SSM keys.
+  the SSM keys. (Done on 2026-12-05: Daatan/platform#81 moved every key the Oracul uses into
+  `oracul-env`, so the VM reads them from its `.env`. BigQuery uses the VM's own credentials.)
 
 The rehearsal of 2026-12-05 shows what that means in practice. `/health` and the `--probe-only`
 probe (`/relevance` on Gemini via the VM's service account) passed. One `/forecast` returned 200 in
@@ -424,7 +451,9 @@ No-op fast-path: when `<ref>` is the last healthy deploy and HEAD is already the
 > Oracle API to GCE → Run workflow** from `main`; `ref` pins the commit. The push trigger moved here
 > only after a watched manual dispatch had exercised the active path.
 
-There are two supported ways to deploy. **Normal operation is path 1 — do nothing; merge to `main` and let the workflow run.**
+Before the fence there were two supported ways to deploy the EC2 box, and normal operation was path 1.
+**Both now target the fenced box only. Run neither while the GCE VM is live.** On GCE, normal
+operation is the note above: merge to `main`, and `deploy-oracle-gce.yml` deploys.
 
 #### 1. Automatic: merge to `main`
 
@@ -443,6 +472,11 @@ The workflow's `test` job runs first. It calls the whole `tests.yml` (pytest, ru
 Manual trigger (for rollbacks or redeploying the same SHA): **Actions → Deploy Oracle API → Run workflow**, optionally pinning `ref` to a prior commit. Leave "Use workflow from" on `main`: since retro#1078 the deploy role trusts only runs on `main` (`infra/iam/README.md`), so a run dispatched from another branch fails at the AWS login. The `ref` input still picks what is deployed. Since retro#995 the `ref` input reaches the shell only through an env var. It must match `[A-Za-z0-9._/-]+`, with no leading `-` and no `..`; anything else fails the job before AWS is touched. The SSM `commands` parameter is built with `jq`.
 
 #### 2. Ad-hoc via SSM
+
+> **EC2 box only. Never send this while the GCE VM is live.** A deploy restarts `oracle-api` and
+> re-installs the sidecar timers on the fenced box, which starts a second writer of the VM's
+> ledgers ("The EC2 fence" above). The GCE equivalent is a manual run of `deploy-oracle-gce.yml`
+> (see "Rollback" below).
 
 When you want to deploy from a laptop with AWS creds:
 
@@ -475,7 +509,7 @@ Separating the two checkouts removes the class of problem. The pipeline's messy 
 
 ## One-time migration (historical)
 
-Completed on 2026-04-17 via SSM on `i-00ac444b94c5ff9b2`: `/home/ubuntu/oracle-api/` checkout created, `uv sync --frozen` completed, unit file swapped, service restarted, `/health` green. Old unit backed up to `/etc/systemd/system/oracle-api.service.pre-migration.bak`. If the box is ever rebuilt from scratch, the commands are below.
+Completed on 2026-04-17 via SSM on `i-00ac444b94c5ff9b2`: `/home/ubuntu/oracle-api/` checkout created, `uv sync --frozen` completed, unit file swapped, service restarted, `/health` green. Old unit backed up to `/etc/systemd/system/oracle-api.service.pre-migration.bak`. If the box is ever rebuilt from scratch, the commands are below. They are for an EC2 box over SSM only: never send them to the fenced box while the GCE VM is live, since the last steps restart `oracle-api`. A rebuilt GCE VM is set up with `infra/gce_bootstrap.sh` ("GCE standby" above).
 
 <details>
 <summary>Migration runbook (re-run only on a fresh box)</summary>
@@ -501,13 +535,22 @@ aws ssm send-command --region eu-central-1 --instance-ids i-00ac444b94c5ff9b2 \
 
 Three options, in order of preference:
 
-1. **Via GH Actions**: Actions → Deploy Oracle API → Run workflow → set `ref` to the last known-good SHA. Deploys it via the same path as a normal deploy.
-2. **Via SSM from a laptop**: `aws ssm send-command ... "commands=[\"sudo -u ubuntu bash /home/ubuntu/oracle-api/infra/deploy_oracle.sh <prev-sha>\"]"`
-3. **Hard-reset on the box**: `sudo systemctl restart oracle-api` (2-5s 502 window) — the escape hatch when the service is wedged. Note the deploy script already auto-escalates to a full restart when a reload isn't durably healthy (see the health gate above), so this is rarely needed by hand.
+1. **Via GH Actions**: Actions → **Deploy Oracle API to GCE** (`deploy-oracle-gce.yml`) → Run workflow from `main` → set `ref` to the last known-good SHA. On the active VM it runs `deploy_oracle.sh <sha>` over IAP, the same path as a normal deploy.
+2. **By hand on the VM, over IAP**: the same remote command the workflow's active step runs,
+   `gcloud compute ssh oracul --project daatan --zone europe-west3-a --tunnel-through-iap --command 'sudo -u ubuntu bash /home/ubuntu/oracle-api/infra/deploy_oracle.sh <prev-sha>'`.
+   > **Historical (AWS era):** this option used to be an `aws ssm send-command` of the same script
+   > to the EC2 box. That box is fenced. **Never send it there while the GCE VM is live:** it would
+   > restart `oracle-api` and re-install the sidecar timers there, starting a second writer ("The EC2 fence").
+3. **Hard-reset on the box** (the GCE VM, over IAP; never the fenced EC2 box): `sudo systemctl restart oracle-api` (2-5s 502 window) — the escape hatch when the service is wedged. Note the deploy script already auto-escalates to a full restart when a reload isn't durably healthy (see the health gate above), so this is rarely needed by hand.
 
 A deploy that fails the functional probe on every attempt rolls itself back (deploy flow, step 6); one that fails `/health` does not, it stays red for a by-hand rollback.
 
 ## GitHub Actions → AWS auth
+
+> **Fenced EC2 path only.** This section is the auth of `deploy-oracle.yml`. Since the cutover that
+> workflow is dispatch-only and refuses without `confirm=EC2-ROLLBACK`. The live deploy,
+> `deploy-oracle-gce.yml`, uses Workload Identity Federation to Google Cloud as `gha-retro` and
+> involves no AWS ("GCE standby" above).
 
 The `deploy-oracle.yml` workflow uses OIDC, not static AWS keys. It reads three repository variables (not secrets; these aren't sensitive):
 
@@ -552,7 +595,7 @@ notes. Versions follow the generation scheme in [`CHANGELOG.md`](../CHANGELOG.md
    pre-release check in `release.yml` refuses a tag that disagrees with it.
 2. In `CHANGELOG.md`, rename `## [Unreleased]` to `## [X.Y.Z] — YYYY-MM-DD`, add a fresh empty
    `## [Unreleased]` above it, and update the compare links at the bottom.
-3. Merge that PR; wait for `deploy-oracle.yml`; confirm on the box:
+3. Merge that PR; wait for **Deploy Oracle API to GCE** (`deploy-oracle-gce.yml`); confirm on the VM:
    ```bash
    curl -s localhost:8001/version   # base_version == X.Y.Z, git_sha == the merge commit
    ```

@@ -17,6 +17,11 @@ Unlisted explainer slide decks, published to GitHub Pages at
   deck was made from (`deck.json`, `deck.css`, `slides/<id>.html`). Edit those, then rebuild:
   `python3 decks/build_pages.py decks/<slug>/src decks/<slug>/index.html`.
   The workflow publishes only `index.html`; `src/` and the builder stay in the repo.
+- **Copies elsewhere.** `ai-estimate` is also served at `https://daatan.com/docs/ai-estimate.html`
+  (noindex, under daatan's `Disallow: /docs/`), from a copy in `Daatan/daatan`
+  `public/docs/ai-estimate.html` (daatan#2506). That copy does not follow this one. After a
+  rebuild here, copy the new `index.html` there by PR and update the provenance comment on its
+  second line to the new commit. It reaches daatan.com with daatan's next `v*` release.
 
 | Deck | About | Source of the facts | Built |
 |---|---|---|---|

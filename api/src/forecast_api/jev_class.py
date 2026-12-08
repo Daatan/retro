@@ -40,7 +40,7 @@ from typing import Optional, Sequence
 import httpx
 
 from forecast_api.jev_shadow import (
-    EVIDENCE_CLASSES, _TASKS, _ask, _top_choice, locate_quote, resolve_target,
+    EVIDENCE_CLASSES, _TASKS, JevBlocked, _ask, _top_choice, locate_quote, resolve_target,
     segment, served_model,
 )
 
@@ -68,7 +68,9 @@ async def jev_evidence_classes(
 ) -> dict:
     """Jev's class for each quote: `classes` and `p` are parallel to `quotes`, None / 0.0
     where the quote is not in the text or its call failed. Also `tok_in`, `ms`, `err_n`,
-    `jev_model` (the served version, retro#863), or `skip`/`err` for the whole article. Never raises."""
+    `blocked_n` (calls the provider's content filter refused, counted apart from `err_n`,
+    retro#1188), `jev_model` (the served version, retro#863), or `skip`/`err` for the whole
+    article. Never raises."""
     t0 = time.perf_counter()
     out: dict = {"classes": [None] * len(quotes), "p": [0.0] * len(quotes)}
     try:
@@ -96,8 +98,11 @@ async def jev_evidence_classes(
                      CLASS_QUESTION, api_url, model)
                 for _, s in jobs
             ], return_exceptions=True), timeout=timeout_s)
-        tok_in = err_n = 0
+        tok_in = err_n = blocked_n = 0
         for (k, _), r in zip(jobs, resps):
+            if isinstance(r, JevBlocked):
+                blocked_n += 1
+                continue
             if isinstance(r, BaseException):
                 err_n += 1
                 continue
@@ -105,7 +110,7 @@ async def jev_evidence_classes(
             label, p = _top_choice((r.get("answers") or {}).get("evidence_class"))
             if label in EVIDENCE_CLASSES:
                 out["classes"][k], out["p"][k] = label, round(p, 3)
-        out.update(tok_in=tok_in, err_n=err_n, jev_model=served_model(resps))
+        out.update(tok_in=tok_in, err_n=err_n, blocked_n=blocked_n, jev_model=served_model(resps))
     except Exception as exc:  # noqa: BLE001 - never let Jev affect /forecast
         out["err"] = repr(exc)[:200]
     finally:

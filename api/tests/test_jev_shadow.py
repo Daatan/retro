@@ -559,3 +559,13 @@ def test_segment_v2_off_by_default(monkeypatch):
     monkeypatch.setattr(settings, "jev_segment_v2", True)
     assert js.segment("Fighting began on Sept. 23 in the north of the country.") == js.segment(
         "Fighting began on Sept. 23 in the north of the country.", v2=True)
+
+
+def test_pass1_without_neg_sends_one_request_and_leaves_the_cache_alone():
+    """retro#1188: the second-provider shadow skips the negation question, so it neither pays
+    for it nor writes its verdict into the per-question cache the live provider reads."""
+    calls: list = []
+    out = asyncio.run(js.jev_pass1(text=ARTICLE, question=QUESTION, api_key="k",
+                                   transport=_transport(calls), with_neg=False))
+    assert len(calls) == 1 and "neg" not in calls[0]["questions"]
+    assert out["neg"] is None and out["max_noul"] == 0.9 and QUESTION not in js._NEG_CACHE

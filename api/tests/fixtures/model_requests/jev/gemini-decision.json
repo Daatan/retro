@@ -1,0 +1,54 @@
+{
+  "requests": [
+    {
+      "header_names": [
+        "content-type",
+        "x-goog-api-key"
+      ],
+      "input_keys": [
+        "question",
+        "sentences"
+      ],
+      "json_keys": [
+        "input",
+        "model",
+        "questions"
+      ],
+      "method": "POST",
+      "model": "gemini-decision-1",
+      "questions": {
+        "s<i>": [
+          "criteria",
+          "instructions",
+          "type"
+        ]
+      },
+      "state_keys": [],
+      "url": "https://generativelanguage.googleapis.com/v1beta/decisions"
+    },
+    {
+      "header_names": [
+        "content-type",
+        "x-goog-api-key"
+      ],
+      "input_keys": [
+        "related_event"
+      ],
+      "json_keys": [
+        "input",
+        "model",
+        "questions"
+      ],
+      "method": "POST",
+      "model": "gemini-decision-1",
+      "questions": {
+        "neg": [
+          "instructions",
+          "type"
+        ]
+      },
+      "state_keys": [],
+      "url": "https://generativelanguage.googleapis.com/v1beta/decisions"
+    }
+  ]
+}

@@ -97,3 +97,68 @@ def test_cloudflare_envelope_chunks_and_noul_schema():
     out = asyncio.run(go())
     assert [len(b["questions"]) for b in seen] == [64, 64, 22]
     assert len(out["answers"]) == 150 and out["usage"]["input_tokens"] == 30 and out["model"] == "clef-flash"
+
+
+# ---------------------------------------------------------------- Gemini Decision 1 (retro#1188)
+
+def _gemini_transport(seen: list, *, status=200, body=None):
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if status != 200:
+            return httpx.Response(status, json=body or {})
+        req = json.loads(request.content)
+        return httpx.Response(200, json=body or {
+            "answers": {k: ({"noul": 0.4, "confidence": 0.9} if q["type"] == "noul"
+                            else {"choice": "reporting", "confidence": 0.8,
+                                  "probabilities": {"reporting": 0.8, "opinion": 0.2}})
+                        for k, q in req["questions"].items()},
+            "usage": {"total_input_tokens": 77}})
+    return httpx.MockTransport(handler)
+
+
+def test_gemini_preset_is_uncalibrated_with_its_own_key():
+    p = js.PROVIDERS["gemini-decision"]
+    assert p.url == js.GEMINI_DECISIONS_URL and p.model == "gemini-decision-1" and not p.calibrated
+    assert p.key_env == "GEMINI_DECISION_API_KEY"
+    assert p.key_ssm == "/retro/prod/secrets/GEMINI_DECISION_API_KEY"
+
+
+def test_gemini_wire_format():
+    """The state goes in as a JSON string in `input`, the key in `x-goog-api-key`, noul criteria
+    are renamed, choice criteria pass as they are, and usage maps to `input_tokens`."""
+    seen: list = []
+    qs = {**js._selection_questions(2),
+          "evidence_class": {"type": "choice", "instructions": "Which?", "criteria": {"opinion": "o"}}}
+
+    async def go():
+        async with httpx.AsyncClient(transport=_gemini_transport(seen)) as c:
+            return await js._ask(c, "gk", {"sentences": ["א", "b"], "question": "Q?"}, qs,
+                                 js.GEMINI_DECISIONS_URL, "gemini-decision-1")
+    out = asyncio.run(go())
+    (req,) = seen
+    assert req.headers["x-goog-api-key"] == "gk" and "authorization" not in req.headers
+    body = json.loads(req.content)
+    assert body["model"] == "gemini-decision-1" and "state" not in body
+    assert json.loads(body["input"]) == {"sentences": ["א", "b"], "question": "Q?"}
+    assert "א" in body["input"]                                  # not \u-escaped
+    assert body["questions"]["s0"]["criteria"] == {
+        "true_description": "It asserts or reports something that moves the question",
+        "false_description": "It does not"}
+    assert body["questions"]["evidence_class"]["criteria"] == {"opinion": "o"}
+    assert out["answers"]["s1"]["noul"] == 0.4 and out["usage"] == {"input_tokens": 77}
+    assert out["model"] == "gemini-decision-1"
+    assert js._top_choice(out["answers"]["evidence_class"]) == ("reporting", 0.8)
+
+
+def test_gemini_content_block_raises_jevblocked_other_400_raises_http_error():
+    import pytest
+
+    async def ask(transport):
+        async with httpx.AsyncClient(transport=transport) as c:
+            return await js._ask(c, "gk", {"sentences": ["x"]}, js._selection_questions(1),
+                                 js.GEMINI_DECISIONS_URL, "gemini-decision-1")
+    blocked = {"error": {"code": 400, "message": "blocked", "details": [{"code": "prohibited_content"}]}}
+    with pytest.raises(js.JevBlocked):
+        asyncio.run(ask(_gemini_transport([], status=400, body=blocked)))
+    with pytest.raises(httpx.HTTPStatusError):
+        asyncio.run(ask(_gemini_transport([], status=400, body={"error": {"message": "bad field"}})))

@@ -206,6 +206,13 @@ STAGES: tuple[Stage, ...] = (
         events=("event=jev_class",),
         expect_telemetry=True,
     ),
+    Stage(
+        name="jev_alt",
+        issue="retro#1188",
+        enabled_attr="jev_alt_enabled",
+        events=("event=jev_gate_alt", "event=jev_class_alt"),
+        expect_telemetry=True,
+    ),
 )
 
 STAGES_BY_NAME: dict[str, Stage] = {s.name: s for s in STAGES}

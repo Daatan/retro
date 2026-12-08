@@ -56,11 +56,13 @@ installed`, `… is installed but not committed`, then a count. File names only,
 deploy log is the public Actions log. It is a warning, never a sync, and it is expected while a
 drop-in is parked on purpose or not applied yet (see the table's notes).
 
-On the GCE VM every deploy prints two expected warnings (first seen at W8, 2026-12-06):
+On the GCE VM every deploy prints these expected warnings (the first two since W8, 2026-12-06):
 - `zz-gce-adc.conf is installed but not committed`. It is committed, but in
   `infra/gce/oracle-api.service.d/`, which the check does not read.
 - `jev-shadow-enabled.conf is committed but not installed`. It was not installed on the EC2 box
   either, so the VM matches.
+- `jev-alt-enabled.conf is committed but not installed` (retro#1188), until it is applied by hand.
+  It is in `gce_bootstrap.sh`'s `PARKED` list, so a rebuilt VM does not turn it on either.
 
 Until 2026-12-06 a third one, `relevance-cache.conf is committed but not installed`, was expected
 too. retro#1099's drop-in was installed by hand on the VM at 09:26 UTC that day (see the table),
@@ -97,6 +99,7 @@ grep 'event=effective_config ' /home/ubuntu/truthmachine/oracle_log.txt | tail -
 | `jev-gate-enforce.conf` | `JEV_GATE_ENFORCE=true`, `JEV_GATE_THRESHOLD=0.07` | retro#850 |
 | `jev-openrouter.conf` | Jev URL/key/model = OpenRouter — fallback only; `JEV_PROVIDER` decides (below): the environment on the GCE VM, SSM on the EC2 box | retro#901 |
 | `jev-class-enabled.conf` | `JEV_CLASS_ENABLED=true`, `JEV_CLASS_ENFORCE=true` | retro#851 |
+| `jev-alt-enabled.conf` | `JEV_ALT_ENABLED=true`: the gate's pass 1 and the class corrector's requests also go to `JEV_ALT_PROVIDER` (default `gemini-decision`), log-only (`event=jev_gate_alt`, `event=jev_class_alt`). Needs `GEMINI_DECISION_API_KEY` in the environment. **Not applied yet**; in `gce_bootstrap.sh`'s `PARKED` list until it is. | retro#1188 |
 | `jev-segment-v2.conf` | `JEV_SEGMENT_V2=true` | retro#943 |
 | `pool-shadow-a.conf` | `POOL_SHADOW_A_ENABLED=true` (log-only Jev-weighted pool shadow; live since 2026-10-17) | retro#955 |
 | `relevance-model-vertex.conf` | `RELEVANCE_MODEL` = Gemini 3.5 Flash-Lite on Vertex + `VERTEXAI_PROJECT`/`VERTEXAI_LOCATION`/`GOOGLE_APPLICATION_CREDENTIALS` (WIF config, no key). `/relevance` only. **Live since 2026-10-30 11:15 UTC.** WIF config at `/home/ubuntu/.config/gcloud/oracul-wif.json` (the EC2 box). On the GCE VM, `zz-gce-adc.conf` unsets that path, so Vertex calls use the VM's own service account ("GCE standby" below). | retro#1038 |
@@ -221,12 +224,25 @@ aws ssm put-parameter --region eu-central-1 --name /retro/prod/secrets/JEV_PROVI
 | `typesafe` | api.typesafe.ai | `jev-1.13.0` | `TYPESAFE_API_KEY` | yes |
 | `openrouter` | openrouter.ai `/api/v1/systemone` | `typesafe/jev-1.13` | `OPENROUTER_JEV_API_KEY` | yes |
 | `clef-flash` / `clef` | Cloudflare Workers AI | `clef-flash` / `clef` | `CLOUDFLARE_AI_API_TOKEN` (+ `CLOUDFLARE_ACCOUNT_ID`) | **no** |
+| `gemini-decision` | generativelanguage.googleapis.com `/v1beta/decisions` | `gemini-decision-1` | `GEMINI_DECISION_API_KEY` | **no** |
 
 An uncalibrated provider runs **log-only**: the gate logs `enforce=False` and the class corrector
 only logs, whatever the flags say — the 0.07 threshold was measured on Jev 1.13. Every change logs
 `event=jev_provider name=… previous=…`; served versions stay in `event=jev_model`. `JEV_PROVIDER`
 in the environment overrides SSM; with neither, the explicit `JEV_SHADOW_API_URL` / `JEV_MODEL` /
 `JEV_API_KEY_SSM_NAME` apply. Presets live in `api/src/forecast_api/jev_shadow.py` `PROVIDERS`.
+
+**A second provider, log-only (retro#1188).** To measure a provider on live traffic without
+switching, leave `JEV_PROVIDER` alone and set `JEV_ALT_ENABLED=true` (drop-in
+`jev-alt-enabled.conf`), with `JEV_ALT_PROVIDER` naming a preset (default `gemini-decision`).
+The gate's pass 1 and the class corrector's requests then also go to that provider from a
+background task. `event=jev_gate_alt` logs its `max_noul` beside the live one and Haiku's `n_preds`;
+`event=jev_class_alt` logs its class per claim. A content-filter refusal logs `status=blocked` /
+`blocked_n`, not an error. The alternative's key comes from its own env var or SSM parameter; on
+the GCE VM that means a `GEMINI_DECISION_API_KEY` line in `.env` (the three steps above).
+`gemini-decision` speaks Google's wire format: `_post` sends the state as a JSON string in
+`input`, renames noul criteria to `true_description`/`false_description`, and reads
+`usage.total_input_tokens`. Only the gate and the class requests are adapted, not pass 2.
 
 **Key precedence hazard.** `forecaster.py` passes `settings.typesafe_api_key` to every Jev call,
 and a non-empty value wins over the active provider's own key. Setting `TYPESAFE_API_KEY` in the

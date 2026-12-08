@@ -91,11 +91,33 @@ html.js #stage > section:not(.active) { display: none !important }
 html.js #stage > section.active { animation: fadein 320ms ease-out both }
 x-shape[kind="arrow-right"] { clip-path: polygon(0 32%, 58% 32%, 58% 0, 100% 50%, 58% 100%, 58% 68%, 0 68%) }
 #bar { position: fixed; right: 16px; bottom: 12px; display: flex; gap: 8px; align-items: center;
-       font: 600 14px/1 Inter, Arial, sans-serif; color: #B8C4D4; opacity: .55; transition: opacity .2s; user-select: none }
+       font: 600 14px/1 Inter, Arial, sans-serif; color: #E6ECF3; background: rgba(11, 18, 28, .78);
+       border-radius: 10px; padding: 4px; opacity: .8; transition: opacity .2s; user-select: none }
 #bar:hover { opacity: 1 }
 #bar button { font: inherit; color: inherit; background: #1B2A3E; border: 1px solid #2C3D55; border-radius: 6px;
               padding: 6px 10px; cursor: pointer }
 #count { min-width: 56px; text-align: center }
+/* Reading mode (html.read): a portrait phone cannot show a 1920x1080 canvas legibly, so the slides
+   are laid out one under another on a 960px-wide canvas, zoomed to the screen width (--z), with
+   their rows stacked as columns. Navigation is plain scrolling. */
+html.read, html.read body { height: auto; overflow: auto }
+html.read #stage { position: static; transform: none; width: auto; height: auto }
+html.read #stage > section, html.read.js #stage > section:not(.active) {
+  display: flex !important; position: relative; width: 960px; height: auto; min-height: 0;
+  padding: 72px 56px; gap: 36px; zoom: var(--z, .4); animation: none }
+html.read #stage > section * { animation: none !important; opacity: 1 !important; transform: none !important }
+html.read #stage > section [style*="display:flex"]:not([style*="flex-direction:column"]):not([style*="flex-direction: column"]):not(.keep-row) {
+  flex-direction: column !important; align-items: stretch !important }
+html.read #stage > section [style*="grid-template-columns"]:not(.keep-row) { grid-template-columns: 1fr !important }
+/* 24px reads as ~10px at phone zoom: lift the small text sizes to 30px (~12px on screen) */
+html.read #stage > section :is(.text, .tag, .eyebrow, .num, [style*="font-size:24px"]) { font-size: 30px !important }
+html.read #stage > section .row:not(.keep-row) { flex-direction: column !important; align-items: stretch !important }
+html.read #stage > section .keep-row { gap: 12px !important }
+html.read #stage > section .keep-row .bar { width: 100% !important }
+html.read #stage > section .keep-row .mono { font-size: 22px !important }
+html.read #stage > section x-shape[kind="arrow-right"] { transform: rotate(90deg) !important; align-self: center !important }
+html.read #stage > section [style*="width:"]:not(x-shape) { max-width: 100% }
+html.read #bar { display: none }
 html:not(.js) body { overflow: auto }
 html:not(.js) #stage { position: static; transform: none }
 html:not(.js) #stage > section { position: relative; margin-bottom: 16px }
@@ -122,7 +144,7 @@ html:not(.js) #bar { display: none }
 </div>
 <div style="display:flex; gap:48px; align-items:center">
 <div style="width:96px; height:8px; background:#F2B045; border-radius:4px"></div>
-<p class="text fade" style="--i:3">December 2026 · checked against the code on 2026-12-03</p>
+<p class="text fade" style="--i:3">December 2026 · checked against the code on 2026-12-08</p>
 </div>
 </section>
 <section id="inshort" class="light" style="justify-content:space-between">
@@ -173,7 +195,7 @@ html:not(.js) #bar { display: none }
 <div class="card rise" style="--i:2; flex:1; padding:28px 24px">
 <p class="num">2</p>
 <h3>Match</h3>
-<p class="text">The five nearest open forecasts at cosine ≥ 0.25. Short posts are checked against all of them.</p>
+<p class="text">The five nearest open forecasts at cosine ≥ 0.25. A short post is checked against every open forecast on its topics.</p>
 </div>
 <x-shape kind="arrow-right" style="width:40px; height:24px; align-self:center; background:#8C540A"></x-shape>
 <div class="card rise" style="--i:3; flex:1; padding:28px 24px">
@@ -185,7 +207,7 @@ html:not(.js) #bar { display: none }
 <div class="card rise" style="--i:4; flex:1; padding:28px 24px">
 <p class="num">4</p>
 <h3>Read</h3>
-<p class="text">The extractor, a larger Claude model, reads the article together with the question.</p>
+<p class="text">The extractor, a Claude model, reads the article together with the question.</p>
 </div>
 <x-shape kind="arrow-right" style="width:40px; height:24px; align-self:center; background:#8C540A"></x-shape>
 <div class="card rise" style="--i:5; flex:1; padding:28px 24px">
@@ -329,7 +351,7 @@ html:not(.js) #bar { display: none }
 <h2>Evidence class weights</h2>
 </div>
 <div style="display:flex; flex-direction:column; gap:20px">
-<div style="height:440px; display:flex; align-items:flex-end; gap:32px; border-bottom:2px solid #C9C2B2">
+<div class="keep-row" style="height:440px; display:flex; align-items:flex-end; gap:32px; border-bottom:2px solid #C9C2B2">
 <div style="flex:1; display:flex; flex-direction:column; align-items:center; gap:12px">
 <p class="fade" style="--i:1; font-family:'Space Grotesk', Arial, sans-serif; font-size:44px; font-weight:700; line-height:1.1">4.0</p>
 <div class="bar" style="--i:1; width:200px; height:360px; background:#8C540A; border-radius:12px 12px 0 0"></div>
@@ -351,17 +373,17 @@ html:not(.js) #bar { display: none }
 <div class="bar" style="--i:5; width:200px; height:23px; background:#2B62A6; border-radius:8px 8px 0 0"></div>
 </div>
 </div>
-<div style="display:flex; gap:32px">
+<div class="keep-row" style="display:flex; gap:32px">
 <div style="flex:1; display:flex; flex-direction:column; gap:4px; text-align:center">
-<p class="mono" style="font-size:24px; font-weight:600; color:#111C2B">cited_probability</p>
+<p class="mono" style="font-size:24px; font-weight:600; color:#111C2B">cited_<wbr>probability</p>
 <p class="text">a named poll, market or model</p>
 </div>
 <div style="flex:1; display:flex; flex-direction:column; gap:4px; text-align:center">
-<p class="mono" style="font-size:24px; font-weight:600; color:#111C2B">cited_share</p>
+<p class="mono" style="font-size:24px; font-weight:600; color:#111C2B">cited_<wbr>share</p>
 <p class="text">a vote or poll share</p>
 </div>
 <div style="flex:1; display:flex; flex-direction:column; gap:4px; text-align:center">
-<p class="mono" style="font-size:24px; font-weight:600; color:#111C2B">reported_fact</p>
+<p class="mono" style="font-size:24px; font-weight:600; color:#111C2B">reported_<wbr>fact</p>
 <p class="text">something that happened</p>
 </div>
 <div style="flex:1; display:flex; flex-direction:column; gap:4px; text-align:center">
@@ -574,7 +596,7 @@ html:not(.js) #bar { display: none }
 </div>
 <div class="rise" style="--i:3; display:flex; gap:48px; align-items:baseline; padding:22px 0; border-top:2px solid #E2DDD0">
 <p style="width:520px; font-family:'Space Grotesk', Arial, sans-serif; font-size:32px; font-weight:600">Echo counting</p>
-<p class="text-lg" style="flex:1">Reworded copies of one story still count as several votes. Recorded in system-model §5, no open issue.</p>
+<p class="text-lg" style="flex:1">Reworded copies of one story still count as several votes. Recorded in system-model §5, tracked in retro#1150.</p>
 </div>
 <div class="rise" style="--i:4; display:flex; gap:48px; align-items:baseline; padding:22px 0; border-top:2px solid #E2DDD0">
 <p style="width:520px; font-family:'Space Grotesk', Arial, sans-serif; font-size:32px; font-weight:600">Author scores ignore certainty</p>
@@ -609,12 +631,25 @@ html:not(.js) #bar { display: none }
   var slides = Array.prototype.slice.call(stage.children);
   var count = document.getElementById('count');
   var cur = 0;
+  // A portrait screen up to 760px wide. Measured here, not with matchMedia: Firefox's MediaQueryList
+  // can still hold the old answer inside the resize event.
+  function phone() { return window.innerWidth <= 760 && window.innerHeight > window.innerWidth; }
+  function reading() { return root.classList.contains('read'); }
   function fit() {
+    var was = reading(), top = cur;
+    var narrow = phone();
+    if (was && !narrow) {  // leaving reading mode (a phone turned sideways): page to the slide on screen
+      for (var i = 0; i < slides.length; i++) { if (slides[i].getBoundingClientRect().bottom > window.innerHeight / 3) { top = i; break; } }
+    }
+    root.classList.toggle('read', narrow);
     var s = Math.min(window.innerWidth / 1920, window.innerHeight / 1080);
     stage.style.setProperty('--s', s);
+    root.style.setProperty('--z', document.documentElement.clientWidth / 960);
+    if (was !== reading()) show(top, false);
   }
   function show(n, push) {
     n = Math.max(0, Math.min(slides.length - 1, n));
+    if (reading()) { if (push === false && n > 0) slides[n].scrollIntoView(); return; }
     slides[cur].classList.remove('active');
     cur = n; slides[cur].classList.add('active');
     count.textContent = (cur + 1) + ' / ' + slides.length;
@@ -632,13 +667,13 @@ html:not(.js) #bar { display: none }
     else if (k === 'End') { show(slides.length - 1); e.preventDefault(); }
   });
   document.addEventListener('click', function (e) {
-    if (e.target.closest('#bar') || window.getSelection().toString()) return;
+    if (reading() || e.target.closest('#bar') || window.getSelection().toString()) return;
     show(e.clientX < window.innerWidth / 3 ? cur - 1 : cur + 1);
   });
   var x0 = null;
   document.addEventListener('touchstart', function (e) { x0 = e.touches[0].clientX; }, { passive: true });
   document.addEventListener('touchend', function (e) {
-    if (x0 === null) return; var dx = e.changedTouches[0].clientX - x0; x0 = null;
+    if (x0 === null || reading()) return; var dx = e.changedTouches[0].clientX - x0; x0 = null;
     if (Math.abs(dx) > 40) show(cur + (dx < 0 ? 1 : -1));
   });
   window.addEventListener('hashchange', function () { show(fromHash(), false); });

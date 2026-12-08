@@ -227,6 +227,7 @@ from .settlement_verifier import SettlementVote, Verdict, build_prompt, verify_s
 from .premise_verifier import PremiseResult, premise_check_triggered, verify_premise
 from .extractor_shadow import fire_extractor_shadow
 from .gatekeeper_shadow import fire_gatekeeper_shadow
+from .jev_alt import fire_jev_class_alt, fire_jev_gate_alt
 from .jev_class import apply_jev_classes, fire_jev_class_shadow, jev_evidence_classes
 from .jev_shadow import (current_provider, evaluate_jev_gate, fire_jev_pass1, fire_jev_shadow, jev_pass1,
                          question_fingerprint, script_of, simplify_question)
@@ -1614,6 +1615,16 @@ def _log_jev_gate(
     )
 
 
+def _fire_jev_gate_alt(*, text: str, question: str, url: str | None, n_preds: int | None,
+                       live_max_noul: float | None) -> None:
+    """Pass 1 on the second, log-only provider (retro#1188, jev_alt.py) when enabled."""
+    jev = grouped(settings).jev
+    if jev.jev_alt_enabled:
+        fire_jev_gate_alt(text=text, question=question, url=url, n_preds=n_preds,
+                          live_max_noul=live_max_noul, provider=jev.jev_alt_provider,
+                          timeout_s=jev.jev_alt_timeout_seconds)
+
+
 _AB_TASKS: set[asyncio.Task] = set()
 
 
@@ -1967,6 +1978,8 @@ async def _process_article(
             _log_jev_gate(jev_pass1_result, would_skip=True, n_preds=None, text=text,
                           language=language, url=result.url, prediction_id=prediction_id,
                           question=question)
+            _fire_jev_gate_alt(text=text, question=question, url=result.url, n_preds=None,
+                               live_max_noul=max_noul)
             logger.info(
                 "event=article_outcome outcome=jev_gated url=%s max_noul=%.3f threshold=%.2f prediction_id=%s",
                 result.url, max_noul or 0.0, settings.jev_gate_threshold, prediction_id or "",
@@ -2054,6 +2067,12 @@ async def _process_article(
                 _fire_jev_gate_ab(text=text, question=question, url=result.url,
                                   n_preds=len(extraction.predictions),
                                   live_max_noul=jev_pass1_result.get("max_noul"))
+        if jev_pass1_task is not None:
+            # Second provider, log-only (retro#1188), on every article the live pass 1 ran on,
+            # including one whose live verdict lands late (live_max_noul is then `none`).
+            _fire_jev_gate_alt(text=text, question=question, url=result.url,
+                               n_preds=len(extraction.predictions),
+                               live_max_noul=(jev_pass1_result or {}).get("max_noul"))
         # Jev shadow (retro#840) — background, log-only. Snapshot Haiku's RAW output now,
         # before the enforce_* chain below rewrites stance/settled: raw vs raw is the
         # comparison that says whether Jev can stand in for the model.
@@ -2079,6 +2098,8 @@ async def _process_article(
         # whole article. After the shadow snapshot above (it keeps Haiku's raw class) and
         # before anchor provenance and the class weights read the class. Fail-open.
         if settings.jev_class_enabled and extraction.predictions:
+            # Haiku's raw classes, before an enforcing corrector rewrites them (retro#1188).
+            haiku_classes = [p.evidence_class for p in extraction.predictions]
             jev_class_kwargs: dict[str, Any] = dict(
                 text=text, question=question,
                 quotes=[p.quote for p in extraction.predictions],
@@ -2092,6 +2113,11 @@ async def _process_article(
                 )
             else:
                 fire_jev_class_shadow(extraction.predictions, url=result.url or "", **jev_class_kwargs)
+            jev = grouped(settings).jev
+            if jev.jev_alt_enabled:
+                fire_jev_class_alt(text=text, question=question, quotes=jev_class_kwargs["quotes"],
+                                   haiku_classes=haiku_classes, url=result.url or "",
+                                   provider=jev.jev_alt_provider, timeout_s=jev.jev_alt_timeout_seconds)
         # The enforce_*/audit_*/flag_* chain, shared with the batch lane (tm/runner.py) so the
         # two cannot drift again (retro#553, retro#1118). It runs on the model's raw output,
         # after the Jev snapshot/corrector above. Nothing is excluded on this lane; what batch

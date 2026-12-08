@@ -590,10 +590,11 @@ def _question_shape(questions: dict) -> dict:
     return {re.sub(r"^s\d+$", "s<i>", qid): sorted(q) for qid, q in questions.items()}
 
 
-JEV_CASES = ["typesafe", "openrouter", "clef-flash", "clef", "legacy", "legacy_openrouter_dropin"]
+JEV_CASES = ["typesafe", "openrouter", "clef-flash", "clef", "gemini-decision", "legacy",
+             "legacy_openrouter_dropin"]
 # Headers our code sets. httpx adds its own (user-agent, accept-encoding, ...), which an httpx bump
 # may change with no change of ours, so those are left out.
-_JEV_OWN_HEADERS = {"authorization", "content-type"}
+_JEV_OWN_HEADERS = {"authorization", "content-type", "x-goog-api-key"}
 
 
 def test_jev_cases_cover_every_provider():
@@ -629,6 +630,8 @@ async def test_jev_request(monkeypatch, provider):
             "model": body.get("model"),
             "state_keys": sorted(body.get("state") or {}),
             "questions": _question_shape(body.get("questions") or {}),
+            # Gemini Decision 1 (retro#1188) carries the state as a JSON string in `input`.
+            **({"input_keys": sorted(json.loads(body["input"]))} if "input" in body else {}),
         })
         answers = {k: {"type": "noul", "noul": 0.5} for k in body.get("questions") or {}}
         return httpx.Response(200, json={"model": body.get("model"), "answers": answers,

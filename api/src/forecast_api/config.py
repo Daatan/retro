@@ -981,6 +981,19 @@ class ApiSettings(BaseSettings):
     jev_class_enforce: bool = False
     jev_class_timeout_seconds: float = 1.5
 
+    # retro#1188: a SECOND Jev-API provider, log-only, beside the live one (jev_alt.py). With
+    # `jev_alt_enabled`, every article whose live pass 1 ran gets the same selection request on
+    # `jev_alt_provider` (`event=jev_gate_alt`: its max_noul beside the live one and Haiku's
+    # n_preds), and every article the live class corrector ran on gets the same class requests
+    # (`event=jev_class_alt`). Background, never awaited: the live provider keeps deciding. The
+    # provider's key comes from its own env var / SSM parameter (gemini-decision:
+    # GEMINI_DECISION_API_KEY). Offline, Gemini Decision 1 matched Jev on the gate (at a
+    # threshold of ~0.15) and on evidence_class (33/40 each), and refused 8 of 55 Hebrew
+    # articles outright; refusals log as `blocked`. Rides on jev_gate_enabled / jev_class_enabled.
+    jev_alt_enabled: bool = False
+    jev_alt_provider: str = "gemini-decision"
+    jev_alt_timeout_seconds: float = 8.0
+
     # Precursor candidate-match (retro#608) — shadow/log-only, off by default.
     # Before pricing a v2-playground precursor fresh, checks whether it already
     # matches an open forecast in Daatan's own bank or a live Polymarket market,

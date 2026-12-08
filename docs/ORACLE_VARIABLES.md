@@ -2961,7 +2961,7 @@ expected-value stance never reaches ±1 while argmax over-saturates, so both are
 |---|---|---|
 | `jev_shadow_enabled` | `False` | Master switch. |
 | `typesafe_api_key` | `""` | TypeSafe API key. Empty → SSM `jev_api_key_ssm_name`, read once per process; neither → `skip=no_key` on every article. |
-| `jev_provider` | `""` | retro#901: one of `typesafe`, `openrouter`, `clef-flash`, `clef` — sets URL, model and key together. Overrides the SSM parameter below. See `docs/ORACLE_DEPLOY.md` § Switching the Jev provider. |
+| `jev_provider` | `""` | retro#901: one of `typesafe`, `openrouter`, `clef-flash`, `clef`, `gemini-decision` (retro#1188, uncalibrated) — sets URL, model and key together. Overrides the SSM parameter below. See `docs/ORACLE_DEPLOY.md` § Switching the Jev provider. |
 | `jev_provider_ssm_name` | `/retro/prod/secrets/JEV_PROVIDER` | SSM parameter naming the provider, re-read every `jev_provider_ttl_seconds` (60). Unset/unreadable → the explicit settings. Uncalibrated providers (Clef) never enforce. |
 | `jev_api_key_ssm_name` | `/retro/prod/secrets/TYPESAFE_API_KEY` | SSM SecureString the Jev key is read from. Since 2026-10-04 Jev bills through OpenRouter: `/retro/prod/secrets/OPENROUTER_JEV_API_KEY` with `jev_shadow_api_url` = `https://openrouter.ai/api/v1/systemone` and the OpenRouter slug in `jev_model` (drop-in `jev-openrouter.conf`). **2026-11-20:** legacy provider path only (no `JEV_PROVIDER` in env or SSM); a named preset carries its own key parameter and ignores this. |
 | `jev_shadow_api_url` | TypeSafe `/v1/systemone` | OpenRouter's `https://openrouter.ai/api/v1/systemone` takes the identical request (with an OpenRouter key). **2026-11-20:** legacy provider path only (no `JEV_PROVIDER` in env or SSM); a named preset carries its own URL and ignores this. |
@@ -3228,6 +3228,30 @@ when the whole article fails.)
 | `jev_class_enabled` | `False` | Run the corrector and log `event=jev_class`. Needs `typesafe_api_key` or the SSM fallback, like the shadow. |
 | `jev_class_enforce` | `False` | Await the calls and replace Haiku's class before anchor provenance and the class weights. Off = log only. |
 | `jev_class_timeout_seconds` | `1.5` | Cap on the article's Jev calls (median call ~0.5 s); bounds what a rate-limited Jev can add to an article. |
+
+## 2026-12-08 — a second Jev-API provider, log-only (retro#1188)
+
+**Default off. The committed drop-in `infra/oracle-api.service.d/jev-alt-enabled.conf` turns it
+on; whether it runs is the `jev_alt=` token on the `event=stage_modes` line.**
+
+`api/src/forecast_api/jev_alt.py` sends the gate's pass 1 (without the negation question) and the
+class corrector's requests to a second provider preset in a background task. It logs the answers
+beside the live ones and never changes an outcome. Built to decide a switch to Google's Gemini
+Decision 1 on live traffic. On Jev's own offline benches (2026-12-08), Decision 1 measured:
+- gate AUC 0.884 vs Jev's 0.891 (Hebrew 0.904 vs 0.872);
+- no claim lost at an equal 10% skip share, which needs a threshold of ~0.15, not 0.07;
+- `evidence_class` 33/40, the same as Jev;
+- 8 of 55 Hebrew articles refused by its content filter.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `jev_alt_enabled` | `False` | Master switch. Rides on `jev_gate_enabled` (gate) and `jev_class_enabled` (class): with those off it sends nothing. |
+| `jev_alt_provider` | `gemini-decision` | A `jev_shadow.PROVIDERS` name. Its key comes from its own env var / SSM parameter (`GEMINI_DECISION_API_KEY`). An unknown name or a missing key logs `status=unknown_provider` / `status=no_key` on every article. |
+| `jev_alt_timeout_seconds` | `8.0` | HTTP timeout for the gate request and cap for the article's class requests. Nothing waits on it. |
+
+Log lines:
+- `event=jev_gate_alt provider= max_noul= live_max_noul= n_preds= status= script= n_sents= alt_ms= tok_in= q8= url=`. `n_preds=skipped` when the live gate skipped the article. `live_max_noul=none` when the live verdict landed late. `status` is `ok`, `blocked` (content filter), or pass 1's skip/err reason. Joins `event=jev_gate` on `q8` + `url`.
+- `event=jev_class_alt payload={url, provider, status, rows: [[haiku, alt, alt_p]], blocked_n, err_n, tok_in, ms}`. Rows are in claim order, as in `event=jev_class`.
 
 `jev_class` is the twelfth entry in `stages.py` (the 2026-09-25 section above lists the eleven
 that existed then).

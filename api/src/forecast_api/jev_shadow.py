@@ -133,6 +133,14 @@ CF_ACCOUNT_SSM_NAME = "/retro/prod/secrets/CLOUDFLARE_ACCOUNT_ID"
 _CF_URL = "https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/run/@cf/cloudflare/"
 # Cloudflare's REST API wraps the body in {"success", "result"} and caps a request at 64 questions.
 _CF_MAX_QUESTIONS = 64
+# retro#1188: Google's Gemini Decisions API (Gemini API v1beta; not on Vertex AI yet).
+GEMINI_DECISIONS_URL = "https://generativelanguage.googleapis.com/v1beta/decisions"
+
+
+class JevBlocked(Exception):
+    """The provider refused the input itself (Gemini's `prohibited_content` filter): no answer
+    exists for this article, which is not the same as the provider being down. Gemini Decision
+    1 refuses ~15% of Hebrew political articles on Jev's gate bench, and 0 English (retro#1188)."""
 PROVIDERS: dict[str, JevProvider] = {
     "typesafe": JevProvider("typesafe", API_URL, MODEL, KEY_SSM_NAME, "TYPESAFE_API_KEY", True),
     # Same Jev 1.13 (served as typesafe/jev-1.13-20260917), billed through OpenRouter.
@@ -143,6 +151,12 @@ PROVIDERS: dict[str, JevProvider] = {
                               "/retro/prod/secrets/CLOUDFLARE_AI_API_TOKEN", "CLOUDFLARE_AI_API_TOKEN", False),
     "clef": JevProvider("clef", _CF_URL + "clef", "clef",
                         "/retro/prod/secrets/CLOUDFLARE_AI_API_TOKEN", "CLOUDFLARE_AI_API_TOKEN", False),
+    # Gemini Decision 1 (retro#1188): the same noul/choice/score judgments, Google's wire format
+    # (`_post` adapts it). Uncalibrated: on Jev's offline gate bench it matched Jev at a
+    # threshold of ~0.15, not 0.07. Runs beside the live provider via JEV_ALT_ENABLED.
+    "gemini-decision": JevProvider("gemini-decision", GEMINI_DECISIONS_URL, "gemini-decision-1",
+                                   "/retro/prod/secrets/GEMINI_DECISION_API_KEY", "GEMINI_DECISION_API_KEY",
+                                   False),
 }
 _PROVIDER: dict = {}  # {"at": monotonic, "p": JevProvider} — the current choice, TTL-cached
 
@@ -395,8 +409,46 @@ def served_model(responses: Sequence) -> Optional[str]:
     return ",".join(seen) if seen else None
 
 
+def _gemini_questions(questions: dict) -> dict:
+    """Jev's noul criteria are `{true, false}`; Gemini's are `{true_description, false_description}`.
+    Choice criteria (a label -> description dict) and criteria-less nouls are the same on both."""
+    out = {}
+    for k, q in questions.items():
+        crit = q.get("criteria")
+        if q.get("type") == "noul" and isinstance(crit, dict) and ("true" in crit or "false" in crit):
+            q = dict(q, criteria={"true_description": crit.get("true", ""),
+                                  "false_description": crit.get("false", "")})
+        out[k] = q
+    return out
+
+
+async def _post_gemini(client: httpx.AsyncClient, api_key: str, state, questions: dict,
+                       api_url: str, model: str) -> dict:
+    """One Gemini Decisions call, answered in Jev's shape. The state goes in as a JSON string
+    (Gemini's shared field is `input`, text), so instructions that name `sentences[i]` or
+    `related_event` read exactly as they do on Jev; that is how the offline bench ran. Gemini
+    reports no served version, so `model` echoes the request. Score questions whose
+    instructions are a `{question, rules}` dict (pass-2 stance) are not adapted: only the gate
+    and the class corrector are measured on this provider."""
+    r = await client.post(
+        api_url,
+        headers={"x-goog-api-key": api_key},
+        json={"model": model, "input": json.dumps(state, ensure_ascii=False),
+              "questions": _gemini_questions(questions)},
+    )
+    if r.status_code == 400 and "prohibited_content" in r.text:
+        raise JevBlocked("prohibited_content")
+    r.raise_for_status()
+    data = r.json()
+    usage = data.get("usage") or {}
+    return {"model": model, "answers": data.get("answers") or {},
+            "usage": {"input_tokens": usage.get("total_input_tokens", 0)}}
+
+
 async def _post(client: httpx.AsyncClient, api_key: str, state, questions: dict,
                 api_url: str, model: str) -> dict:
+    if httpx.URL(api_url).host == "generativelanguage.googleapis.com":
+        return await _post_gemini(client, api_key, state, questions, api_url, model)
     r = await client.post(
         api_url,
         headers={"Authorization": f"Bearer {api_key}"},
@@ -508,12 +560,15 @@ async def jev_pass1(
     timeout_s: float = 30.0,
     transport: Optional[httpx.AsyncBaseTransport] = None,
     model: Optional[str] = None,
+    with_neg: bool = True,
 ) -> dict:
     """Pass 1 alone: segment the article and ask one `noul` per sentence (plus the cached
     per-question negation verdict). Returns a dict with `sentences`, `spans`, `norm_text`,
     `nouls`, `neg`, `max_noul`, `tok_in`, `ms`, `jev_model` (the served version, retro#863)
     — or `skip`/`err` instead of `nouls`. Never raises. `run_jev_shadow` accepts it as `pass1` so the skip-gate (retro#850) and the
-    shadow share one selection call per article."""
+    shadow share one selection call per article. `with_neg=False` skips the negation question
+    (`neg` is None): the second-provider shadow (retro#1188) must neither pay for it nor write
+    its own verdict into the per-question cache the live provider reads."""
     t0 = time.perf_counter()
     out: dict = {}
     try:
@@ -529,10 +584,10 @@ async def jev_pass1(
             return out
         tok_in = 0
         async with httpx.AsyncClient(timeout=timeout_s, transport=transport) as client:
-            neg = _NEG_CACHE.get(question)
+            neg = _NEG_CACHE.get(question) if with_neg else None
             sel_coro = _ask(client, api_key, {"sentences": sentences, "question": question},
                             _selection_questions(len(sentences)), api_url, model)
-            if neg is None:
+            if with_neg and neg is None:
                 sel, neg_resp = await asyncio.gather(
                     sel_coro, _ask(client, api_key, {"related_event": question}, _NEG_QUESTION, api_url, model))
                 tok_in += neg_resp.get("usage", {}).get("input_tokens", 0)

@@ -216,3 +216,14 @@ async def test_class_calls_carry_the_pin_and_log_the_served_model(caplog):
         jc.apply_jev_classes(_preds("cited_share"), out, enforce=False, url="u")
     line = next(r.getMessage() for r in caplog.records if "event=jev_class" in r.getMessage())
     assert json.loads(line.split("payload=", 1)[1])["jev_model"] == "jev-1.13.0"
+
+
+async def test_content_filter_refusal_counts_apart_from_errors(monkeypatch):
+    """retro#1188: a provider's content-filter refusal is `blocked_n`, not `err_n`."""
+    async def ask(*args, **kwargs):
+        raise js.JevBlocked("prohibited_content")
+    monkeypatch.setattr(jc, "_ask", ask)
+    out = await jc.jev_evidence_classes(
+        text=ARTICLE, question=QUESTION, api_key="k",
+        quotes=["Overall, the opposition bloc gained one seat, rising to 55."])
+    assert out["classes"] == [None] and out["blocked_n"] == 1 and out["err_n"] == 0

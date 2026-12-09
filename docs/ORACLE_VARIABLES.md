@@ -3229,6 +3229,36 @@ when the whole article fails.)
 | `jev_class_enforce` | `False` | Await the calls and replace Haiku's class before anchor provenance and the class weights. Off = log only. |
 | `jev_class_timeout_seconds` | `1.5` | Cap on the article's Jev calls (median call ~0.5 s); bounds what a rate-limited Jev can add to an article. |
 
+## 2026-12-09 — Gemini Decision 1 as the live Jev-API provider (retro#1188)
+
+Mark's call on 2026-12-09, after the first live shadow lines. The `gemini-decision` preset is
+**calibrated**: with `JEV_PROVIDER=gemini-decision`, the skip-gate and the `evidence_class`
+corrector enforce on its answers. The switch itself is a VM step (`docs/ORACLE_DEPLOY.md`, "The
+switch to Gemini Decision 1"). No new variable.
+
+- **Threshold.** `JEV_GATE_THRESHOLD=0.15` on Decision 1's scale (committed
+  `jev-gate-enforce.conf`). On Jev's offline gate bench, 0.146 skipped Jev's 10% with 0 claims lost.
+  Jev's 0.07 would skip about a fifth of that.
+- **What the gate skips now.** At Jev's 0.07, live traffic over 2026-12-06..08 skipped only 0.6% of
+  articles: 31 of 5,251. In October the figure was 6–11%. Upstream filtering now removes most empty
+  articles first: 13% of extracted articles yield no claim, against 38% then.
+- **Raising the threshold.** On the same rows, in Jev's units:
+
+  | Threshold | Articles skipped | Claims lost |
+  |---|---|---|
+  | 0.15 | 3.2% | 0.4% |
+  | 0.20 | 5.3% | 1.0% |
+  | 0.25 | 8.4% | 2.5% |
+  | 0.30 | 11.4% | 4.0% |
+
+  Hebrew and Latin-script articles behave alike. Not raised: the saving is a few percent of Haiku
+  extraction, the cost is claims.
+- **Refusals.** A content-filter refusal on the live gate logs `status=blocked`, not the exception
+  text (`jev_shadow.pass1_status`), and fails open. `check-oracle-jev.sh` counts it as neither ok
+  nor error.
+- **The log-only alternative** (`JEV_ALT_ENABLED`) sends nothing while `JEV_ALT_PROVIDER` names the
+  live provider. `jev-alt-enabled.conf` is parked again.
+
 ## 2026-12-08 — a second Jev-API provider, log-only (retro#1188)
 
 **Default off. The committed drop-in `infra/oracle-api.service.d/jev-alt-enabled.conf` turns it

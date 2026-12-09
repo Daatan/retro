@@ -230,7 +230,7 @@ from .gatekeeper_shadow import fire_gatekeeper_shadow
 from .jev_alt import fire_jev_class_alt, fire_jev_gate_alt
 from .jev_class import apply_jev_classes, fire_jev_class_shadow, jev_evidence_classes
 from .jev_shadow import (current_provider, evaluate_jev_gate, fire_jev_pass1, fire_jev_shadow, jev_pass1,
-                         question_fingerprint, script_of, simplify_question)
+                         pass1_status, question_fingerprint, script_of, simplify_question)
 from .subject_card import SubjectCard, derive_subject_card, evaluate_subject_gate
 from .subject_card_store import get_subject_card, put_subject_card, subject_card_key
 
@@ -1609,17 +1609,24 @@ def _log_jev_gate(
         would_skip, settings.jev_gate_enforce and current_provider().calibrated,
         f"{max_noul:.3f}" if max_noul is not None else "none", settings.jev_gate_threshold,
         n_preds if n_preds is not None else "skipped",
-        pass1.get("skip") or pass1.get("err", "ok")[:80], bool(pass1.get("late")), script_of(text), language or "",
+        pass1_status(pass1), bool(pass1.get("late")), script_of(text), language or "",
         len(pass1.get("sentences") or ()), pass1.get("ms", ""), q8, url, prediction_id or "",
         pass1.get("jev_model") or "",
     )
 
 
+def _jev_alt_on(jev) -> bool:
+    """The second, log-only provider (retro#1188, jev_alt.py) runs when enabled and when it is
+    not the live provider itself: after a switch to it, the same request would go out, and be
+    paid for, twice."""
+    return jev.jev_alt_enabled and jev.jev_alt_provider.strip() != current_provider().name
+
+
 def _fire_jev_gate_alt(*, text: str, question: str, url: str | None, n_preds: int | None,
                        live_max_noul: float | None) -> None:
-    """Pass 1 on the second, log-only provider (retro#1188, jev_alt.py) when enabled."""
+    """Pass 1 on the second, log-only provider (retro#1188, jev_alt.py) when it is on."""
     jev = grouped(settings).jev
-    if jev.jev_alt_enabled:
+    if _jev_alt_on(jev):
         fire_jev_gate_alt(text=text, question=question, url=url, n_preds=n_preds,
                           live_max_noul=live_max_noul, provider=jev.jev_alt_provider,
                           timeout_s=jev.jev_alt_timeout_seconds)
@@ -2114,7 +2121,7 @@ async def _process_article(
             else:
                 fire_jev_class_shadow(extraction.predictions, url=result.url or "", **jev_class_kwargs)
             jev = grouped(settings).jev
-            if jev.jev_alt_enabled:
+            if _jev_alt_on(jev):
                 fire_jev_class_alt(text=text, question=question, quotes=jev_class_kwargs["quotes"],
                                    haiku_classes=haiku_classes, url=result.url or "",
                                    provider=jev.jev_alt_provider, timeout_s=jev.jev_alt_timeout_seconds)

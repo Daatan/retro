@@ -94,7 +94,7 @@ grep 'event=effective_config ' /home/ubuntu/truthmachine/oracle_log.txt | tail -
 | `retry-relaxed-search-enabled.conf` | `RETRY_RELAXED_SEARCH_ENABLED=true` | retro#621 |
 | `jev-shadow-enabled.conf` | `JEV_SHADOW_ENABLED=true`. **Parked, not live:** off on the box since 2026-11-23 10:35 UTC (Mark's call 2026-11-19, cost). The file sits in `/etc/systemd/system/oracle-api.service.d.parked/` as `jev-shadow-enabled.conf.off-20261119`; `stage_modes` reads `jev_shadow=off`. Only pass 2 stopped: the skip-gate's pass 1 and the `evidence_class` corrector keep running. To re-enable, move the file back, daemon-reload, restart. Rows already logged stay (retro#942). | retro#840, retro#849 |
 | `jev-gate-enabled.conf` | `JEV_GATE_ENABLED=true` (shadow; not `JEV_GATE_ENFORCE`) | retro#850 |
-| `jev-gate-enforce.conf` | `JEV_GATE_ENFORCE=true`, `JEV_GATE_THRESHOLD=0.07` | retro#850 |
+| `jev-gate-enforce.conf` | `JEV_GATE_ENFORCE=true`, `JEV_GATE_THRESHOLD=0.15`: Gemini Decision 1's scale since retro#1188 (it was 0.07, Jev's, before the switch; a switch back to Jev sets 0.07 again) | retro#850, retro#1188 |
 | `jev-openrouter.conf` | Jev URL/key/model = OpenRouter — fallback only; `JEV_PROVIDER` decides (below): the environment on the GCE VM, SSM on the EC2 box | retro#901 |
 | `jev-class-enabled.conf` | `JEV_CLASS_ENABLED=true`, `JEV_CLASS_ENFORCE=true` | retro#851 |
 | `jev-alt-enabled.conf` | `JEV_ALT_ENABLED=true`: the gate's pass 1 and the class corrector's requests also go to `JEV_ALT_PROVIDER` (default `gemini-decision`), log-only (`event=jev_gate_alt`, `event=jev_class_alt`). Needs `GEMINI_DECISION_API_KEY` in the environment (`oracul-env` version 4 on). **Applied 2026-12-09 07:49 UTC** on the GCE VM; the deploys of 2026-12-08 21:51 UTC to then warned `jev-alt-enabled.conf is committed but not installed`. Rollback: delete it, daemon-reload, restart, and put it back in `gce_bootstrap.sh`'s `PARKED` list. | retro#1188 |
@@ -187,7 +187,8 @@ and `CALIBRATE_EDGES_MODEL` (offline, env per run).
 ## Switching the Jev provider (retro#901)
 
 > **On the GCE VM `oracul` the SSM switch below changes nothing.** The VM's `.env`, written from
-> Secret Manager `oracul-env`, sets `JEV_PROVIDER=openrouter`, and `JEV_PROVIDER` in the
+> Secret Manager `oracul-env`, sets `JEV_PROVIDER` (`gemini-decision` since the retro#1188 switch,
+> `openrouter` before), and `JEV_PROVIDER` in the
 > environment outranks SSM (`resolve_provider()` in `api/src/forecast_api/jev_shadow.py`). The VM
 > never reads the SSM parameter: its 2026-12-05 rehearsal logged
 > `event=jev_provider name=openrouter source=env` (Daatan/platform#81). `infra/jev-provider.sh`
@@ -222,10 +223,12 @@ aws ssm put-parameter --region eu-central-1 --name /retro/prod/secrets/JEV_PROVI
 | `typesafe` | api.typesafe.ai | `jev-1.13.0` | `TYPESAFE_API_KEY` | yes |
 | `openrouter` | openrouter.ai `/api/v1/systemone` | `typesafe/jev-1.13` | `OPENROUTER_JEV_API_KEY` | yes |
 | `clef-flash` / `clef` | Cloudflare Workers AI | `clef-flash` / `clef` | `CLOUDFLARE_AI_API_TOKEN` (+ `CLOUDFLARE_ACCOUNT_ID`) | **no** |
-| `gemini-decision` | generativelanguage.googleapis.com `/v1beta/decisions` | `gemini-decision-1` | `GEMINI_DECISION_API_KEY` | **no** |
+| `gemini-decision` | generativelanguage.googleapis.com `/v1beta/decisions` | `gemini-decision-1` | `GEMINI_DECISION_API_KEY` | yes, since 2026-12-09 (gate threshold 0.15) |
 
 An uncalibrated provider runs **log-only**: the gate logs `enforce=False` and the class corrector
-only logs, whatever the flags say — the 0.07 threshold was measured on Jev 1.13. Every change logs
+only logs, whatever the flags say. Each calibrated provider has its own threshold scale: 0.07 for
+Jev 1.13, 0.15 for Gemini Decision 1, which scores higher on the same article. `JEV_GATE_THRESHOLD`
+(`jev-gate-enforce.conf`) therefore changes with `JEV_PROVIDER`, in the same restart. Every change logs
 `event=jev_provider name=… previous=…`; served versions stay in `event=jev_model`. `JEV_PROVIDER`
 in the environment overrides SSM; with neither, the explicit `JEV_SHADOW_API_URL` / `JEV_MODEL` /
 `JEV_API_KEY_SSM_NAME` apply. Presets live in `api/src/forecast_api/jev_shadow.py` `PROVIDERS`.
@@ -241,6 +244,24 @@ the GCE VM that means a `GEMINI_DECISION_API_KEY` line in `.env` (the three step
 `gemini-decision` speaks Google's wire format: `_post` sends the state as a JSON string in
 `input`, renames noul criteria to `true_description`/`false_description`, and reads
 `usage.total_input_tokens`. Only the gate and the class requests are adapted, not pass 2.
+When `JEV_ALT_PROVIDER` names the live provider, nothing is sent: the same request would be paid
+for twice.
+
+**The switch to Gemini Decision 1 (retro#1188).** Decided by Mark on 2026-12-09. On the VM, one
+restart applies all of it:
+1. a new `oracul-env` version with `JEV_PROVIDER=gemini-decision`; it already carries
+   `GEMINI_DECISION_API_KEY` (version 4 on);
+2. the same line in the VM's `.env`;
+3. `jev-gate-enforce.conf` with `JEV_GATE_THRESHOLD=0.15`;
+4. `jev-alt-enabled.conf` removed, since its default alternative is now the live provider. It is
+   back in `gce_bootstrap.sh`'s `PARKED` list.
+
+Then check `event=jev_provider name=gemini-decision source=env calibrated=True`, and `event=jev_gate`
+lines with `threshold=0.15 enforce=True`. A content-filter refusal on the live gate fails open,
+like any error: Haiku extracts the article and the line says `status=blocked`. The watchdog counts
+those as neither ok nor error. Decision 1 refused 8 of 55 Hebrew political articles on the offline
+bench, and none in the first live hour. Rollback: `JEV_PROVIDER=openrouter` in both places,
+`JEV_GATE_THRESHOLD=0.07`, restart. The OpenRouter key stays in `oracul-env` for that.
 
 **Key precedence hazard.** `forecaster.py` passes `settings.typesafe_api_key` to every Jev call,
 and a non-empty value wins over the active provider's own key. Setting `TYPESAFE_API_KEY` in the

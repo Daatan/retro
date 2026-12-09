@@ -17,7 +17,9 @@
 #                hour is fine again: one message instead of a 🚨 followed by a ✅
 #   recovered  — the previous state was broken, the last hour is not and saw real successes
 #   ok         — nothing to say
-# A broken hour = at least 3 errors and errors are at least half of the calls. Quiet hours
+# A broken hour = at least 3 errors and errors are at least half of the calls. `status=blocked`
+# lines (the provider's content filter refused the article: Gemini Decision 1 on ~15% of Hebrew
+# political news, retro#1188) are neither: the provider answered, there is just no score. Quiet hours
 # (no jev_gate calls; traffic is bursty) are skipped: the verdict is taken on the latest
 # hour that had calls, and if none did the state is left as it was.
 #
@@ -33,7 +35,8 @@
 # exhausted balance or key limit, an outage) articles just go through to the full Haiku
 # extraction, nothing user-visible breaks, and the only symptom is cost. On 2026-10-04
 # TypeSafe returned 402 for ~6h and nobody noticed until a manual look at the log.
-# Jev now runs on an OpenRouter key shared with daatan, with a weekly limit.
+# The live provider is JEV_PROVIDER: Gemini Decision 1 on a Google API key since retro#1188,
+# before that Jev 1.13 on an OpenRouter key.
 #
 # Never sends anything itself; the workflow owns the Telegram call. Test hooks:
 # ORACLE_LOG (log path), JEV_CHECK_NOW (a `date -d` time to evaluate at), JEV_STATE.
@@ -96,6 +99,7 @@ OUT=$(tac "$LOG" 2>/dev/null | head -n 2000000 2>/dev/null | LC_ALL=C awk -v hou
   { h = substr($0, 1, 13) }
   !(h in want) { next }
   index($0, " status=ok ") > 0 { o[h]++; next }
+  index($0, " status=blocked ") > 0 { next }
   {
     e[h]++
     s = $0

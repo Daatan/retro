@@ -159,7 +159,9 @@ LOW = {"nouls": [0.05, 0.02], "max_noul": 0.05, "sentences": ["a", "b"], "ms": 4
 HIGH = {"nouls": [0.9, 0.02], "max_noul": 0.9, "sentences": ["a", "b"], "ms": 40, "neg": 0.03, "tok_in": 50}
 
 
-async def _process(monkeypatch, *, alt, enforce, pass1, cls=None, class_enabled=True, extractor=None):
+async def _process(monkeypatch, *, alt, enforce, pass1, cls=None, class_enabled=True, extractor=None,
+                   live="openrouter"):
+    monkeypatch.setattr(forecaster, "current_provider", lambda: js.PROVIDERS[live])
     monkeypatch.setattr(api_settings, "jev_alt_enabled", alt)
     monkeypatch.setattr(api_settings, "jev_alt_provider", "gemini-decision")
     monkeypatch.setattr(api_settings, "jev_gate_enabled", True)
@@ -222,3 +224,21 @@ async def test_class_disabled_no_class_alt(monkeypatch):
     _, gate, klass, _ = await _process(monkeypatch, alt=True, enforce=False, pass1=_pass1(HIGH),
                                        class_enabled=False)
     assert len(gate) == 1 and klass == []
+
+
+async def test_alt_that_is_the_live_provider_fires_nothing(monkeypatch):
+    """After the switch to Decision 1 (retro#1188) the same request must not go out twice."""
+    _, gate, klass, _ = await _process(monkeypatch, alt=True, enforce=False, pass1=_pass1(HIGH),
+                                       live="gemini-decision")
+    assert gate == [] and klass == []
+
+
+async def test_blocked_live_pass1_fails_open_and_logs_blocked(monkeypatch, caplog):
+    """Decision 1 live: a refused article is extracted anyway and its gate line says `blocked`."""
+    caplog.set_level(logging.INFO, logger="forecast_api.forecaster")
+    out, _, _, ex = await _process(monkeypatch, alt=False, enforce=True, live="gemini-decision",
+                                   pass1=_pass1({"err": "JevBlocked('prohibited_content')", "ms": 30}))
+    assert out is not None
+    ex.assert_awaited()
+    (line,) = [r.getMessage() for r in caplog.records if "event=jev_gate " in r.getMessage()]
+    assert "would_skip=False" in line and " status=blocked " in line

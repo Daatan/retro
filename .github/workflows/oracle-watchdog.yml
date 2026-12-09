@@ -205,7 +205,7 @@ jobs:
           fi
           # The script already strips <>&"| from the status text, so it is HTML-safe.
           TOP=$(printf '%s' "$TOP_B64" | base64 -d)
-          FIX='Likely: OpenRouter key weekly limit or balance (402), or a provider outage.\nFix: raise the limit / top up on openrouter.ai, or switch provider — retro <code>infra/jev-provider.sh</code>.'
+          FIX='Likely: the live provider (JEV_PROVIDER) ran out of quota or lost its key: Gemini Decision 1 (429 / 403, Google API key in project daatan-vertex) or Jev on OpenRouter (402, balance or key limit); or a provider outage.\nFix: raise the quota / top up, or switch provider — retro <code>docs/ORACLE_DEPLOY.md</code>, Jev providers.'
           case "$ACTION" in
             alert)
               MSG=$(printf '🚨 <b>Oracle: Jev calls are failing</b>\n\nHour %s:00 (box time): %s errors, %s ok. Broken %s of the last %s checked hours (since %s:00).\nMost common error: <code>%s</code>\n\nFail-open, so forecasts still work, but every article now goes to full Haiku extraction (the Jev gate saves nothing).\n'"$FIX" \

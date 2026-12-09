@@ -30,7 +30,8 @@ from typing import Optional, Sequence
 
 from forecast_api.jev_class import jev_evidence_classes
 from forecast_api.jev_shadow import (
-    PROVIDERS, _TASKS, JevProvider, jev_pass1, question_fingerprint, resolve_api_key, script_of,
+    PROVIDERS, _TASKS, JevProvider, jev_pass1, pass1_status, question_fingerprint, resolve_api_key,
+    script_of,
 )
 
 logger = logging.getLogger(__name__)
@@ -57,11 +58,6 @@ def _schedule(coro) -> Optional[asyncio.Task]:
     return task
 
 
-def _status(res: dict) -> str:
-    err = res.get("err") or ""
-    if err.startswith("JevBlocked"):
-        return "blocked"
-    return (res.get("skip") or err or "ok")[:80]
 
 
 def fire_jev_gate_alt(*, text: str, question: str, url: Optional[str], n_preds: Optional[int],
@@ -75,7 +71,7 @@ def fire_jev_gate_alt(*, text: str, question: str, url: Optional[str], n_preds: 
             if p is not None and key:
                 res = await jev_pass1(text=text, question=question, api_key=key, api_url=p.url,
                                       model=p.model, timeout_s=timeout_s, with_neg=False)
-                status = _status(res)
+                status = pass1_status(res)
             max_noul = res.get("max_noul")
             logger.info(
                 "event=jev_gate_alt provider=%s max_noul=%s live_max_noul=%s n_preds=%s status=%s "

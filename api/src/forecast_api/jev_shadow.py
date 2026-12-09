@@ -152,11 +152,14 @@ PROVIDERS: dict[str, JevProvider] = {
     "clef": JevProvider("clef", _CF_URL + "clef", "clef",
                         "/retro/prod/secrets/CLOUDFLARE_AI_API_TOKEN", "CLOUDFLARE_AI_API_TOKEN", False),
     # Gemini Decision 1 (retro#1188): the same noul/choice/score judgments, Google's wire format
-    # (`_post` adapts it). Uncalibrated: on Jev's offline gate bench it matched Jev at a
-    # threshold of ~0.15, not 0.07. Runs beside the live provider via JEV_ALT_ENABLED.
+    # (`_post` adapts it). Calibrated 2026-12-09 on Jev's offline benches: gate AUC 0.884 vs
+    # Jev's 0.891, and the same 10% skip with 0 claims lost at a threshold of 0.146 (Jev: 0.07),
+    # so it runs with JEV_GATE_THRESHOLD=0.15, not 0.07; class corrector 33/40 gold, as Jev.
+    # It scores higher than Jev on the same article. Its content filter refuses ~15% of Hebrew
+    # political articles (JevBlocked): those fail open and log `status=blocked`.
     "gemini-decision": JevProvider("gemini-decision", GEMINI_DECISIONS_URL, "gemini-decision-1",
                                    "/retro/prod/secrets/GEMINI_DECISION_API_KEY", "GEMINI_DECISION_API_KEY",
-                                   False),
+                                   True),
 }
 _PROVIDER: dict = {}  # {"at": monotonic, "p": JevProvider} — the current choice, TTL-cached
 
@@ -605,6 +608,16 @@ async def jev_pass1(
     finally:
         out["ms"] = round((time.perf_counter() - t0) * 1000)
     return out
+
+
+def pass1_status(res: dict) -> str:
+    """The `status=` of a pass-1 log line: `ok`, `blocked` (the provider refused the input,
+    JevBlocked: no answer exists, which is not an outage) or the skip/err reason, cut to 80
+    characters."""
+    err = res.get("err") or ""
+    if err.startswith("JevBlocked"):
+        return "blocked"
+    return (res.get("skip") or err or "ok")[:80]
 
 
 def evaluate_jev_gate(pass1: Optional[dict], threshold: float) -> tuple[bool, Optional[float]]:

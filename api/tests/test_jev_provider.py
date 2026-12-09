@@ -5,6 +5,7 @@ import json
 import logging
 
 import httpx
+import pytest
 
 from forecast_api import jev_shadow as js
 from forecast_api.config import settings
@@ -116,9 +117,10 @@ def _gemini_transport(seen: list, *, status=200, body=None):
     return httpx.MockTransport(handler)
 
 
-def test_gemini_preset_is_uncalibrated_with_its_own_key():
+def test_gemini_preset_is_calibrated_with_its_own_key():
+    """Calibrated 2026-12-09 (retro#1188): with it live, the gate and the class corrector enforce."""
     p = js.PROVIDERS["gemini-decision"]
-    assert p.url == js.GEMINI_DECISIONS_URL and p.model == "gemini-decision-1" and not p.calibrated
+    assert p.url == js.GEMINI_DECISIONS_URL and p.model == "gemini-decision-1" and p.calibrated
     assert p.key_env == "GEMINI_DECISION_API_KEY"
     assert p.key_ssm == "/retro/prod/secrets/GEMINI_DECISION_API_KEY"
 
@@ -162,3 +164,16 @@ def test_gemini_content_block_raises_jevblocked_other_400_raises_http_error():
         asyncio.run(ask(_gemini_transport([], status=400, body=blocked)))
     with pytest.raises(httpx.HTTPStatusError):
         asyncio.run(ask(_gemini_transport([], status=400, body={"error": {"message": "bad field"}})))
+
+
+@pytest.mark.parametrize("res,status", [
+    ({"nouls": [0.2], "max_noul": 0.2}, "ok"),
+    ({"err": "JevBlocked('prohibited_content')"}, "blocked"),
+    ({"err": "HTTPStatusError('402 Payment Required')"}, "HTTPStatusError('402 Payment Required')"),
+    ({"skip": "no_sentences"}, "no_sentences"),
+    ({"err": "x" * 200}, "x" * 80),
+])
+def test_pass1_status(res, status):
+    """A content-filter refusal logs `status=blocked`, which the watchdog does not count as an
+    error; every other failure keeps its reason."""
+    assert js.pass1_status(res) == status

@@ -189,6 +189,17 @@ class CheckOracleJev(_TmpDir):
         self.assertMatches(self.check(log, "2026-11-18 05:12", state),
                            {"action": "recovered", "hour": "2026-11-18 04", "ok": 5})
 
+    def test_content_filter_refusals_are_not_errors(self) -> None:
+        # retro#1188: Gemini Decision 1 refuses some Hebrew political articles (`status=blocked`).
+        # An hour of 2 ok and 8 blocked is not an outage: neither count moves.
+        blocked = ("2026-11-18 01:{m:02d}:40,000 INFO forecast_api.forecaster — event=jev_gate would_skip=False "
+                   "enforce=True max_noul=none threshold=0.15 n_preds=2 status=blocked late=False "
+                   "script=he language=he n_sents=0 jev_ms=")
+        text = jev_log([("2026-11-18 01", 2, 0, 20)]) + "".join(blocked.format(m=m) + "\n" for m in range(8))
+        log = self.write("blocked.log", text)
+        self.assertMatches(self.check(log, "2026-11-18 02:12", str(self.dir / "s-blocked")),
+                           {"action": "ok", "hour": "2026-11-18 01", "err": 0, "ok": 2})
+
     def test_judges_the_latest_hour_with_calls_when_the_last_was_quiet(self) -> None:
         log = self.write("quiet.log", jev_log([("2026-11-18 01", 0, 6, 20), ("2026-11-18 02", 0, 0, 20)]))
         self.assertMatches(self.check(log, "2026-11-18 03:12", str(self.dir / "s-quiet")),

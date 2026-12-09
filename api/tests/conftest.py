@@ -71,7 +71,8 @@ import pytest  # noqa: E402
 
 @pytest.fixture(autouse=True)
 def _fresh_jev_provider():
-    """The Jev provider choice is TTL-cached per process (retro#901); no test inherits another's."""
+    """The Jev provider choice is resolved once per process (retro#901, platform#108); no test
+    inherits another's."""
     from forecast_api import jev_shadow
     jev_shadow._PROVIDER.clear()
     yield

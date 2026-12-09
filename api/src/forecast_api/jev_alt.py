@@ -38,12 +38,12 @@ logger = logging.getLogger(__name__)
 
 
 async def _target(name: str) -> tuple[Optional[JevProvider], Optional[str], str]:
-    """(provider, key, status). The key comes from the provider's own env var, else its SSM
-    parameter, never from `TYPESAFE_API_KEY` or the live provider's key."""
+    """(provider, key, status). The key comes from the provider's own env var only
+    (Daatan/platform#108), never from `TYPESAFE_API_KEY` or the live provider's key."""
     p = PROVIDERS.get((name or "").strip())
     if p is None:
         return None, None, "unknown_provider"
-    key = await asyncio.to_thread(resolve_api_key, "", p)
+    key = resolve_api_key("", p)
     return p, key, "ok" if key else "no_key"
 
 

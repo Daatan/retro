@@ -181,14 +181,14 @@ class TestJevGate:
         """retro#901: with an uncalibrated provider (Clef) the gate only logs, even when the
         provider is first resolved by this very pass 1 (fresh worker, or right after a switch)."""
         from forecast_api import jev_shadow as js
-        clef = js.JevProvider("clef-flash", "https://cf/x", "clef-flash", "/k", "K", False)
+        clef = js.JevProvider("clef-flash", "https://cf/x", "clef-flash", "K", False)
         seen: list = []
 
         def fire(**kwargs):
             seen.append(kwargs)
 
             async def go():
-                js._PROVIDER.update(at=time.monotonic(), p=clef)   # what resolve_target does
+                js._PROVIDER.update(p=clef)   # what resolve_target does
                 return LOW
             return asyncio.get_running_loop().create_task(go())
         ex = _extractor_spy()

@@ -6,8 +6,8 @@ Source-level tests (SQL text, OAuth scope, global declaration order) read the
 file as plain text and require no dependencies beyond the stdlib.
 
 Runtime tests (Tavily 432 flag, GDELT circuit breaker) import the module and
-are skipped automatically when optional deps (httpx, google-cloud-bigquery,
-boto3) are not installed in the test environment.
+are skipped automatically when optional deps (httpx, google-cloud-bigquery)
+are not installed in the test environment.
 """
 
 import ast
@@ -46,46 +46,21 @@ needs_deps = pytest.mark.skipif(not _can_import(), reason="httpx / pipeline deps
 
 
 # ---------------------------------------------------------------------------
-# retro#708 — make this file's own first line true again
+# retro#708 — make this file's own first line true: "no API keys required"
 #
-# The docstring above says "no network calls, no API keys required". It wasn't:
-# `_secret()` falls back to SSM whenever an env var is absent, and `_fresh_ws()`
-# re-imports the module 50-odd times, so a full local run made ~700 live SSM
-# lookups (6m43s wall clock) and came back holding this machine's real provider
-# keys. That is both the slowness and the bug — a resolvable NEWS_INDEXER_URL puts
-# news-indexer at the head of the chain, which is why the Google-CSE ordering test
-# failed here and passed in CI.
-#
-# Priming os.environ with a sentinel makes `_secret()` return before it ever
-# reaches boto3. The names come from the source text, which is how the rest of this
-# file already works (see "Source-level tests" above) and avoids needing an import
-# to find out what to set before importing. `_fresh_ws()` then blanks the module
-# attributes, so tests see credentials absent unless they set one themselves.
+# `_secret()` reads the process env (only the env since Daatan/platform#108; before
+# that it fell back to SSM, and a full local run made ~700 live lookups). A
+# developer's shell can still hold real provider keys, and a resolvable
+# NEWS_INDEXER_URL puts news-indexer at the head of the chain, which is why the
+# Google-CSE ordering test once failed here and passed in CI. `_fresh_ws()` blanks
+# every registered credential, so tests see them absent unless they set one.
 # ---------------------------------------------------------------------------
-
-_SECRET_NAMES = tuple(sorted(set(re.findall(r'_secret\(\s*"([A-Z0-9_]+)"', _SOURCE))))
-assert _SECRET_NAMES, "no _secret() calls found — has web_search.py's secret loading changed?"
-
-
-@pytest.fixture(autouse=True, scope="session")
-def _no_ssm_in_tests():
-    """Every provider secret resolves from the environment, so SSM is never called."""
-    import os
-    saved = {n: os.environ.get(n) for n in _SECRET_NAMES}
-    for n in _SECRET_NAMES:
-        os.environ[n] = "test-sentinel-not-a-real-key"
-    yield
-    for n, v in saved.items():
-        if v is None:
-            os.environ.pop(n, None)
-        else:
-            os.environ[n] = v
 
 
 def _fresh_ws():
     """Import web_search with reset globals, and with every provider credential BLANK.
 
-    Re-importing re-runs the module's `_secret()` calls, which read SSM — so on a
+    Re-importing re-runs the module's `_secret()` calls, which read the env — so on a
     machine with real credentials the module comes back with live provider keys and
     the chain under test is not the chain CI runs. That is not hypothetical: it made
     `TestGoogleCseProvider::test_runs_before_serpapi_when_configured` fail locally and
@@ -103,10 +78,7 @@ def _fresh_ws():
         if "tm.web_search" in key:
             del sys.modules[key]
     import tm.web_search as ws
-    assert set(ws._SECRET_GLOBALS) == set(_SECRET_NAMES), (
-        "the source-scraped secret names no longer match the module's own registry — "
-        "the SSM-free fixture would miss one, and it would start reaching the network"
-    )
+    assert ws._SECRET_GLOBALS, "no _secret() calls registered — has the secret loading changed?"
     for name in ws._SECRET_GLOBALS:
         setattr(ws, name, None)
     # The machine's own hardware is ambient too: on a GCE VM, BigQuery would come up through
@@ -1154,25 +1126,23 @@ class TestQuotaFlagTTL:
 
 class TestSecretLoadingLogsLoudly:
     @needs_deps
-    def test_secret_failure_logs_at_warning_not_debug(self, caplog, monkeypatch):
-        """An SSM Parameter Store failure must be visible without debug logging enabled —
-        this used to be logger.debug(), which silently hid missing providers."""
+    def test_secret_reads_the_env_only(self, monkeypatch):
+        """Daatan/platform#108: env or nothing. An unset or empty var is no key, and the name
+        is registered either way, so _log_unresolved_secrets() can name it."""
         ws = _fresh_ws()
         monkeypatch.delenv("SOME_TEST_ENV_VAR", raising=False)
+        assert ws._secret("SOME_TEST_ENV_VAR") is None
+        assert "SOME_TEST_ENV_VAR" in ws._SECRET_GLOBALS
+        monkeypatch.setenv("SOME_TEST_ENV_VAR", "")
+        assert ws._secret("SOME_TEST_ENV_VAR") is None
+        monkeypatch.setenv("SOME_TEST_ENV_VAR", "v")
+        assert ws._secret("SOME_TEST_ENV_VAR") == "v"
+        ws._SECRET_GLOBALS.discard("SOME_TEST_ENV_VAR")
 
-        class _FailingClient:
-            def get_parameter(self, Name, WithDecryption):
-                raise RuntimeError("simulated SSM Parameter Store failure")
-
-        with patch("boto3.client", return_value=_FailingClient()):
-            with caplog.at_level("WARNING", logger="tm.web_search"):
-                result = ws._secret("SOME_TEST_ENV_VAR", "/retro/prod/secrets/SOME_TEST_KEY")
-
-        assert result is None
-        assert any(
-            r.levelname == "WARNING" and "/retro/prod/secrets/SOME_TEST_KEY" in r.message
-            for r in caplog.records
-        ), "secret-load failure must log at WARNING with the parameter name"
+    def test_no_cloud_secret_store_fallback(self):
+        """The SSM fallback is gone for good (platform#108): no SSM client, no parameter path."""
+        assert 'client("ssm"' not in _SOURCE and "/retro/prod/secrets" not in _SOURCE
+        assert "_refresh_keys_if_stale" not in _SOURCE
 
     @needs_deps
     def test_log_unresolved_secrets_reports_missing_keys(self, caplog):
@@ -1186,8 +1156,30 @@ class TestSecretLoadingLogsLoudly:
             ws._log_unresolved_secrets()
 
         messages = [r.message for r in caplog.records if r.levelname == "WARNING"]
-        assert any("/retro/prod/secrets/BRIGHTDATA_API_KEY" in m for m in messages)
-        assert not any("/retro/prod/secrets/SERPAPI_API_KEY" in m for m in messages)
+        assert any("BRIGHTDATA_API_KEY" in m for m in messages)
+        assert not any("SERPAPI_API_KEY" in m for m in messages)
+
+    @needs_deps
+    def test_gcp_key_is_not_missing_on_gce(self, caplog, tmp_path):
+        """On a GCE VM BigQuery runs through ADC (platform#81), so an unset GCP_SA_KEY_JSON is
+        not a disabled provider there and must not log as one; elsewhere it still does."""
+        ws = _fresh_ws()
+        for name in ws._SECRET_GLOBALS:
+            setattr(ws, name, "present")
+        ws.GCP_SA_KEY_JSON = None
+
+        caplog.clear()
+        with caplog.at_level("WARNING", logger="tm.web_search"):
+            ws._log_unresolved_secrets()
+        assert any("secret=GCP_SA_KEY_JSON" in r.getMessage() for r in caplog.records)
+
+        dmi = tmp_path / "product_name"
+        dmi.write_text("Google Compute Engine\n")
+        ws._DMI_PRODUCT_NAME_FILE = str(dmi)
+        caplog.clear()
+        with caplog.at_level("WARNING", logger="tm.web_search"):
+            ws._log_unresolved_secrets()
+        assert not any(r.levelname == "WARNING" for r in caplog.records)
 
     @needs_deps
     def test_unresolved_secret_emits_structured_event_per_key(self, caplog):
@@ -1205,10 +1197,8 @@ class TestSecretLoadingLogsLoudly:
         events = [r.getMessage() for r in caplog.records
                   if "event=search_secret_missing" in r.getMessage()]
         assert sorted(events) == [
-            "event=search_secret_missing secret=BRIGHTDATA_API_KEY "
-            "ssm=/retro/prod/secrets/BRIGHTDATA_API_KEY",
-            "event=search_secret_missing secret=TAVILY_API_KEY "
-            "ssm=/retro/prod/secrets/TAVILY_API_KEY",
+            "event=search_secret_missing secret=BRIGHTDATA_API_KEY",
+            "event=search_secret_missing secret=TAVILY_API_KEY",
         ]
 
     @needs_deps

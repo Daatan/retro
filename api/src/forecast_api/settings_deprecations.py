@@ -16,10 +16,15 @@ from __future__ import annotations
 
 from typing import Iterable, Mapping
 
-# env var (upper case) -> what to do instead. Empty on purpose: #933 removed
-# ``openrouter_api_key`` from the api, but the shared env still feeds ``tm.config``, so warning
-# on it would be noise. Add an entry only when the variable is dead everywhere.
-DEPRECATED_ENV: dict[str, str] = {}
+# env var (upper case) -> what to do instead. #933 removed ``openrouter_api_key`` from the api,
+# but the shared env still feeds ``tm.config``, so it is not listed: warning on it would be
+# noise. Add an entry only when the variable is dead everywhere.
+DEPRECATED_ENV: dict[str, str] = {
+    # Daatan/platform#108: secrets and the Jev provider come from the env only.
+    "JEV_API_KEY_SSM_NAME": "removed; the legacy Jev path reads TYPESAFE_API_KEY, a preset its own env var",
+    "JEV_PROVIDER_SSM_NAME": "removed; set JEV_PROVIDER in the env (oracul-env) and restart",
+    "JEV_PROVIDER_TTL_SECONDS": "removed; JEV_PROVIDER is read once per process",
+}
 
 # Prefixes that belong to this service's own settings. Deliberately narrow: a false positive is
 # only a log line, but a noisy one trains people to ignore it.

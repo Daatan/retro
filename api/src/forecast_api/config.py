@@ -877,9 +877,9 @@ class ApiSettings(BaseSettings):
     # Haiku extractor returns, runs TypeSafe's Jev on the same article in the background
     # (pass 1: one noul per sentence; pass 2: stance/settled/claim_strength on the top
     # `min_top` sentences plus any at noul >= select_bar) and logs `event=jev_shadow` with both sides. The key
-    # is the active provider's (see `jev_provider` below; prod: the `openrouter` preset, SSM
-    # `/retro/prod/secrets/OPENROUTER_JEV_API_KEY`), read from its env var, else its SSM
-    # parameter (looked up once per process); with neither, every article logs `skip=no_key`.
+    # is the active provider's (see `jev_provider` below; prod: the `gemini-decision` preset,
+    # GEMINI_DECISION_API_KEY), read from its env var only (Daatan/platform#108); without it,
+    # every article logs `skip=no_key`.
     # A non-empty `typesafe_api_key` (TYPESAFE_API_KEY, the direct-TypeSafe key) outranks the
     # provider's key and is sent to whichever provider is active; prod leaves it unset. Candidates are
     # rank-based (retro#845): on 165 live pairs the absolute bar 0.5 passed ~3.6 sentences/article
@@ -892,20 +892,13 @@ class ApiSettings(BaseSettings):
     jev_segment_v2: bool = False
     typesafe_api_key: str = ""
     jev_shadow_api_url: str = "https://api.typesafe.ai/v1/systemone"
-    # Legacy provider path only (no JEV_PROVIDER in env or SSM): the SSM SecureString the key
-    # is read from when TYPESAFE_API_KEY is unset. jev-openrouter.conf points it at the
-    # OpenRouter key together with JEV_SHADOW_API_URL and JEV_MODEL, as the fallback for an
-    # unreadable JEV_PROVIDER. A named preset (retro#901) carries its own key parameter and
-    # ignores this.
-    jev_api_key_ssm_name: str = "/retro/prod/secrets/TYPESAFE_API_KEY"
     # retro#901: provider switch. One of jev_shadow.PROVIDERS (typesafe, openrouter, clef-flash,
-    # clef): sets URL, model and key together. JEV_PROVIDER (env) wins; else the SSM parameter
-    # below, re-read every `jev_provider_ttl_seconds`, so a switch is one
-    # `aws ssm put-parameter --overwrite` with no restart; neither → the three explicit settings
-    # above. Providers marked uncalibrated (Clef) run log-only: gate and class enforce are ignored.
+    # clef, gemini-decision): sets URL, model and key env var together. Read once per process
+    # (Daatan/platform#108 removed the SSM parameter and its 60 s re-read), so a switch is a new
+    # `oracul-env` version, the .env rewritten and a restart. Unset → the legacy path:
+    # JEV_SHADOW_API_URL, JEV_MODEL and the TYPESAFE_API_KEY key. Providers marked uncalibrated
+    # (Clef) run log-only: gate and class enforce are ignored.
     jev_provider: str = ""
-    jev_provider_ssm_name: str = "/retro/prod/secrets/JEV_PROVIDER"
-    jev_provider_ttl_seconds: float = 60.0
     # retro#863: the Jev model every Jev call requests (shadow, gate, gate A/B, class) — pinned,
     # not `jev-latest`, because the gate threshold and the class/stance results were measured on
     # one served version. Every jev_* log line carries the version the API reports back
@@ -986,7 +979,7 @@ class ApiSettings(BaseSettings):
     # `jev_alt_provider` (`event=jev_gate_alt`: its max_noul beside the live one and Haiku's
     # n_preds), and every article the live class corrector ran on gets the same class requests
     # (`event=jev_class_alt`). Background, never awaited: the live provider keeps deciding. The
-    # provider's key comes from its own env var / SSM parameter (gemini-decision:
+    # provider's key comes from its own env var (gemini-decision:
     # GEMINI_DECISION_API_KEY). Offline, Gemini Decision 1 matched Jev on the gate (at a
     # threshold of ~0.15) and on evidence_class (33/40 each), and refused 8 of 55 Hebrew
     # articles outright; refusals log as `blocked`. Rides on jev_gate_enabled / jev_class_enabled.

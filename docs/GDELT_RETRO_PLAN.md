@@ -1,6 +1,6 @@
 # GDELT as a free, deterministic search for Duel / Bediavad — plan
 
-> **Update 2026-10-29:** the key now lives in SSM Parameter Store `/retro/prod/secrets/GCP_SA_KEY_JSON` (docs#122), not Secrets Manager `daatan/gcp-service-account-key` as written below. This plan is kept as written.
+> **Update 2026-12-10:** the code reads the key from the env var `GCP_SA_KEY_JSON` only (Daatan/platform#108), and a GCE VM needs none: BigQuery uses ADC, the VM's own service account (Daatan/platform#81). **Update 2026-10-29:** the key lived in SSM Parameter Store `/retro/prod/secrets/GCP_SA_KEY_JSON` (docs#122), not Secrets Manager `daatan/gcp-service-account-key` as written below. This plan is kept as written.
 
 > Goal: give the retro engines (Bediavad source-leaderboard + Duel) a **free,
 > reproducible, historical** article-discovery layer, **without changing the

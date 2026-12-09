@@ -9,7 +9,5 @@
 #
 # One repo-relative path per line; `#` starts a comment. Tests are not checked.
 
-api/src/forecast_api/jev_shadow.py   # SSM key read: phase 2, secrets from env
-pipeline/src/tm/duel_report.py       # SSM key read: phase 2, secrets from env
 pipeline/src/tm/gdelt_bq_ingest.py   # GDELT's public BigQuery dataset: a data source, wants an adapters/ module
-pipeline/src/tm/web_search.py        # SSM key read (phase 2) + GDELT BigQuery (as above)
+pipeline/src/tm/web_search.py        # GDELT BigQuery (as above)

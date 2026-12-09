@@ -10,9 +10,8 @@ Comparison protocol:
   TM probability  : Oracul API forecast using articles published <= T, converted (stance+1)/2
 
 TM predictions are fetched live from oracle.daatan.com (or ORACLE_URL) and
-cached in data/duel_oracle/{event_id}.json.  Set ORACLE_API_KEY, or rely on
-the SSM fallback (/daatan/shared/secrets/ORACLE_API_KEY — the same shared
-parameter daatan's app reads) before running.
+cached in data/duel_oracle/{event_id}.json.  Set ORACLE_API_KEY before running
+(env only since Daatan/platform#108; the SSM fallback is gone).
 
 Usage:
     ORACLE_API_KEY=sk-... DATA_DIR=data python -m tm.duel_report
@@ -173,17 +172,6 @@ def fetch_tm_probabilities_oracle(data_dir: Path, events: list[dict], t_days: in
     """
     oracle_url = os.environ.get("ORACLE_URL", "https://oracle.daatan.com").rstrip("/")
     api_key = os.environ.get("ORACLE_API_KEY", "")
-    if not api_key:
-        try:
-            import boto3
-            ssm = boto3.client("ssm", region_name="eu-central-1")
-            api_key = ssm.get_parameter(
-                Name="/daatan/shared/secrets/ORACLE_API_KEY", WithDecryption=True
-            )["Parameter"]["Value"].strip()
-            console.print("[dim]Oracul API key loaded from SSM Parameter Store[/dim]")
-        except Exception as e:  # noqa: BLE001 - logged, fail-open
-            console.print(f"[red]ORACLE_API_KEY not set and SSM fetch failed: {e}[/red]")
-
     if not api_key:
         console.print("[red bold]No Oracle API key — cannot fetch TM predictions. Set ORACLE_API_KEY.[/red bold]")
         return {}

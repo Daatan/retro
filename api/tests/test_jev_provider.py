@@ -1,4 +1,5 @@
-"""Jev provider switch (retro#901): one name picks URL + model + key; SSM-driven, TTL-cached."""
+"""Jev provider switch (retro#901): one name picks URL + model + key; env only, once per process
+(Daatan/platform#108)."""
 
 import asyncio
 import json
@@ -21,32 +22,26 @@ def test_env_provider_wins(monkeypatch):
     monkeypatch.setattr(settings, "jev_provider", "openrouter")
     p = js.resolve_provider()
     assert p.url == "https://openrouter.ai/api/v1/systemone" and p.model == "typesafe/jev-1.13"
-    assert p.key_ssm == "/retro/prod/secrets/OPENROUTER_JEV_API_KEY" and js.current_provider() is p
+    assert p.key_env == "OPENROUTER_JEV_API_KEY" and js.current_provider() is p
 
 
-def test_ssm_provider_is_ttl_cached_and_switchable(monkeypatch, caplog):
-    monkeypatch.setattr(settings, "jev_provider_ssm_name", "/retro/prod/secrets/JEV_PROVIDER")
-    value = {"v": "openrouter"}
-    reads = []
-    monkeypatch.setattr(js, "_read_ssm", lambda name: reads.append(name) or value["v"])
+def test_provider_is_resolved_once_per_process(monkeypatch, caplog):
+    """Daatan/platform#108: no SSM parameter and no TTL re-read. The env cannot change under a
+    running process, so a switch is a restart; the provider is resolved and logged once."""
+    monkeypatch.setattr(settings, "jev_provider", "openrouter")
     caplog.set_level(logging.INFO, logger="forecast_api.jev_shadow")
     assert js.resolve_provider().name == "openrouter"
-    value["v"] = "typesafe"
-    assert js.resolve_provider().name == "openrouter"  # inside the TTL: no re-read
-    assert reads == ["/retro/prod/secrets/JEV_PROVIDER"]
-    monkeypatch.setattr(settings, "jev_provider_ttl_seconds", 0.0)
-    assert js.resolve_provider().name == "typesafe"
-    assert sum("event=jev_provider name=" in r.message for r in caplog.records) == 2
+    monkeypatch.setattr(settings, "jev_provider", "typesafe")
+    assert js.resolve_provider().name == "openrouter"
+    lines = [r.message for r in caplog.records if "event=jev_provider name=" in r.message]
+    assert len(lines) == 1 and "name=openrouter source=env" in lines[0]
 
 
-def test_ssm_blip_keeps_last_choice(monkeypatch):
-    monkeypatch.setattr(settings, "jev_provider_ssm_name", "/x")
-    monkeypatch.setattr(settings, "jev_provider_ttl_seconds", 0.0)
-    value = {"v": "openrouter"}
-    monkeypatch.setattr(js, "_read_ssm", lambda name: value["v"])
-    assert js.resolve_provider().name == "openrouter"
-    value["v"] = None
-    assert js.resolve_provider().name == "openrouter"
+def test_provider_module_reads_no_cloud_store():
+    """The SSM path is gone for good: no SSM name, no reader, no boto3 import."""
+    import inspect
+    src = inspect.getsource(js)
+    assert "boto3" not in src and "_read_ssm" not in src and "/retro/prod/secrets" not in src
 
 
 def test_unknown_provider_falls_back_to_legacy(monkeypatch, caplog):
@@ -58,7 +53,6 @@ def test_unknown_provider_falls_back_to_legacy(monkeypatch, caplog):
 def test_clef_needs_account_and_is_uncalibrated(monkeypatch):
     monkeypatch.setattr(settings, "jev_provider", "clef-flash")
     monkeypatch.delenv("CLOUDFLARE_ACCOUNT_ID", raising=False)
-    monkeypatch.setattr(js, "_read_ssm", lambda name: None)
     assert js.resolve_provider().name == "custom"  # no account id → legacy, never a broken URL
     js._PROVIDER.clear()
     monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", "acc123")
@@ -68,13 +62,19 @@ def test_clef_needs_account_and_is_uncalibrated(monkeypatch):
 
 
 def test_key_is_per_provider(monkeypatch):
-    import tm.web_search
-    asked = []
-    monkeypatch.setattr(tm.web_search, "_secret", lambda env, name: asked.append((env, name)) or "k-" + env)
-    assert js.resolve_api_key(provider=js.PROVIDERS["openrouter"]) == "k-OPENROUTER_JEV_API_KEY"
-    assert js.resolve_api_key(provider=js.PROVIDERS["typesafe"]) == "k-TYPESAFE_API_KEY"
-    js.resolve_api_key(provider=js.PROVIDERS["openrouter"])
-    assert [n for _, n in asked] == ["/retro/prod/secrets/OPENROUTER_JEV_API_KEY", js.KEY_SSM_NAME]
+    monkeypatch.setenv("OPENROUTER_JEV_API_KEY", "k-or")
+    monkeypatch.setenv("TYPESAFE_API_KEY", "k-ts")
+    assert js.resolve_api_key(provider=js.PROVIDERS["openrouter"]) == "k-or"
+    assert js.resolve_api_key(provider=js.PROVIDERS["typesafe"]) == "k-ts"
+
+
+def test_key_comes_from_env_only(monkeypatch):
+    """Daatan/platform#108: an unset env var is no key; nothing falls back to a cloud store."""
+    monkeypatch.delenv("GEMINI_DECISION_API_KEY", raising=False)
+    assert js.resolve_api_key(provider=js.PROVIDERS["gemini-decision"]) is None
+    monkeypatch.setenv("GEMINI_DECISION_API_KEY", "")
+    assert js.resolve_api_key(provider=js.PROVIDERS["gemini-decision"]) is None
+    assert js.resolve_api_key("explicit", js.PROVIDERS["gemini-decision"]) == "explicit"
 
 
 def test_cloudflare_envelope_chunks_and_noul_schema():
@@ -122,7 +122,6 @@ def test_gemini_preset_is_calibrated_with_its_own_key():
     p = js.PROVIDERS["gemini-decision"]
     assert p.url == js.GEMINI_DECISIONS_URL and p.model == "gemini-decision-1" and p.calibrated
     assert p.key_env == "GEMINI_DECISION_API_KEY"
-    assert p.key_ssm == "/retro/prod/secrets/GEMINI_DECISION_API_KEY"
 
 
 def test_gemini_wire_format():

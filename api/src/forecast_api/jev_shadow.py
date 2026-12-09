@@ -13,14 +13,15 @@ This module runs that design next to the live Haiku extraction and logs one
 traffic rather than a 150-article sample. It never touches the response: it is fired as a
 background task after the extractor returns, every error is swallowed and logged, and it is
 off unless JEV_SHADOW_ENABLED is set. URL, model and key come from the provider
-`resolve_provider()` picks (retro#901): JEV_PROVIDER (env), else SSM
-`/retro/prod/secrets/JEV_PROVIDER`, else the legacy JEV_SHADOW_API_URL / JEV_MODEL /
-JEV_API_KEY_SSM_NAME settings. Each provider reads its own key from its env var, else its SSM
-SecureString (same store and fallback as the search providers' keys). Prod runs the
-`openrouter` preset, key `OPENROUTER_JEV_API_KEY`; `TYPESAFE_API_KEY` is the direct-TypeSafe
-key. Hazard: a non-empty TYPESAFE_API_KEY env var outranks the active provider's key and is
-sent to whichever provider is active (prod leaves it unset). A missing key logs
-`skip=no_key` on every article rather than going quiet.
+`resolve_provider()` picks (retro#901): JEV_PROVIDER, else the legacy JEV_SHADOW_API_URL /
+JEV_MODEL settings with the TYPESAFE_API_KEY key. Each provider reads its own key from its env
+var, and only from there (Daatan/platform#108: no SSM fallback; on the GCE VM the env is the
+.env written from Secret Manager `oracul-env`). Prod runs the `gemini-decision` preset, key
+`GEMINI_DECISION_API_KEY` (retro#1188); `openrouter` (key `OPENROUTER_JEV_API_KEY`) is the
+rollback, and `TYPESAFE_API_KEY` is the direct-TypeSafe key. Hazard: a non-empty
+TYPESAFE_API_KEY env var outranks the active provider's key and is sent to whichever provider
+is active (prod leaves it unset). A missing key logs `skip=no_key` on every article rather
+than going quiet.
 
 Two known gaps the log is built to measure, not to paper over:
 - Jev ignores negation INSIDE a score ("X will NOT happen" is scored as X), but detects a
@@ -110,9 +111,6 @@ _TASKS: set[asyncio.Task] = set()
 # Negation verdict per question — one small request per distinct question, not per article.
 _NEG_CACHE: dict[str, float] = {}
 _NEG_CACHE_MAX = 1024
-KEY_SSM_NAME = "/retro/prod/secrets/TYPESAFE_API_KEY"
-# Resolved key per SSM parameter, per process: SSM is asked once, not per article.
-_KEY: dict[str, Optional[str]] = {}
 
 
 @dataclass(frozen=True)
@@ -120,16 +118,14 @@ class JevProvider:
     """Where Jev-API calls go (retro#901). `calibrated` = the gate threshold and the class
     corrector were measured on this model; an uncalibrated provider runs log-only (gate and
     class enforce are ignored) until it is measured. `{account_id}` in `url` is filled from
-    SSM `CF_ACCOUNT_SSM_NAME`."""
+    the CLOUDFLARE_ACCOUNT_ID env var. `key_env` names the env var holding the key."""
     name: str
     url: str
     model: str
-    key_ssm: str
     key_env: str
     calibrated: bool
 
 
-CF_ACCOUNT_SSM_NAME = "/retro/prod/secrets/CLOUDFLARE_ACCOUNT_ID"
 _CF_URL = "https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/run/@cf/cloudflare/"
 # Cloudflare's REST API wraps the body in {"success", "result"} and caps a request at 64 questions.
 _CF_MAX_QUESTIONS = 64
@@ -142,15 +138,13 @@ class JevBlocked(Exception):
     exists for this article, which is not the same as the provider being down. Gemini Decision
     1 refuses ~15% of Hebrew political articles on Jev's gate bench, and 0 English (retro#1188)."""
 PROVIDERS: dict[str, JevProvider] = {
-    "typesafe": JevProvider("typesafe", API_URL, MODEL, KEY_SSM_NAME, "TYPESAFE_API_KEY", True),
+    "typesafe": JevProvider("typesafe", API_URL, MODEL, "TYPESAFE_API_KEY", True),
     # Same Jev 1.13 (served as typesafe/jev-1.13-20260917), billed through OpenRouter.
     "openrouter": JevProvider("openrouter", "https://openrouter.ai/api/v1/systemone", "typesafe/jev-1.13",
-                              "/retro/prod/secrets/OPENROUTER_JEV_API_KEY", "OPENROUTER_JEV_API_KEY", True),
+                              "OPENROUTER_JEV_API_KEY", True),
     # Cloudflare Clef (Jev-API compatible, open weights) — not measured on our data yet.
-    "clef-flash": JevProvider("clef-flash", _CF_URL + "clef-flash", "clef-flash",
-                              "/retro/prod/secrets/CLOUDFLARE_AI_API_TOKEN", "CLOUDFLARE_AI_API_TOKEN", False),
-    "clef": JevProvider("clef", _CF_URL + "clef", "clef",
-                        "/retro/prod/secrets/CLOUDFLARE_AI_API_TOKEN", "CLOUDFLARE_AI_API_TOKEN", False),
+    "clef-flash": JevProvider("clef-flash", _CF_URL + "clef-flash", "clef-flash", "CLOUDFLARE_AI_API_TOKEN", False),
+    "clef": JevProvider("clef", _CF_URL + "clef", "clef", "CLOUDFLARE_AI_API_TOKEN", False),
     # Gemini Decision 1 (retro#1188): the same noul/choice/score judgments, Google's wire format
     # (`_post` adapts it). Calibrated 2026-12-09 on Jev's offline benches: gate AUC 0.884 vs
     # Jev's 0.891, and the same 10% skip with 0 claims lost at a threshold of 0.146 (Jev: 0.07),
@@ -158,69 +152,48 @@ PROVIDERS: dict[str, JevProvider] = {
     # It scores higher than Jev on the same article. Its content filter refuses ~15% of Hebrew
     # political articles (JevBlocked): those fail open and log `status=blocked`.
     "gemini-decision": JevProvider("gemini-decision", GEMINI_DECISIONS_URL, "gemini-decision-1",
-                                   "/retro/prod/secrets/GEMINI_DECISION_API_KEY", "GEMINI_DECISION_API_KEY",
-                                   True),
+                                   "GEMINI_DECISION_API_KEY", True),
 }
-_PROVIDER: dict = {}  # {"at": monotonic, "p": JevProvider} — the current choice, TTL-cached
+_PROVIDER: dict = {}  # {"p": JevProvider} — the current choice, resolved once per process
 
 
 def _legacy_provider() -> JevProvider:
-    """No JEV_PROVIDER anywhere: the explicit settings (JEV_SHADOW_API_URL / JEV_MODEL /
-    JEV_API_KEY_SSM_NAME), exactly as before retro#901."""
+    """No JEV_PROVIDER: the explicit settings (JEV_SHADOW_API_URL / JEV_MODEL) with the
+    TYPESAFE_API_KEY key, as before retro#901."""
     from forecast_api.config import settings
-    return JevProvider("custom", settings.jev_shadow_api_url, settings.jev_model,
-                       settings.jev_api_key_ssm_name or KEY_SSM_NAME, "TYPESAFE_API_KEY", True)
-
-
-def _read_ssm(name: str) -> Optional[str]:
-    """One SSM read with short timeouts (it runs on a request path); None on any failure."""
-    try:
-        import boto3
-        from botocore.config import Config
-        client = boto3.client("ssm", region_name="eu-central-1",
-                              config=Config(connect_timeout=2, read_timeout=2, retries={"max_attempts": 1}))
-        return client.get_parameter(Name=name, WithDecryption=True)["Parameter"]["Value"].strip()
-    except Exception as exc:  # noqa: BLE001 - a missing parameter just means "not set"
-        logger.debug("jev provider: SSM %s unreadable: %r", name, exc)
-        return None
+    from forecast_api.settings_groups import grouped
+    jev = grouped(settings).jev
+    return JevProvider("custom", jev.jev_shadow_api_url, jev.jev_model, "TYPESAFE_API_KEY", True)
 
 
 def resolve_provider() -> JevProvider:
-    """The provider every Jev call uses now. JEV_PROVIDER (env) wins; else the SSM parameter
-    JEV_PROVIDER_SSM_NAME, re-read every `jev_provider_ttl_seconds` — so switching is one
-    `aws ssm put-parameter`, no restart; else the legacy explicit settings. Blocking (boto3):
-    call it off the event loop. Logs `event=jev_provider` whenever the choice changes."""
-    from forecast_api.config import settings
-    now = time.monotonic()
+    """The provider every Jev call uses: the preset JEV_PROVIDER names, else the legacy explicit
+    settings. Resolved once per process: the env cannot change under a running process, so a
+    switch is a new `oracul-env` version, the .env rewritten and a restart (Daatan/platform#108;
+    the SSM parameter and its 60 s re-read are gone). No I/O. Logs `event=jev_provider` when it
+    resolves."""
     cached = _PROVIDER.get("p")
-    if cached is not None and now - _PROVIDER["at"] < settings.jev_provider_ttl_seconds:
+    if cached is not None:
         return cached
-    name = (settings.jev_provider or "").strip()
-    source = "env"
-    if not name and settings.jev_provider_ssm_name:
-        name = (_read_ssm(settings.jev_provider_ssm_name) or "").strip()
-        source = "ssm"
-        if not name and cached is not None and cached.name != "custom":
-            # SSM blip: keep the last known choice rather than flapping to legacy.
-            _PROVIDER["at"] = now
-            return cached
+    from forecast_api.config import settings
+    from forecast_api.settings_groups import grouped
+    name = (grouped(settings).jev.jev_provider or "").strip()
     if name and name not in PROVIDERS:
         logger.warning("event=jev_provider unknown=%s known=%s — using the legacy settings",
                        name, ",".join(PROVIDERS))
         name = ""
     p = PROVIDERS[name] if name else _legacy_provider()
     if "{account_id}" in p.url:
-        acct = os.environ.get("CLOUDFLARE_ACCOUNT_ID") or _read_ssm(CF_ACCOUNT_SSM_NAME)
+        acct = os.environ.get("CLOUDFLARE_ACCOUNT_ID")
         if not acct:
             logger.warning("event=jev_provider name=%s missing=CLOUDFLARE_ACCOUNT_ID — using the legacy settings", name)
             p = _legacy_provider()
         else:
-            p = JevProvider(p.name, p.url.format(account_id=acct), p.model, p.key_ssm, p.key_env, p.calibrated)
-    if cached is None or cached != p:
-        logger.info("event=jev_provider name=%s source=%s model=%s host=%s calibrated=%s previous=%s",
-                    p.name, source if name else "settings", p.model, httpx.URL(p.url).host, p.calibrated,
-                    cached.name if cached else "none")
-    _PROVIDER.update(at=now, p=p)
+            p = JevProvider(p.name, p.url.format(account_id=acct), p.model, p.key_env, p.calibrated)
+    logger.info("event=jev_provider name=%s source=%s model=%s host=%s calibrated=%s",
+                p.name, "env" if p.name != "custom" else "settings", p.model, httpx.URL(p.url).host,
+                p.calibrated)
+    _PROVIDER["p"] = p
     return p
 
 
@@ -230,23 +203,19 @@ def current_provider() -> JevProvider:
 
 
 def resolve_api_key(configured: str = "", provider: Optional[JevProvider] = None) -> Optional[str]:
-    """Configured key, else the provider's env var, else its SSM parameter (blocking boto3
-    call — run it off the event loop)."""
+    """Configured key, else the provider's env var (Daatan/platform#108: env only)."""
     if configured:
         return configured
     p = provider or current_provider()
-    if p.key_ssm not in _KEY:
-        from tm.web_search import _secret
-        _KEY[p.key_ssm] = _secret(p.key_env, p.key_ssm)
-    return _KEY[p.key_ssm]
+    return os.environ.get(p.key_env) or None
 
 
 async def resolve_target(api_key: str = "", api_url: Optional[str] = None,
                          model: Optional[str] = None) -> tuple[Optional[str], str, str]:
     """(key, url, model) for one Jev call: explicit arguments win (tests, direct callers),
     the current provider fills the rest."""
-    p = await asyncio.to_thread(resolve_provider)
-    key = api_key or await asyncio.to_thread(resolve_api_key, "", p)
+    p = resolve_provider()
+    key = api_key or resolve_api_key("", p)
     return key, api_url or p.url, model or p.model
 
 

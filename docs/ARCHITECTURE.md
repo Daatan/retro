@@ -99,8 +99,6 @@ retro/
 │   ├── snapshot_atlas.sh        # Tar data/atlas + data/vault2 → S3 (per-cycle + latest.tgz)
 │   ├── restore_atlas.sh         # Pull latest.tgz from S3 if data/atlas/ is empty (fresh boot only)
 │   ├── snapshot_state.sh / restore_state.sh  # Back up / restore the small non-rebuildable box state (ledgers, series) to S3 (PR#1015)
-│   ├── jev-provider.sh          # Show or switch the SSM Jev provider (retro#901); no effect on the GCE VM,
-│   │                            # whose .env sets JEV_PROVIDER (docs/ORACLE_DEPLOY.md)
 │   ├── install_oracle_series_cron.sh + oracle-series.crontab  # bayesoracle node-series cron (retro#577, #896)
 │   ├── deploy_oracle.sh         # Zero-downtime API deploy: fetch → reset → uv sync → reload, then a
 │   │                            # consecutive-200 health gate that escalates to a full restart if the
@@ -111,7 +109,7 @@ retro/
 │   ├── logs.sh                  # Tail the Oracul's pipeline/oracle logs over IAP
 │   ├── oracul_remote.sh         # Sourced by both: run one command on the VM as ubuntu
 │   ├── settlement_report.py     # Runs ON the Oracul box: settlement shadow gates vs verifier
-│   ├── check_keys.sh            # Verify every secret web_search.py reads resolves (SSM /retro/prod/secrets/*) + Bedrock access
+│   ├── check_keys.sh            # Key health from a laptop: the legacy SSM copies (EC2 rollback only) + Bedrock on the EC2 box
 │   ├── remote_stats.sh          # Runs ON the Oracul box: pipeline progress stats for monitor.sh
 │   ├── oracle-api.service       # systemd unit for the Oracle API (gunicorn + uvicorn workers)
 │   ├── truthmachine.service     # systemd unit for the pipeline batch process
@@ -545,43 +543,48 @@ recovery. Full design + IAM in [`docs/ATLAS_SNAPSHOTS.md`](ATLAS_SNAPSHOTS.md).
 
 ### Required Secrets
 
-> **The live GCE VM reads these keys from its environment.** Its `.env` is written from Secret
-> Manager `oracul-env` (Daatan/platform#81), and `_secret()` tries the env before SSM. The SSM
-> parameters and AWS secrets below are what the fenced EC2 box reads. A new or renamed key has to
-> land in both places (`CLAUDE.md`).
+**Every secret comes from the process environment** (Daatan/platform#108). On the GCE VM that is
+`/home/ubuntu/truthmachine/.env`, written from Secret Manager `oracul-env` (Daatan/platform#81):
+`oracle-api.service` reads it as its `EnvironmentFile` and `ec2_run.sh` sources it for the batch
+loop. The code has no cloud secret-store fallback: `_secret()` (`web_search.py`), the Jev provider
+and its keys (`jev_shadow.py`) and `duel_report.py` read env vars only. A new or rotated key goes
+live when the `.env` is rewritten and the services restart (restart, not reload).
 
-Search-provider keys migrated off Secrets Manager to SSM Parameter Store per
-docs#122 (free `SecureString`, same read pattern via `_secret()`):
-
-| SSM parameter (`eu-central-1`) | Used by |
+| Env var | Used by |
 |---|---|
-| `/retro/prod/secrets/SERPAPI_API_KEY` | Web search — SerpAPI/Google News (optional) |
-| `/retro/prod/secrets/SERPER_API_KEY` | `gnews_ingest.py` URL resolution only (via `ec2_bootstrap.sh` → `SERPERDEV_KEY`); no longer a `web_search.py` leg (retro#989) |
-| `/retro/prod/secrets/BRAVE_API_KEY` | Web search — Brave News Search (optional) |
-| `/retro/prod/secrets/BRIGHTDATA_API_KEY` | Web search — BrightData SERP API (optional) |
-| `/retro/prod/secrets/NIMBLEWAY_API_KEY` | Web search — Nimbleway SERP API (optional) |
-| `/retro/prod/secrets/NEWSDATA_API_KEY` | Web search — Newsdata.io (optional) |
-| `/retro/prod/secrets/TAVILY_API_KEY` | Web search — Tavily (optional) |
-| `/retro/prod/secrets/EXA_API_KEY` | Web search — Exa, news category (optional; free $10/month tier) |
-| `/retro/prod/secrets/GCP_SA_KEY_JSON` | GDELT BigQuery fallback (optional; EC2 only. On the GCE VM BigQuery uses ADC, its own SA: Daatan/platform#81) |
-| `/retro/prod/secrets/NEWS_INDEXER_URL` / `NEWS_INDEXER_API_KEY` | news-indexer provider (optional) |
-| `/retro/prod/secrets/TYPESAFE_API_KEY` | Jev (TypeSafe System One) — `jev_shadow` / `jev_gate` / `jev_class` (optional; missing → `skip=no_key`, fail-open) |
-| `/retro/prod/secrets/JEV_PROVIDER` | Which Jev-API provider is live (`typesafe` / `openrouter` / `clef-flash` / `clef` / `gemini-decision`), re-read every 60 s — retro#901. **Not read on the GCE VM:** its `.env` sets `JEV_PROVIDER`, which outranks SSM (`docs/ORACLE_DEPLOY.md`, "Switching the Jev provider") |
-| `/retro/prod/secrets/CLOUDFLARE_AI_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` | Cloudflare Workers AI (Clef), only when `JEV_PROVIDER` is a Clef model |
-| `/retro/prod/secrets/GEMINI_DECISION_API_KEY` | Gemini API key for Gemini Decision 1, only when `JEV_PROVIDER` or `JEV_ALT_PROVIDER` is `gemini-decision` (retro#1188). On the GCE VM it comes from `.env` (`oracul-env`) |
-| `/retro/prod/secrets/OPENROUTER_JEV_API_KEY` | Jev via OpenRouter (`JEV_API_KEY_SSM_NAME`, 2026-10-04: TypeSafe direct credits ran out, Mark bills through OpenRouter) |
-| `/daatan/shared/secrets/ORACLE_API_KEY` | `duel_report.py`'s SSM fallback for the Oracle `x-api-key` — one parameter, also read by daatan's app, so the two sides can't drift (docs#122 group 3; fixed the `daatan/oracle-api-key` dead reference below) |
+| `SERPAPI_API_KEY` | Web search — SerpAPI/Google News (optional) |
+| `BRAVE_API_KEY` | Web search — Brave News Search (optional) |
+| `BRIGHTDATA_API_KEY` | Web search — BrightData SERP API (optional) |
+| `NIMBLEWAY_API_KEY` | Web search — Nimbleway SERP API (optional) |
+| `NEWSDATA_API_KEY` | Web search — Newsdata.io (optional) |
+| `TAVILY_API_KEY` | Web search — Tavily (optional) |
+| `EXA_API_KEY` | Web search — Exa, news category (optional; free $10/month tier) |
+| `GCP_SA_KEY_JSON` | GDELT BigQuery with a service-account key (optional). Leave it unset on a GCE VM: BigQuery uses ADC there, the VM's own SA (Daatan/platform#81), and the startup check does not count it as missing |
+| `NEWS_INDEXER_URL` / `NEWS_INDEXER_API_KEY` | news-indexer provider (optional) |
+| `JEV_PROVIDER` | Which Jev-API preset is live (`typesafe` / `openrouter` / `clef-flash` / `clef` / `gemini-decision`), read once per process — retro#901, `docs/ORACLE_DEPLOY.md` "Switching the Jev provider" |
+| `GEMINI_DECISION_API_KEY` | Gemini Decision 1, the live Jev provider since retro#1188, and `JEV_ALT_PROVIDER`'s default |
+| `OPENROUTER_JEV_API_KEY` | Jev via OpenRouter, the `openrouter` preset: retro#1188's rollback target |
+| `TYPESAFE_API_KEY` | Jev direct (the `typesafe` preset and the legacy path). Prod leaves it unset: a non-empty value outranks the live preset's own key |
+| `CLOUDFLARE_AI_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` | Cloudflare Workers AI (Clef), only when `JEV_PROVIDER` is a Clef model |
+| `ORACLE_API_KEY` | The API's own key, and `duel_report.py`'s `x-api-key`. Must equal daatan's copy (daatan `docs/SECRETS.md`) |
+
+> **The SSM copies (EC2 rollback only).** `/retro/prod/secrets/*` (eu-central-1, docs#122) still
+> holds the old copies of these keys, and `/daatan/shared/secrets/ORACLE_API_KEY` the shared one.
+> No code reads them since Daatan/platform#108. The fenced EC2 box took several keys from them at
+> run time, so before an EC2 rollback (`deploy-oracle.yml`, `confirm=EC2-ROLLBACK`) put every key
+> it needs into its `.env`, or those providers go quiet. `/retro/prod/secrets/SERPER_API_KEY` is
+> still read by `ec2_bootstrap.sh` (→ `SERPERDEV_KEY`, `gnews_ingest.py` URL resolution only).
 
 Remaining secrets stay in AWS Secrets Manager (`eu-central-1`):
 
 | Secret name | Used by |
 |---|---|
-| `daatan/openrouter-api-key` | No longer an LLM fallback: there is no OpenRouter LLM path in code (`tm.llm` calls go to Bedrock, plus `/relevance` on Vertex). `infra/ec2_bootstrap.sh` still requires it (exits without it) and writes it to `OPENROUTER_API_KEY`, which only sets litellm's global key — ignored for `bedrock/*` and `vertex_ai/*`. Jev's OpenRouter key is a separate SSM parameter, `/retro/prod/secrets/OPENROUTER_JEV_API_KEY` (above). |
+| `daatan/openrouter-api-key` | No longer an LLM fallback: there is no OpenRouter LLM path in code (`tm.llm` calls go to Bedrock, plus `/relevance` on Vertex). `infra/ec2_bootstrap.sh` still requires it (exits without it) and writes it to `OPENROUTER_API_KEY`, which only sets litellm's global key — ignored for `bedrock/*` and `vertex_ai/*`. Jev's OpenRouter key is a separate env var, `OPENROUTER_JEV_API_KEY` (above). |
 | `daatan/github-pat` | Push `factum_atlas.html` to repo |
 
 > **Note (resolved 2026-07-14):** these entries were originally created under `openclaw/*` (a decommissioned stack's namespace). PR #198 pointed the *code* at `daatan/*`; the `daatan/*` Secrets Manager entries existed to match, and the `openclaw/*` copies were retained but read by nothing. Search-provider keys have since moved again, off `daatan/*` Secrets Manager and onto the `/retro/prod/secrets/*` SSM parameters above (docs#122).
 >
-> **A missing secret does not fail loudly here.** `_secret()` returns `None` on a miss and the provider is then treated as *not configured* and skipped — no exception, only a WARNING line (summarised by `_log_unresolved_secrets()`), so the search chain just gets quieter. After adding or renaming any provider secret, run `bash infra/check_keys.sh`, which asserts that every secret `web_search.py` reads actually resolves.
+> **A missing secret does not fail loudly here.** `_secret()` returns `None` on a miss and the provider is then treated as *not configured* and skipped — no exception, only a WARNING line (summarised by `_log_unresolved_secrets()`, one `event=search_secret_missing secret=…` line per key), so the search chain just gets quieter. After adding or renaming any provider secret, check its name in the VM's `.env` and grep `oracle_log.txt` for `event=search_secret_missing` after the restart. `infra/check_keys.sh` tests only the legacy SSM copies.
 
 ### Bootstrap on an existing EC2 instance
 

@@ -605,17 +605,12 @@ def test_jev_cases_cover_every_provider():
 @pytest.mark.parametrize("provider", JEV_CASES)
 async def test_jev_request(monkeypatch, provider):
     """One pass-1 call per provider: the selection request plus the per-question negation request."""
-    monkeypatch.setattr(api_settings, "jev_provider_ssm_name", "")
     if provider == "legacy_openrouter_dropin":  # infra/oracle-api.service.d/jev-openrouter.conf
         monkeypatch.setattr(api_settings, "jev_shadow_api_url", "https://openrouter.ai/api/v1/systemone")
         monkeypatch.setattr(api_settings, "jev_model", "typesafe/jev-1.13")
     elif provider != "legacy":
         monkeypatch.setattr(api_settings, "jev_provider", provider)
     monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", "acct-fixture")
-
-    def no_ssm(name):
-        raise AssertionError(f"the golden must not read SSM ({name})")
-    monkeypatch.setattr(js, "_read_ssm", no_ssm)
     js._NEG_CACHE.clear()
     js._SERVED.clear()
     seen: list[dict] = []

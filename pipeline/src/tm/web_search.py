@@ -48,16 +48,15 @@ Key differences from the Doc API:
   - No full-text search — queries with only generic nouns will miss many articles
   - No rate limit; GCP free tier = 1 TB/month of query data
 
-Requires a GCP service-account JSON key stored in SSM Parameter Store at:
-  /retro/prod/secrets/GCP_SA_KEY_JSON
+Auth: a GCP service-account JSON key in GCP_SA_KEY_JSON, or, on a GCE VM, the VM's
+own service account through ADC (Daatan/platform#81; that is how the live Oracul
+runs it). With neither, the provider is silently skipped. Queries target
+gkg_partitioned (DAY-partitioned by ingestion time) so _PARTITIONTIME pruning
+works correctly.
 
-The key is loaded once at startup (same _secret() pattern as other providers) and
-used to construct a BigQuery client. When the secret is absent the provider is
-silently skipped. Queries target gkg_partitioned (DAY-partitioned by ingestion
-time) so _PARTITIONTIME pruning works correctly.
-
-All keys are loaded from the environment first, then from SSM Parameter Store
-(/retro/prod/secrets/*, docs#122) as a fallback. See _secret().
+All keys come from the process environment only (Daatan/platform#108): the
+Oracul's .env, written from Secret Manager `oracul-env`. A rotated key goes live
+with the next restart. See _secret().
 
 Usage:
     from tm.web_search import search_articles
@@ -125,8 +124,8 @@ def get_last_search_provider_chain() -> list[str]:
     return list(getattr(_provider_local, "chain", []))
 
 
-# Every provider credential `_secret()` has ever been asked for, as
-# {global name: SSM parameter name}. Populated by _secret() itself rather than
+# Every provider credential `_secret()` has ever been asked for, by env var name
+# (the module global has the same name). Populated by _secret() itself rather than
 # hand-listed, because the two hand-maintained copies of this list had already
 # drifted: _log_unresolved_secrets() was missing both NEWS_INDEXER_* entries (its
 # own docstring said "13 separate log lines" while listing 12), so the one line
@@ -134,82 +133,41 @@ def get_last_search_provider_chain() -> list[str]:
 # Tests read it to neutralise every credential at once — a provider whose key
 # happens to resolve on the developer's machine otherwise joins the chain and
 # changes the ordering under test (retro#708).
-_SECRET_GLOBALS: dict[str, str] = {}
+_SECRET_GLOBALS: set[str] = set()
 
 
-def _secret(env_var: str, ssm_name: str) -> Optional[str]:
-    """Return env var if set, otherwise fetch from SSM Parameter Store.
+def _secret(env_var: str) -> Optional[str]:
+    """Return the env var's value, or None when it is unset or empty.
 
-    Migrated off Secrets Manager per docs#122 (free SSM standard SecureString vs.
-    ~$0.40/secret/month). Fails open by design (a provider with no key is simply
-    unavailable, not a startup error) — but that means a renamed/missing parameter
-    silently disables a provider with no other signal. Logged at WARNING, and
-    summarized by _log_unresolved_secrets(), so it shows up without debug logging
-    enabled. Also records the name in _SECRET_GLOBALS.
+    Secrets come from the environment only (Daatan/platform#108): the SSM Parameter
+    Store fallback is gone, so a key that is not in the process env (the Oracul's
+    .env, written from Secret Manager `oracul-env`) is not used. Fails open by
+    design (a provider with no key is simply unavailable, not a startup error) — but
+    that means a missing key silently disables a provider with no other signal, so
+    _log_unresolved_secrets() names it at WARNING. Also records the name in
+    _SECRET_GLOBALS.
     """
     # Registered on the way in, so the record is complete whether or not the
     # lookup succeeds — an unresolvable secret is exactly the one worth naming.
-    _SECRET_GLOBALS[env_var] = ssm_name
-    val = os.environ.get(env_var)
-    if val:
-        return val
-    try:
-        import boto3
-        client = boto3.client("ssm", region_name="eu-central-1")
-        val = client.get_parameter(Name=ssm_name, WithDecryption=True)["Parameter"]["Value"].strip()
-        logger.info("Loaded %s from SSM Parameter Store", ssm_name)
-        return val
-    except Exception as e:  # noqa: BLE001 - logged, fail-open
-        logger.warning(
-            "Could not load %s from SSM Parameter Store (env %s not set either): %s "
-            "— this provider is silently disabled",
-            ssm_name, env_var, e,
-        )
-        return None
+    _SECRET_GLOBALS.add(env_var)
+    return os.environ.get(env_var) or None
 
 
-SERPAPI_API_KEY: Optional[str] = _secret("SERPAPI_API_KEY", "/retro/prod/secrets/SERPAPI_API_KEY")
-BRAVE_API_KEY: Optional[str] = _secret("BRAVE_API_KEY", "/retro/prod/secrets/BRAVE_API_KEY")
-BRIGHTDATA_API_KEY: Optional[str] = _secret("BRIGHTDATA_API_KEY", "/retro/prod/secrets/BRIGHTDATA_API_KEY")
-NIMBLEWAY_API_KEY: Optional[str] = _secret("NIMBLEWAY_API_KEY", "/retro/prod/secrets/NIMBLEWAY_API_KEY")
-NEWSDATA_API_KEY: Optional[str] = _secret("NEWSDATA_API_KEY", "/retro/prod/secrets/NEWSDATA_API_KEY")
-TAVILY_API_KEY: Optional[str] = _secret("TAVILY_API_KEY", "/retro/prod/secrets/TAVILY_API_KEY")
-EXA_API_KEY: Optional[str] = _secret("EXA_API_KEY", "/retro/prod/secrets/EXA_API_KEY")
-GCP_SA_KEY_JSON: Optional[str] = _secret("GCP_SA_KEY_JSON", "/retro/prod/secrets/GCP_SA_KEY_JSON")
+SERPAPI_API_KEY: Optional[str] = _secret("SERPAPI_API_KEY")
+BRAVE_API_KEY: Optional[str] = _secret("BRAVE_API_KEY")
+BRIGHTDATA_API_KEY: Optional[str] = _secret("BRIGHTDATA_API_KEY")
+NIMBLEWAY_API_KEY: Optional[str] = _secret("NIMBLEWAY_API_KEY")
+NEWSDATA_API_KEY: Optional[str] = _secret("NEWSDATA_API_KEY")
+TAVILY_API_KEY: Optional[str] = _secret("TAVILY_API_KEY")
+EXA_API_KEY: Optional[str] = _secret("EXA_API_KEY")
+GCP_SA_KEY_JSON: Optional[str] = _secret("GCP_SA_KEY_JSON")
 
 # news-indexer — local semantic index (https://scrapper.daatan.com)
-NEWS_INDEXER_URL: Optional[str] = _secret("NEWS_INDEXER_URL", "/retro/prod/secrets/NEWS_INDEXER_URL")
-NEWS_INDEXER_API_KEY: Optional[str] = _secret("NEWS_INDEXER_API_KEY", "/retro/prod/secrets/NEWS_INDEXER_API_KEY")
+NEWS_INDEXER_URL: Optional[str] = _secret("NEWS_INDEXER_URL")
+NEWS_INDEXER_API_KEY: Optional[str] = _secret("NEWS_INDEXER_API_KEY")
 
 
-def _log_unresolved_secrets() -> None:
-    """Startup/refresh summary of which provider secrets failed to resolve.
-
-    _secret()'s fail-open behavior means a missing key silently disables a
-    provider with no other signal — this makes that visible in one line
-    instead of requiring someone to notice one separate per-key log line each.
-    """
-    # Read from the registry, not a second hand-written copy: the copy drifted.
-    keys = {ssm: globals().get(var) for var, ssm in _SECRET_GLOBALS.items()}
-    missing = [name for name, value in keys.items() if not value]
-    if missing:
-        logger.warning(
-            "%d/%d search-provider secrets unresolved, providers silently disabled: %s",
-            len(missing), len(keys), ", ".join(missing),
-        )
-        # One greppable line per secret, same key=value shape as the other
-        # `event=` lines in oracle_log, so an alert/grep doesn't have to parse the
-        # free-text summary above (retro#890).
-        for var, ssm in _SECRET_GLOBALS.items():
-            if not globals().get(var):
-                logger.warning("event=search_secret_missing secret=%s ssm=%s", var, ssm)
-
-
-_log_unresolved_secrets()
-
-_KEY_LOADED_AT: float = time.time()
-
-# Cached BigQuery client — created lazily on first use, invalidated on key refresh.
+# Cached BigQuery client — created lazily on first use.
 _BQ_CLIENT: Optional[Any] = None
 
 # GCE (Daatan/platform#81): with no GCP_SA_KEY_JSON, a process on a Google Compute Engine VM
@@ -256,38 +214,38 @@ def _get_bq_client() -> Any:
         _BQ_CLIENT = _bigquery.Client(credentials=creds, project=project)
         logger.info("event=gdelt_bq_client auth=adc project=%s", project)
     else:
-        raise RuntimeError("GCP_SA_KEY_JSON / daatan/gcp-service-account-key not configured")
+        raise RuntimeError("GCP_SA_KEY_JSON not configured and not on a GCE VM")
     return _BQ_CLIENT
-_KEY_MAX_AGE_SECONDS: float = 86400.0  # 24h
 
 
-def _refresh_keys_if_stale() -> None:
-    """Re-fetch all search API keys from Secrets Manager if >24h old.
+def _log_unresolved_secrets() -> None:
+    """Startup summary of which provider secrets failed to resolve.
 
-    Keys are loaded once at module import. Long-running processes (the batch
-    pipeline can run for days) would use stale keys after rotation. This
-    function is called at the top of search_articles() to catch that case.
+    _secret()'s fail-open behavior means a missing key silently disables a
+    provider with no other signal — this makes that visible in one line
+    instead of requiring someone to notice one separate per-key log line each.
+    GCP_SA_KEY_JSON is not missing on a GCE VM: BigQuery runs through ADC there.
     """
-    global SERPAPI_API_KEY, BRAVE_API_KEY
-    global BRIGHTDATA_API_KEY, NIMBLEWAY_API_KEY, NEWSDATA_API_KEY
-    global TAVILY_API_KEY, EXA_API_KEY
-    global GCP_SA_KEY_JSON, _BQ_CLIENT, _KEY_LOADED_AT
-    if time.time() - _KEY_LOADED_AT < _KEY_MAX_AGE_SECONDS:
-        return
-    logger.info("Refreshing search API keys from SSM Parameter Store (>24h since last fetch)")
-    SERPAPI_API_KEY = _secret("SERPAPI_API_KEY", "/retro/prod/secrets/SERPAPI_API_KEY")
-    BRAVE_API_KEY = _secret("BRAVE_API_KEY", "/retro/prod/secrets/BRAVE_API_KEY")
-    BRIGHTDATA_API_KEY = _secret("BRIGHTDATA_API_KEY", "/retro/prod/secrets/BRIGHTDATA_API_KEY")
-    NIMBLEWAY_API_KEY = _secret("NIMBLEWAY_API_KEY", "/retro/prod/secrets/NIMBLEWAY_API_KEY")
-    NEWSDATA_API_KEY = _secret("NEWSDATA_API_KEY", "/retro/prod/secrets/NEWSDATA_API_KEY")
-    TAVILY_API_KEY = _secret("TAVILY_API_KEY", "/retro/prod/secrets/TAVILY_API_KEY")
-    EXA_API_KEY = _secret("EXA_API_KEY", "/retro/prod/secrets/EXA_API_KEY")
-    new_gcp = _secret("GCP_SA_KEY_JSON", "/retro/prod/secrets/GCP_SA_KEY_JSON")
-    if new_gcp != GCP_SA_KEY_JSON:
-        GCP_SA_KEY_JSON = new_gcp
-        _BQ_CLIENT = None  # force client rebuild with new credentials
-    _KEY_LOADED_AT = time.time()
-    _log_unresolved_secrets()
+    def unresolved(var: str) -> bool:
+        if globals().get(var):
+            return False
+        return not (var == "GCP_SA_KEY_JSON" and _on_gce())
+
+    # Read from the registry, not a second hand-written copy: the copy drifted.
+    missing = sorted(var for var in _SECRET_GLOBALS if unresolved(var))
+    if missing:
+        logger.warning(
+            "%d/%d search-provider secrets unresolved, providers silently disabled: %s",
+            len(missing), len(_SECRET_GLOBALS), ", ".join(missing),
+        )
+        # One greppable line per secret, same key=value shape as the other
+        # `event=` lines in oracle_log, so an alert/grep doesn't have to parse the
+        # free-text summary above (retro#890).
+        for var in missing:
+            logger.warning("event=search_secret_missing secret=%s", var)
+
+
+_log_unresolved_secrets()
 
 
 
@@ -1672,8 +1630,8 @@ def search_capturing(
 class _ChainLeg(NamedTuple):
     """One uniform leg of `_search_articles_chain`. Every field is the NAME of a module
     global, looked up through globals() when the chain reaches the leg and never captured
-    at import: `_refresh_keys_if_stale` reassigns the keys, the providers and
-    `_expire_stale_quota_flags` flip the quota flags, and tests patch the functions."""
+    at import: the providers and `_expire_stale_quota_flags` flip the quota flags, and tests
+    patch the keys and the functions."""
 
     name: str                  # provider name, as recorded in the chain and logs
     key: Optional[str]         # global holding the API key; None = keyless, always tried
@@ -1756,7 +1714,6 @@ def _search_articles_chain(
         List of SearchResult(title, url, snippet, source, published_date).
     """
     global _GDELT_DOC_FAIL_COUNT, _GDELT_DOC_BROKEN_UNTIL
-    _refresh_keys_if_stale()
     _expire_stale_quota_flags()
     _provider_local.name = "none"
     _provider_local.chain = []

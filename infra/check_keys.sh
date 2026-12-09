@@ -30,17 +30,17 @@ echo "━━━━━━━━━━━━━━━━━━━━━━━━�
 echo "  TruthMachine Key Check  $(date '+%Y-%m-%d %H:%M:%S')"
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 
-# ── Every secret web_search.py reads must actually resolve ──────────────
+# ── The legacy SSM copies of the keys web_search.py reads ──────────────
 #
-# `_secret()` falls back to SSM Parameter Store (retro#548/docs#122: migrated off
-# Secrets Manager) and returns None on a miss, so a secret that doesn't exist
-# doesn't raise — the provider is just silently skipped, and the search chain
-# quietly degrades instead of failing. Assert existence explicitly.
+# Since Daatan/platform#108 no code reads SSM: `_secret()` reads the process env only,
+# which on the live GCE VM is the .env written from Secret Manager `oracul-env`. These
+# /retro/prod/secrets/* copies matter only for an EC2 rollback. For the VM, check the
+# key names in its .env and grep oracle_log.txt for `event=search_secret_missing` after
+# a restart (docs/ARCHITECTURE.md "Required Secrets").
 #
-# Keep this list equal to the _secret() names in web_search.py — a name read there
-# but missing here is a provider whose disappearance nothing reports (docs#122).
+# Keep this list equal to the _secret() names in web_search.py.
 echo ""
-echo "  SECRET EXISTENCE (names read by pipeline/src/tm/web_search.py, in SSM)"
+echo "  LEGACY SSM COPIES (EC2 rollback only; the live VM reads .env, platform#108)"
 MISSING=0
 for S in SERPAPI_API_KEY BRAVE_API_KEY BRIGHTDATA_API_KEY \
          NIMBLEWAY_API_KEY NEWSDATA_API_KEY TAVILY_API_KEY EXA_API_KEY \
@@ -49,14 +49,14 @@ for S in SERPAPI_API_KEY BRAVE_API_KEY BRIGHTDATA_API_KEY \
        --query Parameter.Value --output text >/dev/null 2>&1; then
     ok "/retro/prod/secrets/$S"
   else
-    fail "/retro/prod/secrets/$S — MISSING; this provider will be silently skipped"
+    fail "/retro/prod/secrets/$S — MISSING; an EC2 rollback would skip this provider"
     MISSING=$((MISSING + 1))
   fi
 done
-[[ "$MISSING" -gt 0 ]] && warn "$MISSING secret(s) missing — the search chain is degraded, not broken, so nothing will alarm"
+[[ "$MISSING" -gt 0 ]] && warn "$MISSING legacy SSM cop(ies) missing — matters only for an EC2 rollback"
 
 echo ""
-echo "  SEARCH KEYS"
+echo "  SEARCH KEYS (the SSM copy; the VM's own copy is in oracul-env)"
 
 # ── Brave ───────────────────────────────────────────────
 BRAVE_KEY=$(aws ssm get-parameter \

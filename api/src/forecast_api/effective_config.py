@@ -50,7 +50,6 @@ _SECRET_NAME = re.compile(
 # (no such field) fails test_effective_config.
 NOT_SECRET: frozenset[str] = frozenset({
     "event_key_dependence_collapse",  # a bool flag; "key" is the event key
-    "jev_api_key_ssm_name",  # the SSM parameter's NAME, not the key it holds
     "extractor_max_tokens",  # a token count
 })
 

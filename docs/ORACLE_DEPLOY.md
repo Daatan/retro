@@ -95,7 +95,7 @@ grep 'event=effective_config ' /home/ubuntu/truthmachine/oracle_log.txt | tail -
 | `jev-shadow-enabled.conf` | `JEV_SHADOW_ENABLED=true`. **Parked, not live:** off on the box since 2026-11-23 10:35 UTC (Mark's call 2026-11-19, cost). The file sits in `/etc/systemd/system/oracle-api.service.d.parked/` as `jev-shadow-enabled.conf.off-20261119`; `stage_modes` reads `jev_shadow=off`. Only pass 2 stopped: the skip-gate's pass 1 and the `evidence_class` corrector keep running. To re-enable, move the file back, daemon-reload, restart. Rows already logged stay (retro#942). | retro#840, retro#849 |
 | `jev-gate-enabled.conf` | `JEV_GATE_ENABLED=true` (shadow; not `JEV_GATE_ENFORCE`) | retro#850 |
 | `jev-gate-enforce.conf` | `JEV_GATE_ENFORCE=true`, `JEV_GATE_THRESHOLD=0.15`: Gemini Decision 1's scale since retro#1188 (it was 0.07, Jev's, before the switch; a switch back to Jev sets 0.07 again) | retro#850, retro#1188 |
-| `jev-openrouter.conf` | Jev URL/key/model = OpenRouter — fallback only; `JEV_PROVIDER` decides (below): the environment on the GCE VM, SSM on the EC2 box | retro#901 |
+| `jev-openrouter.conf` | Jev URL/model = OpenRouter for the legacy path only, so inert while `JEV_PROVIDER` is set (it is, in `oracul-env`). Since Daatan/platform#108 that path's only key is `TYPESAFE_API_KEY`: to reach OpenRouter set `JEV_PROVIDER=openrouter` instead | retro#901, platform#108 |
 | `jev-class-enabled.conf` | `JEV_CLASS_ENABLED=true`, `JEV_CLASS_ENFORCE=true` | retro#851 |
 | `jev-alt-enabled.conf` | `JEV_ALT_ENABLED=true`: the gate's pass 1 and the class corrector's requests also go to `JEV_ALT_PROVIDER` (default `gemini-decision`), log-only (`event=jev_gate_alt`, `event=jev_class_alt`). Needs `GEMINI_DECISION_API_KEY` in the environment (`oracul-env` version 4 on). **Applied 2026-12-09 07:49 UTC** on the GCE VM; the deploys of 2026-12-08 21:51 UTC to then warned `jev-alt-enabled.conf is committed but not installed`. Rollback: delete it, daemon-reload, restart, and put it back in `gce_bootstrap.sh`'s `PARKED` list. | retro#1188 |
 | `jev-segment-v2.conf` | `JEV_SEGMENT_V2=true` | retro#943 |
@@ -186,39 +186,28 @@ and `CALIBRATE_EDGES_MODEL` (offline, env per run).
 
 ## Switching the Jev provider (retro#901)
 
-> **On the GCE VM `oracul` the SSM switch below changes nothing.** The VM's `.env`, written from
-> Secret Manager `oracul-env`, sets `JEV_PROVIDER` (`gemini-decision` since the retro#1188 switch,
-> `openrouter` before), and `JEV_PROVIDER` in the
-> environment outranks SSM (`resolve_provider()` in `api/src/forecast_api/jev_shadow.py`). The VM
-> never reads the SSM parameter: its 2026-12-05 rehearsal logged
-> `event=jev_provider name=openrouter source=env` (Daatan/platform#81). `infra/jev-provider.sh`
-> writes that parameter, so it reaches only the fenced EC2 box.
->
-> Switching on the VM therefore means three steps:
-> 1. a new `oracul-env` version with the new `JEV_PROVIDER` line;
-> 2. the VM's `.env` rewritten from it;
-> 3. a restart of `oracle-api` (restart, not reload: an environment change needs a restart).
->
-> If the new provider is `typesafe`, the same version must carry `TYPESAFE_API_KEY`. Never leave
-> that key set next to another provider (the key precedence hazard below; Daatan/platform#81).
->
-> `infra/gce_bootstrap.sh` writes `.env` from `oracul-env`. On 2026-12-05 a standby dispatch of
-> `deploy-oracle-gce.yml` ran it. On the active VM that workflow runs `deploy_oracle.sh` instead,
-> which does not re-read `oracul-env`. A procedure for step 2 on the active VM is still to be
-> written (retro#1183). It is also undecided whether `jev-provider.sh` should refuse to run against
-> the VM's setup, or `JEV_PROVIDER` should leave `oracul-env` so that SSM decides again.
->
-> Everything below in this section describes the EC2 box, where the SSM parameter decides.
+Jev-API calls (skip-gate, shadow, `evidence_class` corrector) go to the preset `JEV_PROVIDER`
+names. Each process reads it from its environment once (`resolve_provider()` in
+`api/src/forecast_api/jev_shadow.py`). Since Daatan/platform#108 there is no SSM parameter and no
+60 s re-read, and `infra/jev-provider.sh`, which wrote that parameter, is gone. On the GCE VM
+`oracul` the `.env`, written from Secret Manager `oracul-env`, sets `JEV_PROVIDER`
+(`gemini-decision` since the retro#1188 switch, `openrouter` before).
 
-Jev-API calls (skip-gate, shadow, `evidence_class` corrector) go to the provider named in SSM
-`/retro/prod/secrets/JEV_PROVIDER`. Each worker re-reads it every 60 s — **no restart, no deploy**:
+Switching on the VM therefore means three steps:
+1. a new `oracul-env` version with the new `JEV_PROVIDER` line, and the provider's key if that
+   version does not carry it yet;
+2. the VM's `.env` rewritten from it;
+3. a restart of `oracle-api` (restart, not reload: an environment change needs a restart).
 
-```bash
-aws ssm put-parameter --region eu-central-1 --name /retro/prod/secrets/JEV_PROVIDER \
-  --type String --overwrite --value openrouter      # typesafe | openrouter | clef-flash | clef
-```
+If the new provider is `typesafe`, the same version must carry `TYPESAFE_API_KEY`. Never leave
+that key set next to another provider (the key precedence hazard below; Daatan/platform#81).
 
-| Name | Endpoint | Model | Key (SSM) | Calibrated |
+`infra/gce_bootstrap.sh` writes `.env` from `oracul-env`. On 2026-12-05 a standby dispatch of
+`deploy-oracle-gce.yml` ran it. On the active VM that workflow runs `deploy_oracle.sh` instead,
+which does not re-read `oracul-env`. A procedure for step 2 on the active VM is still to be
+written (retro#1183).
+
+| Name | Endpoint | Model | Key (env var) | Calibrated |
 |---|---|---|---|---|
 | `typesafe` | api.typesafe.ai | `jev-1.13.0` | `TYPESAFE_API_KEY` | yes |
 | `openrouter` | openrouter.ai `/api/v1/systemone` | `typesafe/jev-1.13` | `OPENROUTER_JEV_API_KEY` | yes |
@@ -228,10 +217,11 @@ aws ssm put-parameter --region eu-central-1 --name /retro/prod/secrets/JEV_PROVI
 An uncalibrated provider runs **log-only**: the gate logs `enforce=False` and the class corrector
 only logs, whatever the flags say. Each calibrated provider has its own threshold scale: 0.07 for
 Jev 1.13, 0.15 for Gemini Decision 1, which scores higher on the same article. `JEV_GATE_THRESHOLD`
-(`jev-gate-enforce.conf`) therefore changes with `JEV_PROVIDER`, in the same restart. Every change logs
-`event=jev_provider name=… previous=…`; served versions stay in `event=jev_model`. `JEV_PROVIDER`
-in the environment overrides SSM; with neither, the explicit `JEV_SHADOW_API_URL` / `JEV_MODEL` /
-`JEV_API_KEY_SSM_NAME` apply. Presets live in `api/src/forecast_api/jev_shadow.py` `PROVIDERS`.
+(`jev-gate-enforce.conf`) therefore changes with `JEV_PROVIDER`, in the same restart. Each process
+logs `event=jev_provider name=… source=…` once, when it first resolves the provider; served versions
+stay in `event=jev_model`. Without `JEV_PROVIDER`, the explicit `JEV_SHADOW_API_URL` / `JEV_MODEL`
+apply, with the `TYPESAFE_API_KEY` key. Presets live in `api/src/forecast_api/jev_shadow.py`
+`PROVIDERS`.
 
 **A second provider, log-only (retro#1188).** To measure a provider on live traffic without
 switching, leave `JEV_PROVIDER` alone and set `JEV_ALT_ENABLED=true` (drop-in
@@ -239,8 +229,8 @@ switching, leave `JEV_PROVIDER` alone and set `JEV_ALT_ENABLED=true` (drop-in
 The gate's pass 1 and the class corrector's requests then also go to that provider from a
 background task. `event=jev_gate_alt` logs its `max_noul` beside the live one and Haiku's `n_preds`;
 `event=jev_class_alt` logs its class per claim. A content-filter refusal logs `status=blocked` /
-`blocked_n`, not an error. The alternative's key comes from its own env var or SSM parameter; on
-the GCE VM that means a `GEMINI_DECISION_API_KEY` line in `.env` (the three steps above).
+`blocked_n`, not an error. The alternative's key comes from its own env var; on the GCE VM that
+means a `GEMINI_DECISION_API_KEY` line in `.env` (the three steps above).
 `gemini-decision` speaks Google's wire format: `_post` sends the state as a JSON string in
 `input`, renames noul criteria to `true_description`/`false_description`, and reads
 `usage.total_input_tokens`. Only the gate and the class requests are adapted, not pass 2.
@@ -266,8 +256,8 @@ bench, and none in the first live hour. Rollback: `JEV_PROVIDER=openrouter` in b
 **Key precedence hazard.** `forecaster.py` passes `settings.typesafe_api_key` to every Jev call,
 and a non-empty value wins over the active provider's own key. Setting `TYPESAFE_API_KEY` in the
 service environment would therefore send the TypeSafe key to whichever provider is live
-(OpenRouter, Cloudflare). Prod leaves it unset, so each provider reads its own key: on the GCE VM
-from the environment (`oracul-env`), on the EC2 box from SSM (Daatan/platform#81).
+(OpenRouter, Cloudflare). Prod leaves it unset, so each provider reads its own key from the
+environment (on the GCE VM, `oracul-env`; Daatan/platform#81, #108).
 
 ## GCE standby (Daatan/platform#72)
 
@@ -308,13 +298,12 @@ Until the cutover, on the VM:
   the cutover has created the marker, it sends the command `deploy-oracle.yml` sends over SSM. Nothing
   creates the marker except the cutover. Until the cutover's fence step, `deploy-oracle.yml` deploys the EC2
   box on every merge; see "The EC2 fence" below.
-- Expect a thinner search chain and no Jev. The keys that `_secret()` reads from SSM Parameter Store
-  (several search providers, news-indexer, Jev) are not readable from the VM until they move to
-  Secret Manager (Daatan/platform#81). Like any missing secret, they fail open: the provider is
-  skipped, with an `event=search_secret_missing` line. Bedrock calls (`/forecast`'s live gate) do
-  work. The VM reaches AWS through its bridge role, which allows Bedrock before the cutover but not
-  the SSM keys. (Done on 2026-12-05: Daatan/platform#81 moved every key the Oracul uses into
-  `oracul-env`, so the VM reads them from its `.env`. BigQuery uses the VM's own credentials.)
+- Expect every key from `.env` alone. Since Daatan/platform#108 the code reads secrets from the
+  environment only, so a key missing from `oracul-env` is missing everywhere. Like any missing
+  secret it fails open: the provider is skipped, with an `event=search_secret_missing` line.
+  BigQuery needs no key on a GCE VM: it uses the VM's own credentials. (Before #108 `_secret()`
+  fell back to SSM Parameter Store, which a standby could not read; Daatan/platform#81 moved the
+  Oracul's keys into `oracul-env` on 2026-12-05.)
 
 The rehearsal of 2026-12-05 shows what that means in practice. `/health` and the `--probe-only`
 probe (`/relevance` on Gemini via the VM's service account) passed. One `/forecast` returned 200 in

@@ -2960,11 +2960,9 @@ expected-value stance never reaches ±1 while argmax over-saturates, so both are
 | Variable | Default | Meaning |
 |---|---|---|
 | `jev_shadow_enabled` | `False` | Master switch. |
-| `typesafe_api_key` | `""` | TypeSafe API key. Empty → SSM `jev_api_key_ssm_name`, read once per process; neither → `skip=no_key` on every article. |
-| `jev_provider` | `""` | retro#901: one of `typesafe`, `openrouter`, `clef-flash`, `clef`, `gemini-decision` (retro#1188, uncalibrated) — sets URL, model and key together. Overrides the SSM parameter below. See `docs/ORACLE_DEPLOY.md` § Switching the Jev provider. |
-| `jev_provider_ssm_name` | `/retro/prod/secrets/JEV_PROVIDER` | SSM parameter naming the provider, re-read every `jev_provider_ttl_seconds` (60). Unset/unreadable → the explicit settings. Uncalibrated providers (Clef) never enforce. |
-| `jev_api_key_ssm_name` | `/retro/prod/secrets/TYPESAFE_API_KEY` | SSM SecureString the Jev key is read from. Since 2026-10-04 Jev bills through OpenRouter: `/retro/prod/secrets/OPENROUTER_JEV_API_KEY` with `jev_shadow_api_url` = `https://openrouter.ai/api/v1/systemone` and the OpenRouter slug in `jev_model` (drop-in `jev-openrouter.conf`). **2026-11-20:** legacy provider path only (no `JEV_PROVIDER` in env or SSM); a named preset carries its own key parameter and ignores this. |
-| `jev_shadow_api_url` | TypeSafe `/v1/systemone` | OpenRouter's `https://openrouter.ai/api/v1/systemone` takes the identical request (with an OpenRouter key). **2026-11-20:** legacy provider path only (no `JEV_PROVIDER` in env or SSM); a named preset carries its own URL and ignores this. |
+| `typesafe_api_key` | `""` | TypeSafe API key, the legacy path's key (no `JEV_PROVIDER`). Env only since Daatan/platform#108: `jev_api_key_ssm_name` and its SSM fallback are gone. Unset → `skip=no_key` on every article. Hazard: a non-empty value outranks the active preset's own key and is sent to whichever provider is live. |
+| `jev_provider` | `""` | retro#901: one of `typesafe`, `openrouter`, `clef-flash`, `clef`, `gemini-decision` (retro#1188; calibrated since 2026-12-09, the live provider) — sets URL, model and key env var together. Read from the env once per process: since Daatan/platform#108 there is no SSM parameter (`jev_provider_ssm_name`) and no 60 s re-read (`jev_provider_ttl_seconds`), so a switch is a new `oracul-env` version and a restart. Unset → the explicit settings below. Uncalibrated providers (Clef) never enforce. See `docs/ORACLE_DEPLOY.md` § Switching the Jev provider. |
+| `jev_shadow_api_url` | TypeSafe `/v1/systemone` | OpenRouter's `https://openrouter.ai/api/v1/systemone` takes the identical request (with an OpenRouter key). **2026-11-20:** legacy provider path only (no `JEV_PROVIDER`); a named preset carries its own URL and ignores this. |
 | `jev_shadow_select_bar` | `0.3` | Pass-1 noul that makes a sentence a pass-2 candidate beyond the top `min_top`. |
 | `jev_shadow_min_top` | `3` | The best-ranked sentences always scored, whatever their noul (retro#845: rank is reliable, the absolute noul scale is not). |
 | `jev_shadow_max_candidates` | `25` | Cap on pass-2 calls per article. |
@@ -3060,7 +3058,7 @@ live only after ≥1 week of shadow with a per-script split of `would_skip=True`
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `jev_gate_enabled` | `False` | Run pass 1 before the extractor and log `event=jev_gate`. Needs `typesafe_api_key` (or the SSM fallback) like the shadow. Prod enable = sync the committed drop-in `infra/oracle-api.service.d/jev-gate-enabled.conf` to the box (manual, like the other drop-ins). |
+| `jev_gate_enabled` | `False` | Run pass 1 before the extractor and log `event=jev_gate`. Needs the active provider's key in the env, like the shadow. Prod enable = sync the committed drop-in `infra/oracle-api.service.d/jev-gate-enabled.conf` to the box (manual, like the other drop-ins). |
 | `jev_gate_threshold` | `0.15` | `max_noul` below this = "Haiku would find nothing". Chosen on the 09-20..23 replay; re-read per script from the shadow log before enforcing. |
 | `jev_gate_enforce` | `False` | Skip the extractor on a below-threshold verdict. Off = shadow. |
 | `jev_segment_v2` | `False` | Re-join sentence splits at abbreviations (`Sept. 23`, `Sen. Tom Leek`, initials) in the Jev segmenter that feeds the gate, pass 1 and `jev_class` (retro#943). Prod enable = sync the committed drop-in `infra/oracle-api.service.d/jev-segment-v2.conf` (manual). A/B 2026-10-16: 0 gate flips at 0.07. |
@@ -3225,7 +3223,7 @@ when the whole article fails.)
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `jev_class_enabled` | `False` | Run the corrector and log `event=jev_class`. Needs `typesafe_api_key` or the SSM fallback, like the shadow. |
+| `jev_class_enabled` | `False` | Run the corrector and log `event=jev_class`. Needs the active provider's key in the env, like the shadow. |
 | `jev_class_enforce` | `False` | Await the calls and replace Haiku's class before anchor provenance and the class weights. Off = log only. |
 | `jev_class_timeout_seconds` | `1.5` | Cap on the article's Jev calls (median call ~0.5 s); bounds what a rate-limited Jev can add to an article. |
 
@@ -3276,7 +3274,7 @@ Decision 1 on live traffic. On Jev's own offline benches (2026-12-08), Decision 
 | Variable | Default | Meaning |
 |---|---|---|
 | `jev_alt_enabled` | `False` | Master switch. Rides on `jev_gate_enabled` (gate) and `jev_class_enabled` (class): with those off it sends nothing. |
-| `jev_alt_provider` | `gemini-decision` | A `jev_shadow.PROVIDERS` name. Its key comes from its own env var / SSM parameter (`GEMINI_DECISION_API_KEY`). An unknown name or a missing key logs `status=unknown_provider` / `status=no_key` on every article. |
+| `jev_alt_provider` | `gemini-decision` | A `jev_shadow.PROVIDERS` name. Its key comes from its own env var (`GEMINI_DECISION_API_KEY`). An unknown name or a missing key logs `status=unknown_provider` / `status=no_key` on every article. |
 | `jev_alt_timeout_seconds` | `8.0` | HTTP timeout for the gate request and cap for the article's class requests. Nothing waits on it. |
 
 Log lines:

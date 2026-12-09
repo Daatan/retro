@@ -85,11 +85,9 @@ def _transport(calls: list, *, fail: bool = False, urls: list | None = None,
 @pytest.fixture(autouse=True)
 def _clear_caches():
     js._NEG_CACHE.clear()
-    js._KEY.clear()
     js._SERVED.clear()
     yield
     js._NEG_CACHE.clear()
-    js._KEY.clear()
     js._SERVED.clear()
 
 
@@ -168,31 +166,18 @@ def test_disabled_by_default():
     assert s.jev_shadow_enabled is False and s.typesafe_api_key == ""
 
 
-def test_key_falls_back_to_ssm_once(monkeypatch):
-    import tm.web_search
-    asked = []
-    monkeypatch.setattr(tm.web_search, "_secret", lambda env, name: asked.append(name) or "k")
-    for _ in range(2):
-        calls = []
-        p = asyncio.run(js.run_jev_shadow(text=ARTICLE, question=QUESTION, url="u", haiku_predictions=[],
-                                          transport=_transport(calls)))
-        assert "err" not in p and calls
-    assert asked == [js.KEY_SSM_NAME]
-
-
-def test_key_ssm_name_is_configurable(monkeypatch):
-    import tm.web_search
-    from forecast_api.config import settings
-    asked = []
-    monkeypatch.setattr(tm.web_search, "_secret", lambda env, name: asked.append(name) or "k")
-    monkeypatch.setattr(settings, "jev_api_key_ssm_name", "/retro/prod/secrets/OPENROUTER_JEV_API_KEY")
+def test_legacy_key_comes_from_env(monkeypatch):
+    """No JEV_PROVIDER: the legacy path's key is TYPESAFE_API_KEY from the env (platform#108)."""
+    monkeypatch.setenv("TYPESAFE_API_KEY", "k")
+    calls = []
+    p = asyncio.run(js.run_jev_shadow(text=ARTICLE, question=QUESTION, url="u", haiku_predictions=[],
+                                      transport=_transport(calls)))
+    assert "err" not in p and calls
     assert js.resolve_api_key() == "k"
-    assert asked == ["/retro/prod/secrets/OPENROUTER_JEV_API_KEY"]
 
 
 def test_missing_key_skips_loudly(monkeypatch, caplog):
-    import tm.web_search
-    monkeypatch.setattr(tm.web_search, "_secret", lambda env, name: None)
+    monkeypatch.delenv("TYPESAFE_API_KEY", raising=False)
     calls = []
     with caplog.at_level(logging.INFO, logger="forecast_api.jev_shadow"):
         p = asyncio.run(js.run_jev_shadow(text=ARTICLE, question=QUESTION, url="u", haiku_predictions=[],

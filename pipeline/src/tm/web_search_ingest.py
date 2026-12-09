@@ -438,7 +438,6 @@ async def run_batch(
     )
 
     # Show which provider is active
-    _ws._refresh_keys_if_stale()
     configured = [
         name for name, key in [
             ("serpapi",    _ws.SERPAPI_API_KEY),

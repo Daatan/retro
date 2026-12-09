@@ -154,7 +154,6 @@ async def _check_gdelt_bq() -> ProviderStatus:
 
 
 async def run_search_health() -> SearchHealthResponse:
-    _ws._refresh_keys_if_stale()
     # Same TTL sweep the search chain runs, so /search/health can't report a provider
     # as "exhausted" when the next real search would already have re-enabled it.
     _ws._expire_stale_quota_flags()

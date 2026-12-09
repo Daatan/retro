@@ -41,11 +41,12 @@ AS_UBUNTU=(sudo -u ubuntu HOME=/home/ubuntu)
 # These drop-ins are committed but deliberately not installed. See the "systemd drop-ins" table in
 # docs/ORACLE_DEPLOY.md.
 #   jev-shadow-enabled.conf: parked since 2026-11-23 (Mark's call, cost).
-#   jev-alt-enabled.conf: retro#1188, not applied yet; needs GEMINI_DECISION_API_KEY in oracul-env first.
 # relevance-cache.conf (retro#1099) left this list after the platform#72 cutover: Mark's call
 # 2026-12-05 was to turn it on, on the GCE VM only. Its rollback rule is in the file; a rollback puts
-# it back here. Keep this list equal to the live VM's not-installed set.
-PARKED=(jev-shadow-enabled.conf jev-alt-enabled.conf)
+# it back here. jev-alt-enabled.conf (retro#1188) left it when it was applied on the VM, 2026-12-09
+# 07:49 UTC; `oracul-env` carries its GEMINI_DECISION_API_KEY since version 4, so a rebuilt VM keeps
+# it working. Keep this list equal to the live VM's not-installed set.
+PARKED=(jev-shadow-enabled.conf)
 
 # `bash -s` reads this script from stdin, and so could any child that reads stdin, eating the rest of
 # it. Everything therefore runs inside main(), which bash parses whole before running any of it.

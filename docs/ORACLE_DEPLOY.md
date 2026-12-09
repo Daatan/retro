@@ -56,13 +56,11 @@ installed`, `… is installed but not committed`, then a count. File names only,
 deploy log is the public Actions log. It is a warning, never a sync, and it is expected while a
 drop-in is parked on purpose or not applied yet (see the table's notes).
 
-On the GCE VM every deploy prints these expected warnings (the first two since W8, 2026-12-06):
+On the GCE VM every deploy prints two expected warnings (first seen at W8, 2026-12-06):
 - `zz-gce-adc.conf is installed but not committed`. It is committed, but in
   `infra/gce/oracle-api.service.d/`, which the check does not read.
 - `jev-shadow-enabled.conf is committed but not installed`. It was not installed on the EC2 box
   either, so the VM matches.
-- `jev-alt-enabled.conf is committed but not installed` (retro#1188), until it is applied by hand.
-  It is in `gce_bootstrap.sh`'s `PARKED` list, so a rebuilt VM does not turn it on either.
 
 Until 2026-12-06 a third one, `relevance-cache.conf is committed but not installed`, was expected
 too. retro#1099's drop-in was installed by hand on the VM at 09:26 UTC that day (see the table),
@@ -99,7 +97,7 @@ grep 'event=effective_config ' /home/ubuntu/truthmachine/oracle_log.txt | tail -
 | `jev-gate-enforce.conf` | `JEV_GATE_ENFORCE=true`, `JEV_GATE_THRESHOLD=0.07` | retro#850 |
 | `jev-openrouter.conf` | Jev URL/key/model = OpenRouter — fallback only; `JEV_PROVIDER` decides (below): the environment on the GCE VM, SSM on the EC2 box | retro#901 |
 | `jev-class-enabled.conf` | `JEV_CLASS_ENABLED=true`, `JEV_CLASS_ENFORCE=true` | retro#851 |
-| `jev-alt-enabled.conf` | `JEV_ALT_ENABLED=true`: the gate's pass 1 and the class corrector's requests also go to `JEV_ALT_PROVIDER` (default `gemini-decision`), log-only (`event=jev_gate_alt`, `event=jev_class_alt`). Needs `GEMINI_DECISION_API_KEY` in the environment. **Not applied yet**; in `gce_bootstrap.sh`'s `PARKED` list until it is. | retro#1188 |
+| `jev-alt-enabled.conf` | `JEV_ALT_ENABLED=true`: the gate's pass 1 and the class corrector's requests also go to `JEV_ALT_PROVIDER` (default `gemini-decision`), log-only (`event=jev_gate_alt`, `event=jev_class_alt`). Needs `GEMINI_DECISION_API_KEY` in the environment (`oracul-env` version 4 on). **Applied 2026-12-09 07:49 UTC** on the GCE VM; the deploys of 2026-12-08 21:51 UTC to then warned `jev-alt-enabled.conf is committed but not installed`. Rollback: delete it, daemon-reload, restart, and put it back in `gce_bootstrap.sh`'s `PARKED` list. | retro#1188 |
 | `jev-segment-v2.conf` | `JEV_SEGMENT_V2=true` | retro#943 |
 | `pool-shadow-a.conf` | `POOL_SHADOW_A_ENABLED=true` (log-only Jev-weighted pool shadow; live since 2026-10-17) | retro#955 |
 | `relevance-model-vertex.conf` | `RELEVANCE_MODEL` = Gemini 3.5 Flash-Lite on Vertex + `VERTEXAI_PROJECT`/`VERTEXAI_LOCATION`/`GOOGLE_APPLICATION_CREDENTIALS` (WIF config, no key). `/relevance` only. **Live since 2026-10-30 11:15 UTC.** WIF config at `/home/ubuntu/.config/gcloud/oracul-wif.json` (the EC2 box). On the GCE VM, `zz-gce-adc.conf` unsets that path, so Vertex calls use the VM's own service account ("GCE standby" below). | retro#1038 |

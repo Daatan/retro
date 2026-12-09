@@ -44,6 +44,7 @@ Three related systems, one repo:
   - `uvx ruff@0.8.6 check api pipeline`: bug-class rules only (pyflakes, bugbear, pylint errors, blind except), per `ruff.toml`. An intentional broad `except Exception` carries `# noqa: BLE001 - <reason>`.
   - `uv run mypy` in `api/` and in `pipeline/`. It needs `uv sync --extra dev` first. Modules that had errors when the gate landed are listed under `[[tool.mypy.overrides]]` in each `pyproject.toml`. That list is a ratchet: delete lines, never add (retro#977).
   - CI also runs pytest in `bayesoracle/`, `metaculus/`, `polymarket_paper/` and `manifold_paper/`, plus shellcheck and the shell tests under `infra/tests/`.
+  - Cloud SDKs only in adapters (Daatan/platform#107): `boto3`, `botocore`, `aiobotocore` and `google.cloud` may be imported only under a directory named `adapters/` or in a file listed in `cloud-sdk-baseline.txt`. `pipeline/tests/test_cloud_sdk_guard.py` checks every project and fails on a new import elsewhere, and on a baseline line whose file no longer imports one: a ratchet, delete lines, never add. New cloud code goes behind a port.
 - Search provider chain (the order matters): `pipeline/src/tm/web_search.py`.
   - news-indexer is step 0. GDELT BigQuery comes next, but only for historical (>3 months) queries.
   - Then SerpAPI → Brave → Exa → Tavily → Newsdata.io → BrightData → Nimbleway → DDG → trusted sites.

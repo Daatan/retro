@@ -1,0 +1,15 @@
+# Files that may import a cloud SDK while the code is decoupled from its clouds
+# (Daatan/platform#106; the guard is phase 0, Daatan/platform#107).
+#
+# A cloud SDK (boto3, botocore, aiobotocore, google.cloud) may be imported only from a
+# directory named `adapters/` or from a file listed here. pipeline/tests/test_cloud_sdk_guard.py
+# checks the whole repo, every project: it fails on an import anywhere else, and on a line here
+# whose file no longer imports one, so this list only shrinks. Putting a file's cloud calls
+# behind a port removes its line.
+#
+# One repo-relative path per line; `#` starts a comment. Tests are not checked.
+
+api/src/forecast_api/jev_shadow.py   # SSM key read: phase 2, secrets from env
+pipeline/src/tm/duel_report.py       # SSM key read: phase 2, secrets from env
+pipeline/src/tm/gdelt_bq_ingest.py   # GDELT's public BigQuery dataset: a data source, wants an adapters/ module
+pipeline/src/tm/web_search.py        # SSM key read (phase 2) + GDELT BigQuery (as above)

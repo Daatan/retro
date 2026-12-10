@@ -76,6 +76,8 @@ PARAM_ROLES = frozenset({
     "llm_proxy", "v2_decompose", "anchor_match", "precursor_match",
     # under gatekeeper: tm/gatekeeper.py's call line, named by its caller's `role`
     "gatekeeper_batch", "gatekeeper_forecast", "relevance",
+    # under gatekeeper: their own call sites
+    "query_distill", "improve_keywords",
 })
 
 

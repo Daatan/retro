@@ -19,20 +19,20 @@
 #       source=env registry_model=<this file's id, when it differs>   (or source=registry)
 # - Stage roles (the other 13, after the first six): every call site that falls back to
 #   judge_model or gatekeeper_model has its own role, under that parent (tm/model_roles.py
-#   STAGE_PARENT), so its params can move here (step 3b: the judge stages' and the gatekeeper's
-#   call line's already have).
+#   STAGE_PARENT), so its params can move here (step 3b: the judge and gatekeeper stages' already
+#   have).
 #   Nothing reads a stage role's model yet: the call site still takes its own optional setting,
 #   else the parent's (the chain is in each note). So a stage role's model must equal its
 #   parent's, which CI checks, and it has no startup line. Its own model is read from step 7.
 # - Not here: the shadows and the threshold extractor, where an empty setting means off; Jev,
 #   which is not a chat API (JEV_PROVIDER, JEV_MODEL); a caller's per-request id (/forecast
 #   `model`, /llm `model`, REQUEST_MODEL_MAP): the caller owns that id.
-# - Call params: the judge stage roles and the three roles of tm/gatekeeper.py's call line
-#   (gatekeeper_batch, gatekeeper_forecast, relevance: the caller names its role) hold their call
+# - Call params: the judge and gatekeeper stage roles (for tm/gatekeeper.py's one call line, its
+#   caller names the role: gatekeeper_batch, gatekeeper_forecast or relevance) hold their call
 #   sites' params (`params`, `timeout_ms`; tm/model_roles.py PARAM_ROLES), and the call sites read
-#   them. A timeout that already had a
-#   setting takes its default from here and its env var still wins. The other roles' params still
-#   sit at their call sites and move here family by family (retro#1102 step 3b). The model quirks
+#   them. A role whose call sends no timeout sets no timeout_ms (improve_keywords). A timeout that
+#   already had a setting takes its default from here and its env var still wins. The other roles'
+#   params still sit at their call sites and move here family by family (retro#1102 step 3b). The model quirks
 #   are still the name lists in tm/llm.py, applied to the model actually called (step 4).
 #
 # Every id carries its litellm route (bedrock/, vertex_ai/, gemini/, openrouter/): litellm
@@ -229,6 +229,10 @@ roles:
   query_distill:
     provider: litellm
     model: bedrock/us.amazon.nova-micro-v1:0
+    params:
+      max_tokens: 40
+      temperature: 0.0
+    timeout_ms: 20000
     note: >-
       /forecast's search keywords from the question (forecast_api/forecaster.py). Model today:
       query_distill_model, else gatekeeper_model. Prod: query-distill-vertex.conf runs Gemini on
@@ -236,5 +240,8 @@ roles:
   improve_keywords:
     provider: litellm
     model: bedrock/us.amazon.nova-micro-v1:0
+    params:
+      max_tokens: 300
     note: >-
-      pipeline/scripts/improve_keywords.py, offline. Model today: gatekeeper_model.
+      pipeline/scripts/improve_keywords.py, offline. Model today: gatekeeper_model. It sends no
+      temperature and no timeout (complete_text's defaults), so the role sets neither.

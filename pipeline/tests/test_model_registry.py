@@ -93,6 +93,11 @@ def test_a_stage_role_has_its_parents_model():
     assert wrong == {}, f"stage role model != its parent's (stage, parent): {wrong}"
 
 
+# PARAM_ROLES whose call sends no timeout today, so the role sets none (step 3b moves params
+# without changing what is sent).
+_SENDS_NO_TIMEOUT = {"improve_keywords"}
+
+
 def test_no_role_sets_what_the_code_does_not_read_yet():
     """Only the PARAM_ROLES' call sites read params and a timeout (retro#1102 step 3b, one family
     per PR); the other roles' params still sit at their call sites, and nothing reads `force` or
@@ -102,8 +107,11 @@ def test_no_role_sets_what_the_code_does_not_read_yet():
     for role in reg.roles.values():
         assert (role.force, role.region) == ((), None), role.name
         if role.name in model_roles.PARAM_ROLES:
-            assert role.params and role.timeout_ms, role.name
-            assert model_roles.role_timeout_s(role.name) * 1000 == role.timeout_ms, role.name
+            assert role.params, role.name
+            if role.name in _SENDS_NO_TIMEOUT:
+                assert role.timeout_ms is None, role.name
+            else:
+                assert model_roles.role_timeout_s(role.name) * 1000 == role.timeout_ms, role.name
         else:
             assert (role.params, role.timeout_ms) == ({}, None), role.name
 

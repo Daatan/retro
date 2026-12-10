@@ -631,8 +631,9 @@ async def simplify_question(question: str, *, model: str, timeout_s: float = 15.
     try:
         if completer is None:                       # imported lazily: keeps this module importable alone
             from tm.llm import complete_text_once_with_usage as completer  # type: ignore
+        from tm.model_roles import role_params      # the jev_gate_ab role's max_tokens, temperature
         text, _usage = await asyncio.wait_for(
-            completer(model, q, system=_SIMPLIFY_SYSTEM, max_tokens=60, temperature=0.0),
+            completer(model, q, system=_SIMPLIFY_SYSTEM, **role_params("jev_gate_ab")),
             timeout=timeout_s,
         )
     except Exception:                               # noqa: BLE001 - measurement only, fail quiet

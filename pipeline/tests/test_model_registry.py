@@ -6,6 +6,7 @@ reads the repo's models.yaml.
 """
 import copy
 import os
+from pathlib import Path
 
 import pytest
 import yaml
@@ -50,7 +51,10 @@ def _error(data: dict) -> str:
 
 @pytest.fixture
 def fixture_registry(monkeypatch):
-    """model_roles (and so every setting default) reads FIXTURE instead of the repo's file."""
+    """model_roles (and so every setting default) reads FIXTURE instead of the repo's file, and
+    no role's env var leaks in from the developer's shell."""
+    for _scope, setting in model_roles.SETTINGS.values():
+        monkeypatch.delenv(setting.upper(), raising=False)
     reg = mr.parse(_base())
     monkeypatch.setattr(model_roles, "registry", lambda: reg)
     return reg
@@ -86,6 +90,24 @@ def test_no_role_sets_what_the_code_does_not_read_yet():
 
 def test_eval_pins_match_their_models():
     assert mr.eval_problems(mr.registry()) == []
+
+
+def test_a_broken_file_stops_the_import_even_when_the_env_sets_every_role(tmp_path):
+    """The batch unit's drop-ins set all three of its roles, so no default factory runs there;
+    tm.config reads the registry anyway. Run in a copy of the package, against a broken file."""
+    import shutil
+    import subprocess
+    import sys
+
+    src = tmp_path / "pipeline" / "src"
+    shutil.copytree(Path(mr.__file__).parent, src / "tm",
+                    ignore=shutil.ignore_patterns("__pycache__"))
+    (tmp_path / "pipeline" / "models.yaml").write_text("roles: [unclosed\n", encoding="utf-8")
+    env = {**os.environ, "PYTHONPATH": str(src), "GATEKEEPER_MODEL": "a", "EXTRACTOR_MODEL": "b",
+           "AGGREGATOR_MODEL": "c"}
+    run = subprocess.run([sys.executable, "-c", "import tm.config"], env=env, cwd=tmp_path,
+                         capture_output=True, text=True)
+    assert run.returncode != 0 and "RegistryError" in run.stderr, run.stderr[-500:]
 
 
 def test_the_file_is_found_from_the_package_not_the_cwd(tmp_path, monkeypatch):

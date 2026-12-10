@@ -3,6 +3,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from pathlib import Path
 from typing import Literal
 
+from tm.model_registry import registry
 from tm.model_roles import default_model
 
 
@@ -281,6 +282,11 @@ class Settings(BaseSettings):
         return self.data_dir / "progress.json"
 
 
+# Read and check pipeline/models.yaml whatever the env sets (retro#1102). The default factories
+# above run only for a setting the env leaves unset: on a box whose drop-ins set every role (the
+# batch unit does) a broken file would otherwise import fine and fail later, wherever a role is
+# first read.
+registry()
 settings = Settings()
 # What the env (or `.env`) set when the settings were built, before anything assigned a field:
 # the `source` of the event=model_config startup line (tm/model_roles.py). `model_fields_set`

@@ -937,6 +937,8 @@ _ROLE_PARAM_KEYS = {
     "gatekeeper_batch": {"max_tokens", "temperature"},
     "gatekeeper_forecast": {"max_tokens", "temperature"},
     "relevance": {"max_tokens", "temperature"},
+    "query_distill": {"max_tokens", "temperature"},
+    "improve_keywords": {"max_tokens"},
 }
 
 # A Vertex Flex attempt (/relevance short_form, retro#1098) has its own timeout, the setting;
@@ -965,10 +967,15 @@ def test_each_param_role_call_site_sends_its_roles_params():
         params = model_roles.role_params(role)
         calls = json.loads((GOLDEN_DIR / f"{name}.json").read_text(encoding="utf-8"))[key]
         for i, call in enumerate(calls):
-            timeout = _FLEX_TIMEOUT if _is_flex(call) else model_roles.role_timeout_s(role)
+            if _is_flex(call):
+                timeout = _FLEX_TIMEOUT
+            elif model_roles.registry().role(role).timeout_ms is None:
+                timeout = None  # the call sends none (improve_keywords)
+            else:
+                timeout = model_roles.role_timeout_s(role)
             expected = {**params, "timeout": timeout}
             sent = {k: call.get(k) for k in expected}
-            if sent != expected or type(call.get("timeout")) is not int:
+            if sent != expected or type(call.get("timeout")) is not type(timeout):
                 wrong[(name, key, i)] = (sent, expected)
     assert wrong == {}, f"(golden, key, call): (sent, expected) {wrong}"
 

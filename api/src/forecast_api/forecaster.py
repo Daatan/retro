@@ -61,6 +61,7 @@ from tm.models import (
 from tm.web_search import NEWS_INDEXER_API_KEY, NEWS_INDEXER_URL, SearchResult, search_capturing
 from tm.config import settings as _pipeline_settings
 from tm.llm import complete_text_once_with_usage, rendered_response_schema
+from tm.model_roles import role_params, role_timeout_s
 from tm.article_fetch import extract_article_text, fetch_article_page, is_paywall_stub
 from tm.net_guard import UnsafeURLError
 # Same URL-path date parser the batch ingest uses. Sharing it keeps the two paths'
@@ -1273,9 +1274,8 @@ async def _distill_query(question: str) -> tuple[str, dict]:
         text, usage = await complete_text_once_with_usage(
             settings.query_distill_model or _pipeline_settings.gatekeeper_model,
             prompt,
-            max_tokens=40,
-            timeout=20,
-            temperature=0,
+            timeout=role_timeout_s("query_distill"),
+            **role_params("query_distill"),
         )
         keywords = text.strip()
         if keywords:

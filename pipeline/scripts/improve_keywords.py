@@ -13,6 +13,7 @@ from rich.console import Console
 
 from tm.config import settings
 from tm.llm import complete_text
+from tm.model_roles import role_params
 
 console = Console()
 
@@ -71,7 +72,7 @@ Return JSON: {{"search_keywords": ["kw1", "kw2", ...]}}"""
         settings.gatekeeper_model,
         prompt,
         system=SYSTEM,
-        max_tokens=300,
+        **role_params("improve_keywords"),
     )
     # Nova returns the JSON as plain text (no response_format on Bedrock);
     # strip any code fences and tolerate trailing prose before parsing.

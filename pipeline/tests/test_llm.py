@@ -787,15 +787,17 @@ class TestCallerDelegation:
         from tm.models import GatekeeperOutput
 
         captured = {}
-        async def fake(model, response_model, prompt, *, max_tokens, timeout, cached_prefix=None,
-                       flex, flex_timeout):
+        async def fake(model, response_model, prompt, *, max_tokens, timeout, temperature,
+                       cached_prefix=None, flex, flex_timeout):
             captured.update(model=model, response_model=response_model,
                             prompt=prompt, max_tokens=max_tokens, timeout=timeout,
+                            temperature=temperature,
                             cached_prefix=cached_prefix, flex=flex, flex_timeout=flex_timeout)
             return ("OUT", {"total_tokens": 1})
         monkeypatch.setattr(gatekeeper, "complete_structured", fake)
 
-        result = await gatekeeper.check_is_prediction("article", "src", "2024-01-01", "Some Event")
+        result = await gatekeeper.check_is_prediction("article", "src", "2024-01-01", "Some Event",
+                                                    role="gatekeeper_batch")
         assert result == ("OUT", {"total_tokens": 1})
         # retro#1098: Flex is off unless a caller asks for it (only /relevance does).
         assert captured["flex"] is False and captured["flex_timeout"] is None
@@ -803,6 +805,9 @@ class TestCallerDelegation:
         assert captured["response_model"] is GatekeeperOutput
         assert captured["max_tokens"] == 200
         assert captured["timeout"] == 90
+        # The role's params (pipeline/models.yaml, retro#1102 step 3b): temperature is sent
+        # explicitly now, at complete_structured's own default.
+        assert captured["temperature"] == 0
         assert "Some Event" in captured["prompt"]
         # Full article text reaches the gate (no front-trim): the old
         # article_text[200:2700] slice emptied short inputs like this one.

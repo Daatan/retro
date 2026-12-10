@@ -22,7 +22,7 @@ async def _cached_prefix(**kwargs) -> str:
             source_name="Fortune",
             article_date="2026-11-04",
             event_name="The price of Brent crude oil will reach or exceed $130 per barrel",
-            **kwargs,
+            **{"role": "relevance", **kwargs},
         )
     return cs.await_args.kwargs["cached_prefix"]
 
@@ -52,7 +52,7 @@ async def _call_kwargs(**kwargs) -> dict:
         await gatekeeper.check_is_prediction(
             article_text=ARTICLE, source_name="Fortune", article_date="2026-11-04",
             event_name="The price of Brent crude oil will reach or exceed $130 per barrel",
-            **kwargs,
+            **{"role": "relevance", **kwargs},
         )
     return cs.await_args.kwargs
 

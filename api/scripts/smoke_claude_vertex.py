@@ -277,7 +277,11 @@ async def run_gatekeeper(log: CallLog, role: str = "gatekeeper") -> tuple[bool, 
     if not model.startswith(VERTEX_GEMINI_PREFIX):
         return False, f"{how} {model!r} is not a Vertex Gemini id ({hint})"
     try:
-        gate, _usage = await check_is_prediction(ARTICLE, "Riverton Ledger", ARTICLE_DATE, QUESTION, model=model)
+        gate, _usage = await check_is_prediction(
+            ARTICLE, "Riverton Ledger", ARTICLE_DATE, QUESTION, model=model,
+            # The stage role whose params the lane sends (pipeline/models.yaml, retro#1102).
+            role="gatekeeper_forecast" if role == "gatekeeper_shadow" else "gatekeeper_batch",
+        )
     except Exception as exc:  # noqa: BLE001 - reported as the role's failure
         show(role, "gate", log.take())
         return False, f"gatekeeper call raised {exc!r}"[:400]

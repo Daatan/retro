@@ -11,6 +11,7 @@ from .llm import (
     md_json_system_message,
 )
 from .vertex_cache import VertexContextCache
+from .model_roles import role_params, role_timeout_s
 
 
 # Hosts whose posts are terse BY DESIGN — messaging channels and flash tickers — and so must be
@@ -458,6 +459,8 @@ async def check_is_prediction(
     numeric_bar_exception: bool = False,
     flex: bool = False,
     flex_timeout: int | None = None,
+    *,
+    role: str,
 ) -> tuple["GatekeeperOutput", dict]:
     """Returns (GatekeeperOutput, usage) where usage has prompt_tokens/completion_tokens/total_tokens.
 
@@ -477,6 +480,10 @@ async def check_is_prediction(
     `flex`/`flex_timeout` (retro#1098) are passed through to `complete_structured`: Vertex Flex
     PayGo with a fallback to the standard tier. Only /relevance sets them, from its own settings;
     the prompt is unaffected.
+
+    `role` (retro#1102 step 3b) is the caller's stage role in pipeline/models.yaml:
+    `gatekeeper_batch`, `gatekeeper_forecast` or `relevance`. The call sends that role's params
+    and timeout. It has no default, so a caller cannot silently send another lane's.
 
     Input that carries no proposition is rejected here without an LLM call — see
     `carries_proposition`. That guard sits in front of BOTH callers on purpose: /relevance is the
@@ -502,7 +509,8 @@ async def check_is_prediction(
     if language:
         prompt += _LANGUAGE_HINT.format(language=language)
     return await complete_structured(
-        model or settings.gatekeeper_model, GatekeeperOutput, prompt, max_tokens=200, timeout=90,
+        model or settings.gatekeeper_model, GatekeeperOutput, prompt,
+        timeout=role_timeout_s(role), **role_params(role),  # pipeline/models.yaml
         cached_prefix=RELEVANCE_PROMPT_PREFIX if numeric_bar_exception else PROMPT_PREFIX,
         flex=flex, flex_timeout=flex_timeout,
     )
@@ -556,9 +564,12 @@ async def check_relevance_short_form(
         out, usage = await check_is_prediction(
             article_text=article_text, source_name=source_name, article_date=article_date,
             event_name=event_name, short_form=True, language=language, model=cache.model,
-            numeric_bar_exception=True, flex=flex_, flex_timeout=flex_timeout,
+            numeric_bar_exception=True, flex=flex_, flex_timeout=flex_timeout, role="relevance",
         )
         return out, usage, False
+
+    # Read before the `try` below: a registry error in there would count as a cache failure.
+    params, timeout = role_params("relevance"), role_timeout_s("relevance")
 
     if not carries_proposition(article_text):
         return await ordinary(flex)
@@ -569,7 +580,8 @@ async def check_relevance_short_form(
         out, usage = await complete_structured_cached(
             cache.model, GatekeeperOutput,
             relevance_short_form_suffix(article_text, source_name, article_date, event_name, language),
-            cached_content=name, max_tokens=200, timeout=90, flex=flex, flex_timeout=flex_timeout,
+            cached_content=name, timeout=timeout, **params,  # pipeline/models.yaml
+            flex=flex, flex_timeout=flex_timeout,
         )
     except Exception as exc:  # noqa: BLE001 - logged; answered by the ordinary path below
         rejected = isinstance(exc, CachedContentRejected)

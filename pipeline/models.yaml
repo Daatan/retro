@@ -19,7 +19,7 @@
 #       source=env registry_model=<this file's id, when it differs>   (or source=registry)
 # - Stage roles (the other 13, after the first six): every call site that falls back to
 #   judge_model or gatekeeper_model has its own role, under that parent (tm/model_roles.py
-#   STAGE_PARENT), so its params can move here (step 3).
+#   STAGE_PARENT), so its params can move here (step 3b: the judge stages' already have).
 #   Nothing reads a stage role's model yet: the call site still takes its own optional setting,
 #   else the parent's (the chain is in each note). So a stage role's model must equal its
 #   parent's, which CI checks, and it has no startup line. Its own model is read from step 7.

@@ -27,9 +27,17 @@ import yaml
 
 # ---- This repo ------------------------------------------------------------------------------
 # retro (retro#1102): models.yaml sits in pipeline/, the nearest one above this file, so the CI
-# and deploy path filters (pipeline/**) cover it. tm/model_roles.py maps roles to settings.
+# and deploy path filters (pipeline/**) cover it. tm/model_roles.py maps roles to settings, and
+# the stage roles (one per call site) to their parent.
 ROLES = frozenset({"gatekeeper", "extractor", "aggregator", "judge", "jev_gate_ab",
-                   "calibrate_edges"})
+                   "calibrate_edges",
+                   # under judge
+                   "settlement_verifier", "subject_card", "premise_verifier",
+                   "event_decomposition", "llm_proxy", "v2_decompose", "anchor_match",
+                   "precursor_match",
+                   # under gatekeeper
+                   "gatekeeper_batch", "gatekeeper_forecast", "relevance", "query_distill",
+                   "improve_keywords"})
 # One provider: litellm routes on the id's own prefix (bedrock/, vertex_ai/, gemini/, ...).
 PROVIDERS = frozenset({"litellm"})
 # Providers that take no model id and no params. None in retro.

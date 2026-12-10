@@ -76,9 +76,21 @@ def test_the_file_is_the_one_in_pipeline():
 
 
 def test_the_registry_holds_the_pre_registry_defaults():
-    """Step 2 is a move: every role's model is the literal its setting held before."""
+    """Step 2 is a move: every role with a setting has the literal its setting held before."""
     reg = mr.registry()
-    assert {name: role.model for name, role in reg.roles.items()} == PRE_REGISTRY_DEFAULTS
+    assert {name: reg.role(name).model for name in PRE_REGISTRY_DEFAULTS} == PRE_REGISTRY_DEFAULTS
+
+
+def test_a_stage_role_has_its_parents_model():
+    """Until step 7 of retro#1102 no code reads a stage role's model: its call site still takes
+    its own optional setting, else the parent's. A stage role that differed would claim a model
+    nothing sends, and step 7 would move that call site silently. Change the parent instead (it
+    is what runs), or do the swap in step 5 with the goldens."""
+    reg = mr.registry()
+    wrong = {stage: (reg.role(stage).model, reg.role(parent).model)
+             for stage, parent in model_roles.STAGE_PARENT.items()
+             if reg.role(stage).model != reg.role(parent).model}
+    assert wrong == {}, f"stage role model != its parent's (stage, parent): {wrong}"
 
 
 def test_no_role_sets_what_the_code_does_not_read_yet():
@@ -135,8 +147,13 @@ def test_the_env_still_wins(fixture_registry, monkeypatch):
     assert "gatekeeper_model" in s.model_fields_set and "extractor_model" not in s.model_fields_set
 
 
-def test_every_role_with_a_setting_is_a_registry_role():
-    assert set(model_roles.SETTINGS) | {"calibrate_edges"} == mr.ROLES
+def test_every_role_is_a_setting_role_calibrate_edges_or_a_stage():
+    """Three disjoint kinds: a role whose setting it defaults, calibrate_edges (its script reads
+    it), and a stage role under one of the first kind."""
+    kinds = [set(model_roles.SETTINGS), {"calibrate_edges"}, set(model_roles.STAGE_PARENT)]
+    assert sum(len(k) for k in kinds) == len(set().union(*kinds)), "a role is in two kinds"
+    assert set().union(*kinds) == mr.ROLES
+    assert set(model_roles.STAGE_PARENT.values()) <= set(model_roles.SETTINGS)
     assert set(model_roles.API_ROLES) | set(model_roles.BATCH_ROLES) == set(model_roles.SETTINGS)
 
 

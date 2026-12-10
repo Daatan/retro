@@ -15,6 +15,12 @@ The startup line, one per role a process calls:
 added when that differs from the registry), ``source=registry`` when the setting is on its
 default. The stages that inherit a role through their own optional setting are not listed: their
 own knobs (RELEVANCE_MODEL, QUERY_DISTILL_MODEL, ...) are in the `event=effective_config` lines.
+
+Stage roles (step 3a): one registry role per call site of `judge` and `gatekeeper`, so that each
+call site's params can move into its own role (step 3b). STAGE_PARENT maps each to its parent.
+Nothing reads a stage role's model yet: the call site still takes today's chain
+(`settlement_verifier_model or judge_model`, ...), so the stage role's model must equal its
+parent's (a CI test enforces it) and has no startup line. Its own model is first read in step 7.
 """
 from __future__ import annotations
 
@@ -36,6 +42,24 @@ SETTINGS: dict[str, tuple[str, str]] = {
 # the judge-backed stages, the Jev A/B rewrite) and the batch truthmachine loop.
 API_ROLES = ("gatekeeper", "extractor", "judge", "jev_gate_ab")
 BATCH_ROLES = ("gatekeeper", "extractor", "aggregator")
+
+# Stage role -> the role whose setting its call site falls back to today. The call site and its
+# model chain are in each role's `note` in models.yaml.
+STAGE_PARENT: dict[str, str] = {
+    "settlement_verifier": "judge",
+    "subject_card": "judge",
+    "premise_verifier": "judge",
+    "event_decomposition": "judge",
+    "llm_proxy": "judge",
+    "v2_decompose": "judge",
+    "anchor_match": "judge",
+    "precursor_match": "judge",
+    "gatekeeper_batch": "gatekeeper",
+    "gatekeeper_forecast": "gatekeeper",
+    "relevance": "gatekeeper",
+    "query_distill": "gatekeeper",
+    "improve_keywords": "gatekeeper",
+}
 
 
 def model(role: str) -> str:

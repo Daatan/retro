@@ -33,6 +33,7 @@ from datetime import date, datetime
 from typing import Optional, Sequence
 
 from tm.llm import complete_text_once
+from tm.model_roles import role_params
 
 logger = logging.getLogger(__name__)
 
@@ -264,9 +265,8 @@ async def verify_premise(
         raw = await complete_text_once(
             model,
             build_prompt(question, claim_deadline, fresh_results, today=today),
-            max_tokens=200,
             timeout=timeout_s,
-            temperature=0,
+            **role_params("premise_verifier"),  # pipeline/models.yaml
         )
     except Exception as exc:  # noqa: BLE001 - fail-open is the point
         logger.warning("event=premise_verifier_error err=%r", exc)

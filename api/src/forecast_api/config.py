@@ -3,7 +3,7 @@ from typing import Optional
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from tm.model_roles import default_model
+from tm.model_roles import default_model, default_timeout_s
 
 
 class ApiSettings(BaseSettings):
@@ -765,7 +765,9 @@ class ApiSettings(BaseSettings):
 
     settlement_verifier_enabled: bool = True
     settlement_verifier_enforce: bool = True
-    settlement_verifier_timeout_seconds: int = 12
+    # The call timeouts of the judge stages default to their role's timeout_ms in
+    # pipeline/models.yaml (retro#1102 step 3b); the env still wins.
+    settlement_verifier_timeout_seconds: int = Field(default_factory=default_timeout_s("settlement_verifier"))
     # A semantic judgment about aspect and role — the class Nova Lite failed on in
     # the adjacent-event A/B (see docs/ORACLE_VARIABLES.md). None = `judge_model`.
     settlement_verifier_model: Optional[str] = None
@@ -805,7 +807,7 @@ class ApiSettings(BaseSettings):
     # None = a per-request `model`, then `judge_model` (retro#911 — no longer the
     # extractor). A decomposition call is the same class of semantic judgment.
     event_decomposition_model: Optional[str] = None
-    event_decomposition_timeout_seconds: int = 15
+    event_decomposition_timeout_seconds: int = Field(default_factory=default_timeout_s("event_decomposition"))
     event_decomposition_cache_enabled: bool = True
     event_decomposition_cache_path: Path = Path("")  # empty = data_dir/event_decomposition_cache
 
@@ -834,7 +836,7 @@ class ApiSettings(BaseSettings):
     # bites under `subject_gate_enforce`, like every other fire. Kill switch.
     subject_gate_pushed_fail_closed: bool = True
     subject_gate_model: Optional[str] = None
-    subject_gate_timeout_seconds: int = 20
+    subject_gate_timeout_seconds: int = Field(default_factory=default_timeout_s("subject_card"))
     # Scripts the pool actually carries (Hebrew, Russian, Arabic sources next to English);
     # the card lists surface forms in each so the deterministic route works cross-script.
     subject_gate_languages: str = "English, Hebrew, Russian, Arabic"
@@ -875,7 +877,7 @@ class ApiSettings(BaseSettings):
     premise_verifier_enabled: bool = False
     premise_verifier_enforce: bool = False
     premise_verifier_model: Optional[str] = None
-    premise_verifier_timeout_seconds: int = 12
+    premise_verifier_timeout_seconds: int = Field(default_factory=default_timeout_s("premise_verifier"))
 
     # Jev shadow extraction (retro#840) — shadow/log-only, off by default. After the
     # Haiku extractor returns, runs TypeSafe's Jev on the same article in the background

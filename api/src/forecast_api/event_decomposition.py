@@ -20,6 +20,7 @@ import re
 from typing import Optional
 
 from tm.llm import complete_text_once
+from tm.model_roles import role_params, role_timeout_s
 
 logger = logging.getLogger(__name__)
 
@@ -64,7 +65,7 @@ async def decompose_event(
     resolution_criteria: Optional[str],
     *,
     model: str,
-    timeout_s: int = 15,
+    timeout_s: Optional[int] = None,
 ) -> Optional[str]:
     """Ask once for a question's WHO/WHAT/SCOPE decomposition. Never raises —
     fails open to None (the caller's cue to leave event_description unchanged)
@@ -75,7 +76,11 @@ async def decompose_event(
     criteria_line = f"RESOLUTION CRITERIA: {resolution_criteria}" if resolution_criteria else ""
     prompt = PROMPT.format(question=question, criteria_line=criteria_line)
     try:
-        raw = await complete_text_once(model, prompt, max_tokens=150, timeout=timeout_s, temperature=0)
+        raw = await complete_text_once(
+            model, prompt,
+            timeout=timeout_s if timeout_s is not None else role_timeout_s("event_decomposition"),
+            **role_params("event_decomposition"),  # pipeline/models.yaml
+        )
     except Exception as exc:  # noqa: BLE001 - fail-open is the point
         logger.warning("event=event_decomposition_error err=%r", exc)
         return None

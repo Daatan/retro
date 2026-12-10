@@ -37,6 +37,7 @@ from .config import settings
 from .forecaster import _question_hash, run_forecast, run_pool_aggregate
 from .models import ForecastRequest, ForecastResponse, PoolAggregateRequest, PoolSourceInput
 from tm.llm import complete_text_once_with_usage
+from tm.model_roles import role_params, role_timeout_s
 
 logger = logging.getLogger(__name__)
 
@@ -44,7 +45,6 @@ PLAYGROUND_VERSION = "v2-playground.1"
 _SIZE_LIMIT_BYTES = 256 * 1024 * 1024
 _JOB_TTL_SECONDS = 7 * 24 * 3600
 _PRICE_CONCURRENCY = 3
-_DECOMPOSE_MAX_TOKENS = 1500
 _SENTINEL = object()
 
 
@@ -223,7 +223,8 @@ async def _decompose(job: dict, node: dict, req: V2ForecastRequest) -> list[dict
     t0 = time.monotonic()
     try:
         text, usage = await complete_text_once_with_usage(
-            model, messages=messages, max_tokens=_DECOMPOSE_MAX_TOKENS, temperature=0.2, timeout=60
+            model, messages=messages, timeout=role_timeout_s("v2_decompose"),
+            **role_params("v2_decompose"),  # pipeline/models.yaml
         )
         job["calls"]["llm"] += 1
         entry["response"] = text
@@ -330,7 +331,10 @@ async def _same_question(job: dict, node: dict, market_question: str) -> tuple[b
     job["prompts"].append(entry)
     t0 = time.monotonic()
     try:
-        text, usage = await complete_text_once_with_usage(model, messages=messages, max_tokens=200, temperature=0.0, timeout=30)
+        text, usage = await complete_text_once_with_usage(
+            model, messages=messages, timeout=role_timeout_s("anchor_match"),
+            **role_params("anchor_match"),  # pipeline/models.yaml
+        )
         job["calls"]["llm"] += 1
         entry["response"], entry["usage"] = text, usage or None
         parsed = _parse_json(text) or {}
@@ -462,7 +466,10 @@ async def _classify_relation(job: dict, node: dict, candidate_text: str) -> Opti
     job["prompts"].append(entry)
     t0 = time.monotonic()
     try:
-        text, usage = await complete_text_once_with_usage(model, messages=messages, max_tokens=200, temperature=0.0, timeout=30)
+        text, usage = await complete_text_once_with_usage(
+            model, messages=messages, timeout=role_timeout_s("precursor_match"),
+            **role_params("precursor_match"),  # pipeline/models.yaml
+        )
         job["calls"]["llm"] += 1
         entry["response"], entry["usage"] = text, usage or None
         parsed = _parse_json(text) or {}

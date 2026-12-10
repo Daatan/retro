@@ -449,7 +449,8 @@ is that check, and it is deterministic where it matters.
    call (`subject_gate_model` → `settlement_verifier_model` → per-request `model` → `judge_model`), with
    surface forms in English, Hebrew, Russian and Arabic (`subject_gate_languages`), and
    cached under `data_dir/subject_card_cache` (`subject_gate_cache_enabled` / `subject_gate_cache_path`;
-   call timeout `subject_gate_timeout_seconds`, 20) (`subject_card_store.py`, keyed on prompt
+   call timeout `subject_gate_timeout_seconds`, 20, its default from the `subject_card` role in
+   `pipeline/models.yaml`) (`subject_card_store.py`, keyed on prompt
    version + model + question + criteria). Option B of the 2026-09-07 dilemma: retro-only, no
    daatan schema change; a curated daatan-side field is the deferred Option A. An empty card
    (the question names nobody: "the next PM serves less than a full term") is a real,
@@ -2232,7 +2233,7 @@ never triggers, zero added cost — the same additive/fail-open framing
 | `premise_verifier_enabled` | `False` | Master switch. While off, the check never runs and never spends a token. |
 | `premise_verifier_enforce` | `False` | Unread this slice — reserved for the follow-up that acts on the verdict. |
 | `premise_verifier_model` | `None` | Falls back to a per-request `model`, then `judge_model` (Claude Haiku 4.5) — not to `extractor_model` since retro#911. |
-| `premise_verifier_timeout_seconds` | `12` | Per-call timeout; a timeout is fail-open, not a `dead=True`. |
+| `premise_verifier_timeout_seconds` | `12` | Per-call timeout; a timeout is fail-open, not a `dead=True`. The default is the `premise_verifier` role's `timeout_ms` in `pipeline/models.yaml` (retro#1102); the env wins. |
 
 ### Explicitly out of scope for this slice
 
@@ -2788,7 +2789,8 @@ broken cache or an unreachable model degrades to "no decomposition appended",
 byte-identical to before this existed.
 
 Companion settings (`api/src/forecast_api/config.py`): `event_decomposition_model` (`None` →
-per-request `model` → `judge_model`), `event_decomposition_timeout_seconds` (`15`),
+per-request `model` → `judge_model`), `event_decomposition_timeout_seconds` (`15`, the `event_decomposition` role's `timeout_ms` in
+`pipeline/models.yaml`),
 `event_decomposition_cache_enabled` (`True`), `event_decomposition_cache_path` (empty →
 `data_dir/event_decomposition_cache`).
 

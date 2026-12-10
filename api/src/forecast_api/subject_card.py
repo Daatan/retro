@@ -58,6 +58,7 @@ from tm.extractor import (
     verify_article_card,
 )
 from tm.llm import complete_structured
+from tm.model_roles import role_params, role_timeout_s
 
 logger = logging.getLogger(__name__)
 
@@ -139,7 +140,7 @@ async def derive_subject_card(
     *,
     model: str,
     languages: str,
-    timeout_s: int = 20,
+    timeout_s: Optional[int] = None,
 ) -> Optional[SubjectCard]:
     """Ask once for a question's subject card. Never raises — fails open to None (the
     caller's cue to skip the gate) on any error or timeout, like ``decompose_event``.
@@ -151,7 +152,9 @@ async def derive_subject_card(
     prompt = PROMPT.format(question=question, criteria_line=criteria_line, languages=languages)
     try:
         card, _usage = await complete_structured(
-            model, SubjectCard, prompt, max_tokens=900, timeout=timeout_s,
+            model, SubjectCard, prompt,
+            timeout=timeout_s if timeout_s is not None else role_timeout_s("subject_card"),
+            **role_params("subject_card"),  # pipeline/models.yaml
         )
     except Exception as exc:  # noqa: BLE001 - fail-open is the point
         logger.warning("event=subject_card_error err=%r", exc)

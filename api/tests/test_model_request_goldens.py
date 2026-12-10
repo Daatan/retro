@@ -81,6 +81,7 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+import yaml
 from fastapi.testclient import TestClient
 from pydantic import TypeAdapter, ValidationError
 
@@ -98,6 +99,7 @@ from tm import llm
 from tm import runner as tm_runner
 from tm.aggregator import aggregate_article_predictions
 from tm.archetype import is_threshold_shaped, select_extractor_model
+from tm import model_registry as mr
 from tm import model_roles
 from tm.config import settings as tm_settings
 from tm.models import ExtractionOutput, GatekeeperOutput, PredictionExtraction
@@ -932,7 +934,18 @@ _ROLE_PARAM_KEYS = {
     "v2_decompose": {"max_tokens", "temperature"},
     "anchor_match": {"max_tokens", "temperature"},
     "precursor_match": {"max_tokens", "temperature"},
+    "gatekeeper_batch": {"max_tokens", "temperature"},
+    "gatekeeper_forecast": {"max_tokens", "temperature"},
+    "relevance": {"max_tokens", "temperature"},
 }
+
+# A Vertex Flex attempt (/relevance short_form, retro#1098) has its own timeout, the setting;
+# the role's timeout is the standard tier's, which the fallback call after it sends.
+_FLEX_TIMEOUT = type(api_settings).model_fields["relevance_flex_timeout_seconds"].default
+
+
+def _is_flex(call: dict) -> bool:
+    return bool(call.get("extra_headers"))
 
 
 def test_each_param_role_lists_exactly_its_keys():
@@ -949,9 +962,11 @@ def test_each_param_role_call_site_sends_its_roles_params():
         role = _call_site_role(name, key)
         if role not in model_roles.PARAM_ROLES:
             continue
-        expected = {**model_roles.role_params(role), "timeout": model_roles.role_timeout_s(role)}
+        params = model_roles.role_params(role)
         calls = json.loads((GOLDEN_DIR / f"{name}.json").read_text(encoding="utf-8"))[key]
         for i, call in enumerate(calls):
+            timeout = _FLEX_TIMEOUT if _is_flex(call) else model_roles.role_timeout_s(role)
+            expected = {**params, "timeout": timeout}
             sent = {k: call.get(k) for k in expected}
             if sent != expected or type(call.get("timeout")) is not int:
                 wrong[(name, key, i)] = (sent, expected)
@@ -1063,3 +1078,74 @@ async def test_jev_request(monkeypatch, provider):
     js._NEG_CACHE.clear()
     assert "err" not in out and "skip" not in out, out
     _assert_golden(f"jev/{provider}", {"requests": sorted(seen, key=lambda s: json.dumps(s, sort_keys=True))})
+
+
+# ── the gatekeeper's lanes each send their own role's params ─────────────────
+
+# tm/gatekeeper.py's one call line serves three roles, named by the caller's `role`. They hold the
+# same values today, so no golden (and no mutation of one role) can tell a swapped role from the
+# right one. Here each role gets different values and each lane must send its own.
+_DISTINCT = {"gatekeeper_batch": (201, 0.1, 91), "gatekeeper_forecast": (202, 0.2, 92),
+             "relevance": (203, 0.3, 93)}
+
+
+@pytest.fixture
+def distinct_gate_params(monkeypatch):
+    raw = yaml.safe_load(mr.find_file().read_text(encoding="utf-8"))
+    for role, (max_tokens, temperature, timeout_s) in _DISTINCT.items():
+        raw["roles"][role]["params"] = {"max_tokens": max_tokens, "temperature": temperature}
+        raw["roles"][role]["timeout_ms"] = timeout_s * 1000
+    reg = mr.parse(raw)
+    monkeypatch.setattr(model_roles, "registry", lambda: reg)
+
+
+def _sent(calls: list[dict]) -> set[tuple]:
+    return {(c["max_tokens"], c["temperature"], c["timeout"]) for c in calls}
+
+
+async def test_each_gatekeeper_lane_sends_its_own_roles_params(rec, monkeypatch, distinct_gate_params):
+    batch, forecast, relevance = (_DISTINCT[r] for r in ("gatekeeper_batch", "gatekeeper_forecast",
+                                                         "relevance"))
+    await _batch_lane(monkeypatch, rec)
+    assert _sent(rec.role("gatekeeper")) == {batch}
+    rec.calls.clear()
+
+    # /forecast, and its shadow, which sends the live gate's kwargs (role included) verbatim.
+    shadowed: list[dict] = []
+    monkeypatch.setattr(forecaster, "fire_gatekeeper_shadow",
+                        lambda **kw: shadowed.append(kw["call_kwargs"]))
+    monkeypatch.setattr(api_settings, "gatekeeper_shadow_model", "test/shadow-model")
+    await _forecast_lane(monkeypatch, rec)
+    assert _sent(rec.role("gatekeeper")) == {forecast}
+    assert [kw["role"] for kw in shadowed] == ["gatekeeper_forecast"]
+    rec.calls.clear()
+
+    # /relevance: the ordinary call, a Flex attempt and its fallback, the cached call, and the
+    # ordinary call after a rejected cache.
+    client = TestClient(app)
+    body = {"claim": QUESTION, "article_text": ARTICLE, "source_name": "Fixture Times",
+            "article_date": "2026-11-01"}
+
+    def post(short_form: bool) -> list[dict]:
+        r = client.post("/relevance", json={**body, "short_form": short_form}, headers=HEADERS)
+        assert r.status_code == 200, r.text
+        return rec.take()
+
+    flex_sent = (relevance[0], relevance[1], _FLEX_TIMEOUT)
+    monkeypatch.setattr(api_settings, "relevance_flex_enabled", False)
+    assert _sent(post(False) + post(True)) == {relevance}
+    monkeypatch.setattr(api_settings, "relevance_flex_enabled", True)
+    rec.fail_flex = True
+    calls = post(True)
+    rec.fail_flex = False
+    assert [_sent([c]) for c in calls] == [{flex_sent}, {relevance}]
+    monkeypatch.setattr(api_settings, "relevance_flex_enabled", False)
+    stub = _StubCache()
+    stub.model = api_settings.relevance_model or tm_settings.gatekeeper_model
+    monkeypatch.setattr(main_module, "_relevance_cache", stub)
+    calls = post(True)
+    assert [c["path"] for c in calls] == ["cached"] and _sent(calls) == {relevance}
+    rec.fail_cached = True
+    calls = post(True)
+    rec.fail_cached = False
+    assert [c["path"] for c in calls] == ["cached", "structured"] and _sent(calls) == {relevance}

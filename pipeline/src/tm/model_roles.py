@@ -71,8 +71,11 @@ STAGE_PARENT: dict[str, str] = {
 # The roles whose params their call site reads (step 3b, one parent family per PR). Every other
 # role sets no params and no timeout: pipeline/tests/test_model_registry.py checks both.
 PARAM_ROLES = frozenset({
+    # under judge
     "settlement_verifier", "subject_card", "premise_verifier", "event_decomposition",
     "llm_proxy", "v2_decompose", "anchor_match", "precursor_match",
+    # under gatekeeper: tm/gatekeeper.py's call line, named by its caller's `role`
+    "gatekeeper_batch", "gatekeeper_forecast", "relevance",
 })
 
 

@@ -73,6 +73,7 @@ async def test_content_free_input_is_rejected_without_calling_the_model():
             article_date="2026-07-31",
             event_name="Israel will strike Iran before 2026-12-31",
             short_form=True,
+            role="relevance",
         )
     cs.assert_not_awaited()
     assert out.is_prediction is False
@@ -91,6 +92,7 @@ async def test_the_guard_covers_the_forecast_path_too_not_just_short_form():
             source_name="c14",
             article_date="2026-07-31",
             event_name="Israel will strike Iran before 2026-12-31",
+            role="gatekeeper_forecast",
         )
     cs.assert_not_awaited()
     assert out.is_prediction is False
@@ -107,6 +109,7 @@ async def test_real_content_still_reaches_the_model():
             article_date="2026-07-12",
             event_name="The coalition will collapse before 2026-12-31",
             short_form=True,
+            role="gatekeeper_batch",
         )
     cs.assert_awaited_once()
 
@@ -115,8 +118,8 @@ async def test_real_content_still_reaches_the_model():
 async def test_the_returned_verdict_is_never_the_shared_instance():
     """The rejection is built from a module-level template. Callers (and pydantic-mutating test
     code) must not be able to reach through a returned object and edit what the next caller gets."""
-    a, _ = await gatekeeper.check_is_prediction("🔴", "x", "", "claim")
-    b, _ = await gatekeeper.check_is_prediction("🔴", "x", "", "claim")
+    a, _ = await gatekeeper.check_is_prediction("🔴", "x", "", "claim", role="gatekeeper_batch")
+    b, _ = await gatekeeper.check_is_prediction("🔴", "x", "", "claim", role="gatekeeper_batch")
     assert a is not b
     assert a is not gatekeeper._NO_CONTENT_VERDICT
 

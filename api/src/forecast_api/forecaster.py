@@ -1876,6 +1876,7 @@ async def _process_article(
             # "under ~200 meaningful words" rule. Matches the /relevance rescue path.
             short_form=short_form,
             language=language,
+            role="gatekeeper_forecast",  # pipeline/models.yaml; the shadow sends it too
         )
         try:
             gate, gate_usage = await check_is_prediction(**gate_kwargs)

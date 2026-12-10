@@ -77,6 +77,7 @@ async def run_article(
             article_date=article.article_date,
             event_name=article.event_name,
             short_form=short_form,
+            role="gatekeeper_batch",  # pipeline/models.yaml
         )
 
         if not gate.is_prediction:

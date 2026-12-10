@@ -569,6 +569,7 @@ async def relevance(
                 # stays out of any Flex trouble.
                 flex=flex,
                 flex_timeout=evidence.relevance_flex_timeout_seconds,
+                role="relevance",  # pipeline/models.yaml
             )
     except Exception as exc:  # noqa: BLE001 - logged, fail-open
         logger.warning("relevance check failed claim=%.60s err=%s", body.claim, exc)

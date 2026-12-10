@@ -32,6 +32,7 @@ async def _capture_prompt(**kwargs) -> str:
             source_name="Ben Caspit",
             article_date="2026-07-12",
             event_name="Netanyahu will form the next government",
+            role="gatekeeper_forecast",
             **kwargs,
         )
     prompt = cs.await_args.args[2]

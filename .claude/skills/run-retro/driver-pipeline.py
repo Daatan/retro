@@ -56,6 +56,7 @@ def main() -> None:
         source_name="test",
         article_date="2026-01-01",
         event_name="Test event",
+        role="gatekeeper_batch",
     ))
     print(f"is_prediction={result.is_prediction} reason={result.reason!r}")
     print(f"usage={usage}")
@@ -79,6 +80,7 @@ def main() -> None:
             source_name="Jerusalem Post",
             article_date="2023-11-15",
             event_name="Budget 2024 passes Knesset",
+            role="gatekeeper_batch",
         ))
     print(f"is_prediction={gate_result.is_prediction} reason={gate_result.reason!r}")
     assert gate_result.is_prediction is True

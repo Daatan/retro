@@ -94,10 +94,18 @@ def test_a_stage_role_has_its_parents_model():
 
 
 def test_no_role_sets_what_the_code_does_not_read_yet():
-    """Params, regions and timeouts still sit at the call sites until step 3 of retro#1102; one
-    written here now would be read by nothing."""
-    for role in mr.registry().roles.values():
-        assert (role.params, role.force, role.region, role.timeout_ms) == ({}, (), None, None), role.name
+    """Only the PARAM_ROLES' call sites read params and a timeout (retro#1102 step 3b, one family
+    per PR); the other roles' params still sit at their call sites, and nothing reads `force` or
+    `region`. One written where nothing reads it would claim a value nothing sends."""
+    reg = mr.registry()
+    assert model_roles.PARAM_ROLES <= mr.ROLES
+    for role in reg.roles.values():
+        assert (role.force, role.region) == ((), None), role.name
+        if role.name in model_roles.PARAM_ROLES:
+            assert role.params and role.timeout_ms, role.name
+            assert model_roles.role_timeout_s(role.name) * 1000 == role.timeout_ms, role.name
+        else:
+            assert (role.params, role.timeout_ms) == ({}, None), role.name
 
 
 def test_eval_pins_match_their_models():

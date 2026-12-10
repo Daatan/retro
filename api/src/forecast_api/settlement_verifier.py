@@ -63,6 +63,7 @@ from dataclasses import dataclass
 from typing import Optional, Sequence
 
 from tm.llm import complete_text_once
+from tm.model_roles import role_params
 
 logger = logging.getLogger(__name__)
 
@@ -200,9 +201,8 @@ async def verify_settlement(
         raw = await complete_text_once(
             model,
             build_prompt(question, votes, answer=answer),
-            max_tokens=200,
             timeout=timeout_s,
-            temperature=0,
+            **role_params("settlement_verifier"),  # pipeline/models.yaml
         )
     except Exception as exc:  # noqa: BLE001 - fail-open is the point
         logger.warning("event=settlement_verifier_error err=%r", exc)

@@ -918,6 +918,46 @@ def test_each_call_site_sends_its_roles_model():
     assert wrong == {}, f"(golden, key): (sent, expected) {wrong}"
 
 
+# ── call params from the registry (retro#1102 step 3b) ───────────────────────
+
+# The params each PARAM_ROLES role lists, by name. Pinned because these stages fail open: a param
+# their call cannot take (reasoning_budget, say) would raise inside the call's `try` and turn the
+# stage off without a trace. `llm_proxy` has no temperature: the request's is sent.
+_ROLE_PARAM_KEYS = {
+    "settlement_verifier": {"max_tokens", "temperature"},
+    "subject_card": {"max_tokens", "temperature"},
+    "premise_verifier": {"max_tokens", "temperature"},
+    "event_decomposition": {"max_tokens", "temperature"},
+    "llm_proxy": {"max_tokens"},
+    "v2_decompose": {"max_tokens", "temperature"},
+    "anchor_match": {"max_tokens", "temperature"},
+    "precursor_match": {"max_tokens", "temperature"},
+}
+
+
+def test_each_param_role_lists_exactly_its_keys():
+    assert set(_ROLE_PARAM_KEYS) == model_roles.PARAM_ROLES
+    assert {r: set(model_roles.role_params(r)) for r in model_roles.PARAM_ROLES} == _ROLE_PARAM_KEYS
+
+
+def test_each_param_role_call_site_sends_its_roles_params():
+    """The default goldens of a PARAM_ROLES call site carry the role's params and timeout. With the
+    wire goldens (which fail when the call site stops reading the role), this pins the values the
+    role holds to the ones the call site always sent."""
+    wrong = {}
+    for name, key in _default_golden_keys():
+        role = _call_site_role(name, key)
+        if role not in model_roles.PARAM_ROLES:
+            continue
+        expected = {**model_roles.role_params(role), "timeout": model_roles.role_timeout_s(role)}
+        calls = json.loads((GOLDEN_DIR / f"{name}.json").read_text(encoding="utf-8"))[key]
+        for i, call in enumerate(calls):
+            sent = {k: call.get(k) for k in expected}
+            if sent != expected or type(call.get("timeout")) is not int:
+                wrong[(name, key, i)] = (sent, expected)
+    assert wrong == {}, f"(golden, key, call): (sent, expected) {wrong}"
+
+
 # ── llm.py quirk branches, per model id ──────────────────────────────────────
 
 QUIRK_MODELS = [

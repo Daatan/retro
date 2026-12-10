@@ -52,7 +52,7 @@ from tm import config as _pipeline_config
 from tm.config import settings as _pipeline_settings
 from tm.gatekeeper import check_is_prediction, check_relevance_short_form, relevance_short_form_cache
 from tm.llm import complete_text_once_with_usage, log_flex_stats
-from tm.model_roles import API_ROLES, model_config_lines
+from tm.model_roles import API_ROLES, model_config_lines, role_params, role_timeout_s
 from .article_fetch import ArticleFetchError, fetch_and_extract
 from .limiter import limiter
 from .mcp_auth import SCOPE_FORECAST, SCOPE_READ
@@ -654,9 +654,9 @@ async def llm_proxy(
         content, usage = await complete_text_once_with_usage(
             model,
             messages=messages,
-            max_tokens=1024,
-            temperature=body.temperature,
-            timeout=55,
+            temperature=body.temperature,  # the caller's; max_tokens from pipeline/models.yaml
+            timeout=role_timeout_s("llm_proxy"),
+            **role_params("llm_proxy"),
             # Raw proxy: the caller picked the model and gets its default behaviour. The
             # Haiku 5.x thinking-off default (retro#1101) is for the fixed-cap internal judges.
             thinking=True,

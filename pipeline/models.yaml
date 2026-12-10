@@ -26,8 +26,11 @@
 # - Not here: the shadows and the threshold extractor, where an empty setting means off; Jev,
 #   which is not a chat API (JEV_PROVIDER, JEV_MODEL); a caller's per-request id (/forecast
 #   `model`, /llm `model`, REQUEST_MODEL_MAP): the caller owns that id.
-# - Call params still sit at the call sites, and the model quirks are still the name lists in
-#   tm/llm.py. Both move here in later steps.
+# - Call params: the judge stage roles hold their call sites' params (`params`, `timeout_ms`;
+#   tm/model_roles.py PARAM_ROLES), and the call sites read them. A timeout that already had a
+#   setting takes its default from here and its env var still wins. The other roles' params still
+#   sit at their call sites and move here family by family (retro#1102 step 3b). The model quirks
+#   are still the name lists in tm/llm.py, applied to the model actually called (step 4).
 #
 # Every id carries its litellm route (bedrock/, vertex_ai/, gemini/, openrouter/): litellm
 # routes on it, so retro has one provider.
@@ -110,48 +113,79 @@ roles:
   settlement_verifier:
     provider: litellm
     model: bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0
+    params:
+      max_tokens: 200
+      temperature: 0.0
+    timeout_ms: 12000  # env SETTLEMENT_VERIFIER_TIMEOUT_SECONDS wins
     note: >-
       forecast_api/settlement_verifier.py, the settlement match gate. Model today:
       settlement_verifier_model, else judge_model.
   subject_card:
     provider: litellm
     model: bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0
+    params:
+      max_tokens: 900
+      temperature: 0.0
+    timeout_ms: 20000  # env SUBJECT_GATE_TIMEOUT_SECONDS wins
     note: >-
       forecast_api/subject_card.py, the subject gate's card. Model today: subject_gate_model,
       else settlement_verifier_model, else the request's model, else judge_model.
   premise_verifier:
     provider: litellm
     model: bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0
+    params:
+      max_tokens: 200
+      temperature: 0.0
+    timeout_ms: 12000  # env PREMISE_VERIFIER_TIMEOUT_SECONDS wins
     note: >-
       forecast_api/premise_verifier.py. Model today: premise_verifier_model, else the request's
       model, else judge_model.
   event_decomposition:
     provider: litellm
     model: bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0
+    params:
+      max_tokens: 150
+      temperature: 0.0
+    timeout_ms: 15000  # env EVENT_DECOMPOSITION_TIMEOUT_SECONDS wins
     note: >-
       forecast_api/event_decomposition.py. Model today: event_decomposition_model, else the
       request's model, else judge_model.
   llm_proxy:
     provider: litellm
     model: bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0
+    params:
+      max_tokens: 1024
+    timeout_ms: 55000
     note: >-
       The raw /llm proxy (forecast_api/main.py). Model today: the request's model (through
       REQUEST_MODEL_MAP), else judge_model. Its temperature is the request's.
   v2_decompose:
     provider: litellm
     model: bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0
+    params:
+      max_tokens: 1500
+      temperature: 0.2
+    timeout_ms: 60000
     note: >-
       The v2 playground's decomposition (forecast_api/v2_playground.py). Model today: the
       request's decompose_model, else judge_model.
   anchor_match:
     provider: litellm
     model: bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0
+    params:
+      max_tokens: 200
+      temperature: 0.0
+    timeout_ms: 30000
     note: >-
       The v2 playground's anchor match (Polymarket same-question check). Model today:
       anchor_match_model, else judge_model.
   precursor_match:
     provider: litellm
     model: bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0
+    params:
+      max_tokens: 200
+      temperature: 0.0
+    timeout_ms: 30000
     note: >-
       The v2 playground's precursor match. Model today: precursor_match_model, else judge_model.
 

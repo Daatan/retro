@@ -21,6 +21,13 @@ call site's params can move into its own role (step 3b). STAGE_PARENT maps each 
 Nothing reads a stage role's model yet: the call site still takes today's chain
 (`settlement_verifier_model or judge_model`, ...), so the stage role's model must equal its
 parent's (a CI test enforces it) and has no startup line. Its own model is first read in step 7.
+
+Call params (step 3b): the roles in PARAM_ROLES hold their call site's params, and the call site
+reads them here: `role_params(role)` (temperature, max_tokens) and `role_timeout_s(role)` (the
+`timeout` in whole seconds). Where a setting already held the value (the stage timeouts), the
+setting's default comes from the role (`default_timeout_s`) and the env still wins, as in step 2.
+The params are passed as written: tm/llm.py still drops what the model actually called rejects
+(the model can come from the env or the request, not the role), until step 4 moves the quirks.
 """
 from __future__ import annotations
 
@@ -61,6 +68,13 @@ STAGE_PARENT: dict[str, str] = {
     "improve_keywords": "gatekeeper",
 }
 
+# The roles whose params their call site reads (step 3b, one parent family per PR). Every other
+# role sets no params and no timeout: pipeline/tests/test_model_registry.py checks both.
+PARAM_ROLES = frozenset({
+    "settlement_verifier", "subject_card", "premise_verifier", "event_decomposition",
+    "llm_proxy", "v2_decompose", "anchor_match", "precursor_match",
+})
+
 
 def model(role: str) -> str:
     """The registry's model id for `role`."""
@@ -73,6 +87,27 @@ def model(role: str) -> str:
 def default_model(role: str) -> Callable[[], str]:
     """A pydantic `default_factory`: the setting's default is the role's registry model."""
     return lambda: model(role)
+
+
+def role_params(role: str) -> dict[str, Any]:
+    """The role's params as written in models.yaml (neutral names, which are also tm.llm's kwarg
+    names), for the call site to pass on: `complete_text_once(model, ..., **role_params(role))`."""
+    return dict(registry().role(role).params)
+
+
+def role_timeout_s(role: str) -> int:
+    """The role's `timeout_ms` as the call's `timeout`: whole seconds, an int, as the call sites
+    always sent it."""
+    timeout_ms = registry().role(role).timeout_ms
+    if timeout_ms is None or timeout_ms % 1000:
+        raise RegistryError(f"models.yaml: roles.{role}.timeout_ms must be set, in whole seconds "
+                            f"(got {timeout_ms!r})")
+    return timeout_ms // 1000
+
+
+def default_timeout_s(role: str) -> Callable[[], int]:
+    """A pydantic `default_factory`: the setting's default is the role's timeout, in seconds."""
+    return lambda: role_timeout_s(role)
 
 
 def model_config_lines(roles: Iterable[str], settings: Mapping[str, Any],

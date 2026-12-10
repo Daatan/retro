@@ -8,7 +8,9 @@ from typing import List, Optional
 from enum import Enum
 
 from rich.console import Console
+from . import config as _config
 from .config import settings
+from .model_roles import BATCH_ROLES, model_config_lines
 from .dedup import SimhashIndex
 from .models import CellStatus, PredictionExtraction, is_negative_marker
 from .aggregator import aggregate_predictions, needs_aggregation, aggregate_article_predictions
@@ -626,6 +628,10 @@ async def main():
     data_dir = Path(os.environ.get("DATA_DIR", "/app/data"))
 
     console.print(f"[bold green]TruthMachine Orchestrator — {mode.value} mode[/bold green]")
+    # retro#1102: the batch lane's models and their source, one line per role. Plain print: rich
+    # wraps long lines, and nothing configures logging here.
+    for line in model_config_lines(BATCH_ROLES, {"tm": settings}, {"tm": _config.SET_AT_START}):
+        print(line, flush=True)
     if args.force_reextract:
         console.print("[yellow]--force-reextract: vault cache will be ignored[/yellow]")
     if args.retry_empty:

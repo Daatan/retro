@@ -1,6 +1,9 @@
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from pathlib import Path
 from typing import Literal
+
+from tm.model_roles import default_model
 
 
 class Settings(BaseSettings):
@@ -9,11 +12,14 @@ class Settings(BaseSettings):
     openrouter_api_key: str = ""
     brave_api_key: str = ""
 
+    # The *_model defaults that name a role come from pipeline/models.yaml (retro#1102): the
+    # registry holds the id, the env still wins over it. The notes below are their history.
+    #
     # Region-explicit (retro#548): bare model IDs used to fall back to whatever
     # region boto3 resolved, silently — CloudWatch showed these bare defaults
     # landing on us-east-1 in practice, so `us.` here is a no-op for current
     # behavior, just makes it deliberate instead of accidental.
-    gatekeeper_model: str = "bedrock/us.amazon.nova-micro-v1:0"
+    gatekeeper_model: str = Field(default_factory=default_model("gatekeeper"))
     # retro#778 (2026-09-08 dilemma): was Nova Lite. The live oracle-api service has
     # overridden this to Haiku since 2026-07-12 (via the systemd drop-in below) after
     # Nova Lite's `fact_signal` sign-mismatch regression; the batch/atlas lane
@@ -32,7 +38,7 @@ class Settings(BaseSettings):
     # inverted the sign on negated questions ("X will NOT happen"): 31% correct on the
     # twin-consistency check vs 100% with thinking (4.5: 76%); thinking costs ~2x completion
     # tokens and ~+5 s per call, against ~9x lower list price.
-    extractor_model: str = "bedrock/us.anthropic.claude-haiku-5-5"
+    extractor_model: str = Field(default_factory=default_model("extractor"))
     # Output cap for one extractor call (retro#911). A thinking model spends part of it on
     # reasoning (Gemini 3.8 Flash hit finish_reason=length at 2200 in the retro#909 re-test;
     # Haiku 5.5 thinking uses ~2.7k completion tokens per article), so it was raised together
@@ -43,7 +49,7 @@ class Settings(BaseSettings):
     extractor_thinking: bool = True
     # Batch aggregator (aggregator.py). Followed extractor_model until retro#911; pinned to
     # the same Haiku ID so the split changes nothing, and the extractor can now move alone.
-    aggregator_model: str = "bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0"
+    aggregator_model: str = Field(default_factory=default_model("aggregator"))
     ground_truth_model: str = "bedrock/us.amazon.nova-lite-v1:0"
 
     # retro#688 — per-event extractor override for threshold-shaped batch events, where
@@ -276,3 +282,7 @@ class Settings(BaseSettings):
 
 
 settings = Settings()
+# What the env (or `.env`) set when the settings were built, before anything assigned a field:
+# the `source` of the event=model_config startup line (tm/model_roles.py). `model_fields_set`
+# itself also records later assignments.
+SET_AT_START = frozenset(settings.model_fields_set)

@@ -418,7 +418,8 @@ served another model's cached answer.
   drop-ins"). On the GCE VM `oracul` that means over IAP; it has no SSM.
 - Batch lane (`truthmachine.service`): `EXTRACTOR_MODEL` in
   `infra/truthmachine.service.d/vertex-claude-batch.conf` (same model, same date), otherwise the
-  `tm/config.py` default. Two drop-ins: change both, or decide not to.
+  code default, the `extractor` role in `pipeline/models.yaml` (retro#1102). Two drop-ins: change
+  both, or decide not to.
 - **Warning: an `EXTRACTOR_MODEL` line in the box's `~/truthmachine/.env` would override both
   drop-ins and move both lanes off Vertex AI.** That file is `oracle-api`'s `EnvironmentFile`,
   which outranks every drop-in, and the batch loop sources it over its unit's variables. Both

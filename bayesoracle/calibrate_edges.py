@@ -5,7 +5,7 @@ Calibrate Bayesian edge weights using live news search + LLM.
 For each edge A→B in the PM analysis graph:
   1. Search Brave News for 3 queries covering the causal relationship
   2. Fetch full article text (≥4 articles)
-  3. Ask the LLM (CALIBRATE_EDGES_MODEL, default Claude Haiku 4.5 on Bedrock, via tm.llm) to estimate P(B|A=1) and P(B|A=0), anchored to live PM prices
+  3. Ask the LLM (CALIBRATE_EDGES_MODEL, default the `calibrate_edges` role in pipeline/models.yaml, via tm.llm) to estimate P(B|A=1) and P(B|A=0), anchored to live PM prices
   4. Save to edge_weights.json (resumable — already-done edges are skipped)
 
 Usage:
@@ -169,9 +169,9 @@ logging.getLogger("tm.web_search").setLevel(logging.ERROR)  # suppress provider-
 
 from tm.web_search import search_articles as _tm_search, SearchResult
 from tm.llm import complete_text
+from tm.model_roles import model as registry_model
 
-CALIBRATE_EDGES_MODEL = os.environ.get(
-    "CALIBRATE_EDGES_MODEL", "bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0")
+CALIBRATE_EDGES_MODEL = os.environ.get("CALIBRATE_EDGES_MODEL", registry_model("calibrate_edges"))
 
 
 def _search_articles(src_label: str, tgt_label: str) -> list[dict]:

@@ -13,6 +13,7 @@ from .batch_heartbeat import read_batch_heartbeat
 from .auth import ApiKeyClient, verify_api_key
 from .bayesoracle import compute_nodes, parse_node_observations
 from .cache import forecast_cache
+from . import config as _api_config
 from .config import settings
 from .effective_config import log_effective_config
 from .forecaster import (
@@ -47,9 +48,11 @@ from .settlement_pin_ledger import forget_settlement_pin, load_ledger, record_se
 from .stages import describe_stages
 from .pm_paper import build_report as build_pm_paper_report, render_markdown as render_pm_paper_markdown
 from .manifold_paper import build_report as build_manifold_paper_report, render_markdown as render_manifold_paper_markdown
+from tm import config as _pipeline_config
 from tm.config import settings as _pipeline_settings
 from tm.gatekeeper import check_is_prediction, check_relevance_short_form, relevance_short_form_cache
 from tm.llm import complete_text_once_with_usage, log_flex_stats
+from tm.model_roles import API_ROLES, model_config_lines
 from .article_fetch import ArticleFetchError, fetch_and_extract
 from .limiter import limiter
 from .mcp_auth import SCOPE_FORECAST, SCOPE_READ
@@ -86,6 +89,17 @@ async def lifespan(app: FastAPI):
         "event=stage_modes %s",
         " ".join(f"{name}={mode}" for name, mode in sorted(describe_stages(settings).items())),
     )
+    # retro#1102: one line per model role this process calls, with its source (env or the
+    # pipeline/models.yaml registry). Report only: it must never stop startup.
+    try:
+        for line in model_config_lines(
+            API_ROLES,
+            {"tm": _pipeline_settings, "api": settings},
+            {"tm": _pipeline_config.SET_AT_START, "api": _api_config.SET_AT_START},
+        ):
+            logger.info(line)
+    except Exception:  # noqa: BLE001 - report-only startup log, fail-open
+        logger.exception("model config log failed")
     # retro#1098: the /relevance model and billing tier, so the live state is one grep away.
     _evidence = grouped(settings).evidence
     _relevance_model = (

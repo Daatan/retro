@@ -1,6 +1,9 @@
 from pathlib import Path
 from typing import Optional
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from tm.model_roles import default_model
 
 
 class ApiSettings(BaseSettings):
@@ -714,7 +717,8 @@ class ApiSettings(BaseSettings):
     # stages nobody had A/B'd on the new model. Now the extractor can move alone.
     # Pinned to Haiku 4.5 while the extractor moved to Haiku 5.5 (retro#921, code default and
     # the extractor-model.conf drop-in), so these stages and the extractor differ on the box.
-    judge_model: str = "bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0"
+    # The default is the `judge` role in pipeline/models.yaml (retro#1102); the env still wins.
+    judge_model: str = Field(default_factory=default_model("judge"))
     # Daatan/platform#69 — rewrites a caller's request-body `model` (/forecast's `model`, /llm's
     # `model`) before anything uses it: the response-cache key, the extractor, the premise
     # verifier, event decomposition, the subject card, provenance. Exact-match keys, JSON in the
@@ -958,7 +962,7 @@ class ApiSettings(BaseSettings):
     gatekeeper_shadow_timeout_seconds: float = 30.0
 
     jev_gate_ab_enabled: bool = False
-    jev_gate_ab_model: str = "bedrock/us.amazon.nova-micro-v1:0"
+    jev_gate_ab_model: str = Field(default_factory=default_model("jev_gate_ab"))  # models.yaml
     jev_gate_ab_rewrite_timeout_seconds: float = 15.0
 
     # retro#851: Jev as the evidence_class corrector. After Haiku extracts, one Jev call per
@@ -1254,3 +1258,6 @@ class ApiSettings(BaseSettings):
 # pydantic-settings fills the required fields (oracle_api_key) from the environment;
 # mypy only sees the constructor, so it reports them missing.
 settings = ApiSettings()  # type: ignore[call-arg]
+# What the env (or `.env`) set at startup, before anything assigned a field: the `source` of the
+# event=model_config startup line (tm/model_roles.py).
+SET_AT_START = frozenset(settings.model_fields_set)

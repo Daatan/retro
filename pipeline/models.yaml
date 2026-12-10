@@ -1,0 +1,96 @@
+# The model registry (retro#1102, umbrella Daatan/platform#60): every model the Oracul calls,
+# through which provider, with which params. Changing a role's model is one line here.
+#
+# Same shape as news-indexer's models.yaml and daatan's src/lib/llm/registry.ts. The loader
+# (pipeline/src/tm/model_registry.py, the shared copy) checks it when tm.config is imported and
+# pipeline/tests/test_model_registry.py checks it in CI: unknown keys, params a model rejects, a
+# quirk rule without a note, and a stale eval pin. A file that fails to load stops both services
+# from starting; CI runs on it because it sits under pipeline/.
+#
+# The rollout is in steps (retro#1102). Where it stands:
+# - Each role here is the CODE DEFAULT of the setting that names it (gatekeeper_model,
+#   extractor_model, aggregator_model, judge_model, jev_gate_ab_model, CALIBRATE_EDGES_MODEL).
+#   These are the ids the code used before the registry. Nothing else changed.
+# - The env still wins, as before. In prod the systemd drop-ins (infra/*.service.d/) set most
+#   of these, so prod runs on the drop-ins, not on this file. At startup oracle-api and each
+#   batch orchestrator run print one line per role they call (tm/model_roles.py):
+#     event=model_config role=judge provider=litellm setting=judge_model model=<what runs>
+#       source=env registry_model=<this file's id, when it differs>   (or source=registry)
+# - The stages that inherit judge_model or gatekeeper_model (the settlement verifier, the
+#   subject card, the premise verifier, decomposition, /llm, the v2 playground, /relevance and
+#   query distill) still inherit them through their own optional settings. They become roles
+#   later, when this file takes the live values.
+# - Not here: the shadows and the threshold extractor, where an empty setting means off; Jev,
+#   which is not a chat API (JEV_PROVIDER, JEV_MODEL); a caller's per-request id (/forecast
+#   `model`, /llm `model`, REQUEST_MODEL_MAP): the caller owns that id.
+# - Call params still sit at the call sites, and the model quirks are still the name lists in
+#   tm/llm.py. Both move here in later steps.
+#
+# Every id carries its litellm route (bedrock/, vertex_ai/, gemini/, openrouter/): litellm
+# routes on it, so retro has one provider.
+
+# Model quirks, keyed by the normalised id: a `bedrock/`, `vertex_ai/` or `google/` route and a
+# `us.`/`eu.`/`apac.`/`global.` inference-profile prefix removed, so one entry covers every route
+# to the same model. Per param, one rule with a `note` (the reason and the date):
+#   ignore         dropped before the call, unless the role lists the param under `force`;
+#   reject         never valid: a role that sets it fails to load;
+#   rename: <to>   sent as another neutral param;
+#   hook: <name>   a named function in the loader, for what no rule can express.
+# None yet: the quirks are still tm/llm.py's name lists.
+models: {}
+
+roles:
+  # The gatekeeper: is this article a prediction about the event, and how relevant is it. Both
+  # the batch lane (gatekeeper.py) and /forecast's live gate read it, and so do /relevance and
+  # /forecast's query distill unless their own setting is set, and scripts/improve_keywords.py.
+  gatekeeper:
+    provider: litellm
+    # Region-explicit (retro#548): a bare id used to fall back to whatever region boto3 resolved.
+    model: bedrock/us.amazon.nova-micro-v1:0
+    note: >-
+      Prod: the batch drop-in gatekeeper-vertex-batch.conf runs Gemini 3.5 Flash-Lite on Vertex
+      AI; /forecast's live gate has no drop-in and runs this id.
+
+  # The extractor: claims, stance, certainty and the rest of ExtractionOutput, per article.
+  # Live (/forecast) and batch lanes, one model (Mark's call: converge the lanes, retro#778).
+  extractor:
+    provider: litellm
+    model: bedrock/us.anthropic.claude-haiku-5-5
+    note: >-
+      retro#921: Haiku 5.5 with adaptive thinking (extractor_thinking, extractor_max_tokens
+      8000), was Haiku 4.5. Without thinking it inverted the sign on negated questions: 31% on
+      the twin-consistency check vs 100% with it (4.5: 76%). Nova Lite before retro#778 failed
+      an adjacent-event A/B. Prod: vertex-claude-extractor.conf and vertex-claude-batch.conf run
+      the same model on Vertex AI.
+
+  # The batch aggregator (aggregator.py). Followed the extractor until retro#911.
+  aggregator:
+    provider: litellm
+    model: bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0
+    note: >-
+      Pinned to Haiku 4.5 when the extractor moved alone (retro#911). Prod:
+      vertex-claude-batch.conf runs it on Vertex AI.
+
+  # The default for every Oracle-side stage except the extractor: the settlement verifier, the
+  # subject card, the premise verifier, event decomposition, anchor and precursor matching, v2
+  # decomposition and the raw /llm proxy. Each stage's own setting still wins.
+  judge:
+    provider: litellm
+    model: bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0
+    note: >-
+      Until retro#911 these stages followed the extractor, so switching it moved six stages
+      nobody had A/B'd. Kept on Haiku 4.5 when the extractor moved to 5.5 (retro#921); the
+      judge evaluation of 5.5 kept 4.5 (retro#1101). Prod: vertex-claude-judge.conf runs it on
+      Vertex AI.
+
+  # retro#849: the Jev gate A/B's question rewrite (off unless JEV_GATE_AB_ENABLED).
+  jev_gate_ab:
+    provider: litellm
+    model: bedrock/us.amazon.nova-micro-v1:0
+    note: The gatekeeper's model, a cheap rewrite. No drop-in enables the A/B.
+
+  # bayesoracle/calibrate_edges.py, offline: pY/pN per Bayes edge. Its env var still wins.
+  calibrate_edges:
+    provider: litellm
+    model: bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0
+    note: Own knob since retro#911; it used to follow the extractor.

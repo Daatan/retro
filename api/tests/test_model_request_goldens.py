@@ -26,9 +26,11 @@ as a diff. Three things are normalised:
 
 The number of calls per role is pinned too (the length of each list).
 
-**Model ids.** Repo defaults, except the two the prod box overrides through committed systemd
-drop-ins (``infra/oracle-api.service.d/``). Those are ``EXTRACTOR_MODEL`` (equal to the repo
-default today) and ``RELEVANCE_MODEL``. ``VERTEXAI_LOCATION`` is read by litellm from the
+**Model ids.** Repo defaults: the roles in ``pipeline/models.yaml``, the model registry
+(retro#1102). The one exception is ``RELEVANCE_MODEL``, which has no role yet; it takes the
+value of its committed drop-in (``infra/oracle-api.service.d/``). Until retro#1102 step 2 the
+extractor had such a constant too, equal to its default; it now reads the registry, so a
+changed ``extractor`` role fails its golden. ``VERTEXAI_LOCATION`` is read by litellm from the
 environment and never passes through our kwargs, so no golden shows it. Every setting a request
 reads is reset to its class default first, so a developer's shell or ``.env`` cannot leak in.
 
@@ -95,6 +97,7 @@ from tm import llm
 from tm import runner as tm_runner
 from tm.aggregator import aggregate_article_predictions
 from tm.archetype import is_threshold_shaped, select_extractor_model
+from tm import model_roles
 from tm.config import settings as tm_settings
 from tm.models import ExtractionOutput, GatekeeperOutput, PredictionExtraction
 
@@ -102,8 +105,8 @@ GOLDEN_DIR = Path(__file__).parent / "fixtures" / "model_requests"
 UPDATE = os.environ.get("UPDATE_GOLDENS") == "1"
 REPO = Path(__file__).resolve().parents[2]
 
-# Live prod overrides (committed drop-ins extractor-model.conf, relevance-model-vertex.conf).
-PROD_EXTRACTOR_MODEL = "bedrock/us.anthropic.claude-haiku-5-5"
+# Live prod override (committed drop-in relevance-model-vertex.conf): /relevance has no registry
+# role yet, and its default would fall back to the gatekeeper's model.
 PROD_RELEVANCE_MODEL = "vertex_ai/gemini-3.5-flash-lite"
 # The value the threshold_extractor_model comment in tm/config.py documents for turning it on.
 THRESHOLD_EXTRACTOR_EXAMPLE = "bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0"
@@ -274,7 +277,6 @@ def _reset_to_class_defaults(monkeypatch) -> None:
 @pytest.fixture(autouse=True)
 def _hermetic_settings(monkeypatch):
     _reset_to_class_defaults(monkeypatch)
-    monkeypatch.setattr(tm_settings, "extractor_model", PROD_EXTRACTOR_MODEL)
     monkeypatch.setattr(api_settings, "relevance_model", PROD_RELEVANCE_MODEL)
     monkeypatch.setattr(limiter, "enabled", False)
     forecaster.forecast_cache.clear()
@@ -371,8 +373,8 @@ def _parse_env_value(field, raw: str):
 
 
 def _apply_live(monkeypatch, service: str) -> None:
-    """Class defaults, then ``service``'s committed drop-ins on top. The test constants
-    PROD_EXTRACTOR_MODEL and PROD_RELEVANCE_MODEL play no part here."""
+    """Class defaults, then ``service``'s committed drop-ins on top. The test constant
+    PROD_RELEVANCE_MODEL plays no part here."""
     applied, unexplained = _live_split(_dropin_env(service))
     assert not unexplained, f"{service} drop-ins set {unexplained}: see _LIVE_NOT_APPLIED"
     _reset_to_class_defaults(monkeypatch)
@@ -757,6 +759,83 @@ def test_dropin_env_follows_systemd(tmp_path, monkeypatch):
         encoding="utf-8")
     monkeypatch.setitem(globals(), "_DROPIN_ROOTS", (infra, gce))
     assert _dropin_env("svc") == {"X": "3", "Y": "2", "M": '{"k": "v w"}'}
+
+
+# ── the event=model_config startup line against the wire (retro#1102) ───────
+
+# Per profile, the golden (name, key) that carries the request each role's setting feeds directly.
+# The profile is one process: oracle-api logs API_ROLES, the batch BATCH_ROLES; `defaults` both.
+_ROLE_WIRE = {
+    "defaults": {
+        "gatekeeper": ("gatekeeper", "forecast_lane"),
+        "extractor": ("extractor", "forecast_lane_thinking_on"),
+        "aggregator": ("aggregator", "calls"),
+        "judge": ("llm_proxy", "default"),
+        "jev_gate_ab": ("jev_ab_question_rewrite", "calls"),
+    },
+    "oracle-api": {
+        "gatekeeper": ("live/gatekeeper", "forecast_lane_oracle_api"),
+        "extractor": ("live/extractor", "forecast_lane_oracle_api"),
+        "judge": ("live/llm_proxy", "default"),
+        "jev_gate_ab": ("live/jev_ab_question_rewrite", "calls"),
+    },
+    "truthmachine": {
+        "gatekeeper": ("live/gatekeeper", "batch_lane_truthmachine"),
+        "extractor": ("live/extractor", "batch_lane_truthmachine"),
+        "aggregator": ("live/aggregator", "calls"),
+    },
+}
+
+
+# The `source` the line must show per live profile: `env` where a committed drop-in sets the role's
+# setting. Every such drop-in differs from the registry until step 5, so each `env` line carries a
+# `registry_model=`. After a deploy this is the checklist for oracle_log.txt (oracle-api) and
+# pipeline_log.txt (truthmachine).
+_LIVE_SOURCE = {
+    "oracle-api": {"gatekeeper": "registry", "extractor": "env", "judge": "env",
+                   "jev_gate_ab": "registry"},
+    "truthmachine": {"gatekeeper": "env", "extractor": "env", "aggregator": "env"},
+}
+
+
+def _golden_model(name: str, key: str) -> str:
+    found: set[str] = set()
+
+    def walk(node) -> None:
+        if isinstance(node, dict):
+            for k, v in node.items():
+                found.add(v) if k == "model" and isinstance(v, str) else walk(v)
+        elif isinstance(node, list):
+            for v in node:
+                walk(v)
+
+    walk(json.loads((GOLDEN_DIR / f"{name}.json").read_text(encoding="utf-8"))[key])
+    assert len(found) == 1, f"{name}.json[{key}] sends {sorted(found)}"
+    return found.pop()
+
+
+@pytest.mark.parametrize("profile", ["defaults", "oracle-api", "truthmachine"], indirect=True)
+def test_the_model_config_line_names_the_model_each_role_sends(profile):
+    """The startup line is what step 6 of retro#1102 checks on the box before a drop-in's model
+    line is removed, so it must report the model the role's requests carry, per process."""
+    roles = {"defaults": tuple(model_roles.SETTINGS), "oracle-api": model_roles.API_ROLES,
+             "truthmachine": model_roles.BATCH_ROLES}[profile]
+    assert set(_ROLE_WIRE[profile]) == set(roles)
+    if profile == "defaults":
+        set_at_start: frozenset[str] = frozenset()
+        expected_source = {role: "registry" for role in roles}
+    else:
+        applied, _ = _live_split(_dropin_env(profile))
+        set_at_start = frozenset(key.lower() for key in applied)
+        expected_source = _LIVE_SOURCE[profile]
+    lines = model_roles.model_config_lines(
+        roles, {"tm": tm_settings, "api": api_settings}, {"tm": set_at_start, "api": set_at_start})
+    fields = [dict(kv.split("=", 1) for kv in line.split()[1:]) for line in lines]
+    reported = {f["role"]: f["model"] for f in fields}
+    assert reported == {role: _golden_model(*_ROLE_WIRE[profile][role]) for role in roles}
+    assert {f["role"]: f["source"] for f in fields} == expected_source
+    assert {f["role"] for f in fields if "registry_model" in f} == {
+        role for role, source in expected_source.items() if source == "env"}
 
 
 # ── llm.py quirk branches, per model id ──────────────────────────────────────

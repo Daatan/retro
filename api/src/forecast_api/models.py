@@ -879,6 +879,8 @@ class PoolAggregateRequest(BaseModel):
     claim_direction: Optional[Literal["arrival", "survival"]] = Field(default=None)
     claim_deadline: Optional[str] = Field(default=None)
     claim_created_at: Optional[str] = Field(default=None, description="See ForecastRequest.claim_created_at")
+    prediction_id: Optional[str] = Field(default=None, max_length=64, description="daatan's Prediction.id. Shadow only (retro#1201): written to the digest-shadow ledger so a reading joins back to its outcome; never affects the estimate.")
+    resolution_rules: Optional[str] = Field(default=None, max_length=8000, description="daatan's Prediction.resolutionRules. Shadow only (retro#1201): shown to the digest-shadow model; never affects the estimate.")
     claim_archetype: Optional[Literal["scheduled", "diffuse", "threshold", "none"]] = Field(default=None, description="See ForecastRequest.claim_archetype")
     question_quantity: Optional[QuestionQuantity] = Field(
         default=None, description="See ForecastRequest.question_quantity",

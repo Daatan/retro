@@ -167,6 +167,7 @@ PROMPT_TAIL_BLOCK_HASHES: dict[str, str] = {
 }
 
 from ._build import build_provenance
+from . import digest_shadow
 from .auth import ApiKeyClient
 from .aggregation import (
     PoolAggregateResult,
@@ -3616,6 +3617,12 @@ async def run_pool_aggregate(req: PoolAggregateRequest) -> PoolAggregateResponse
         _log_pool_shadow_a(
             req, sources, agg, stances, weights, relevances, settled_flags, valve_weights,
             age_adjusted_weights, _pool_kwargs,
+        )
+    if agg is not None and settings.pool_digest_shadow_enabled:
+        # retro#1201: a model's reading of the pool's claim texts, logged beside the pooled
+        # mean (here still before the settlement pin and the time step). Background, log-only.
+        digest_shadow.maybe_fire(
+            req, pool_mean_pct=round((1 + agg.mean) * 50, 1), settings=settings,
         )
     if agg is not None:
         # Evidence-window shadow (retro#545 slice iii) — recompute-path twin of

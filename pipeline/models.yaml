@@ -1,5 +1,6 @@
 # The model registry (retro#1102, umbrella Daatan/platform#60): every model the Oracul calls,
-# through which provider, with which params. Changing a role's model is one line here.
+# through which provider, with which params. Changing a role's model is one line here (a stage
+# role's: not yet, see below).
 #
 # Same shape as news-indexer's models.yaml and daatan's src/lib/llm/registry.ts. The loader
 # (pipeline/src/tm/model_registry.py, the shared copy) checks it when tm.config is imported and
@@ -8,7 +9,7 @@
 # from starting; CI runs on it because it sits under pipeline/.
 #
 # The rollout is in steps (retro#1102). Where it stands:
-# - Each role here is the CODE DEFAULT of the setting that names it (gatekeeper_model,
+# - The first six roles are each the CODE DEFAULT of the setting that names it (gatekeeper_model,
 #   extractor_model, aggregator_model, judge_model, jev_gate_ab_model, CALIBRATE_EDGES_MODEL).
 #   These are the ids the code used before the registry. Nothing else changed.
 # - The env still wins, as before. In prod the systemd drop-ins (infra/*.service.d/) set most
@@ -16,10 +17,12 @@
 #   batch orchestrator run print one line per role they call (tm/model_roles.py):
 #     event=model_config role=judge provider=litellm setting=judge_model model=<what runs>
 #       source=env registry_model=<this file's id, when it differs>   (or source=registry)
-# - The stages that inherit judge_model or gatekeeper_model (the settlement verifier, the
-#   subject card, the premise verifier, decomposition, /llm, the v2 playground, /relevance and
-#   query distill) still inherit them through their own optional settings. They become roles
-#   later, when this file takes the live values.
+# - Stage roles (the other 13, after the first six): every call site that falls back to
+#   judge_model or gatekeeper_model has its own role, under that parent (tm/model_roles.py
+#   STAGE_PARENT), so its params can move here (step 3).
+#   Nothing reads a stage role's model yet: the call site still takes its own optional setting,
+#   else the parent's (the chain is in each note). So a stage role's model must equal its
+#   parent's, which CI checks, and it has no startup line. Its own model is read from step 7.
 # - Not here: the shadows and the threshold extractor, where an empty setting means off; Jev,
 #   which is not a chat API (JEV_PROVIDER, JEV_MODEL); a caller's per-request id (/forecast
 #   `model`, /llm `model`, REQUEST_MODEL_MAP): the caller owns that id.
@@ -43,6 +46,8 @@ roles:
   # The gatekeeper: is this article a prediction about the event, and how relevant is it. Both
   # the batch lane (gatekeeper.py) and /forecast's live gate read it, and so do /relevance and
   # /forecast's query distill unless their own setting is set, and scripts/improve_keywords.py.
+  # Each of those call sites has its own stage role below; this one is their parent and the
+  # default of gatekeeper_model.
   gatekeeper:
     provider: litellm
     # Region-explicit (retro#548): a bare id used to fall back to whatever region boto3 resolved.
@@ -73,7 +78,8 @@ roles:
 
   # The default for every Oracle-side stage except the extractor: the settlement verifier, the
   # subject card, the premise verifier, event decomposition, anchor and precursor matching, v2
-  # decomposition and the raw /llm proxy. Each stage's own setting still wins.
+  # decomposition and the raw /llm proxy. Each stage's own setting still wins. Each of those call
+  # sites has its own stage role below; this one is their parent and the default of judge_model.
   judge:
     provider: litellm
     model: bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0
@@ -94,3 +100,91 @@ roles:
     provider: litellm
     model: bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0
     note: Own knob since retro#911; it used to follow the extractor.
+
+  # ---- Stage roles (retro#1102 step 3a) ------------------------------------------------------
+  # One per call site that falls back to judge or gatekeeper. Each model MUST equal its parent's
+  # (tm/model_roles.py STAGE_PARENT; pipeline/tests/test_model_registry.py checks it): the call
+  # site still picks its model through the chain in the note, and reads this id from step 7.
+
+  # Under judge.
+  settlement_verifier:
+    provider: litellm
+    model: bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0
+    note: >-
+      forecast_api/settlement_verifier.py, the settlement match gate. Model today:
+      settlement_verifier_model, else judge_model.
+  subject_card:
+    provider: litellm
+    model: bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0
+    note: >-
+      forecast_api/subject_card.py, the subject gate's card. Model today: subject_gate_model,
+      else settlement_verifier_model, else the request's model, else judge_model.
+  premise_verifier:
+    provider: litellm
+    model: bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0
+    note: >-
+      forecast_api/premise_verifier.py. Model today: premise_verifier_model, else the request's
+      model, else judge_model.
+  event_decomposition:
+    provider: litellm
+    model: bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0
+    note: >-
+      forecast_api/event_decomposition.py. Model today: event_decomposition_model, else the
+      request's model, else judge_model.
+  llm_proxy:
+    provider: litellm
+    model: bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0
+    note: >-
+      The raw /llm proxy (forecast_api/main.py). Model today: the request's model (through
+      REQUEST_MODEL_MAP), else judge_model. Its temperature is the request's.
+  v2_decompose:
+    provider: litellm
+    model: bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0
+    note: >-
+      The v2 playground's decomposition (forecast_api/v2_playground.py). Model today: the
+      request's decompose_model, else judge_model.
+  anchor_match:
+    provider: litellm
+    model: bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0
+    note: >-
+      The v2 playground's anchor match (Polymarket same-question check). Model today:
+      anchor_match_model, else judge_model.
+  precursor_match:
+    provider: litellm
+    model: bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0
+    note: >-
+      The v2 playground's precursor match. Model today: precursor_match_model, else judge_model.
+
+  # Under gatekeeper. tm/gatekeeper.py's one call line serves the first three: its caller names
+  # the role.
+  gatekeeper_batch:
+    provider: litellm
+    model: bedrock/us.amazon.nova-micro-v1:0
+    note: >-
+      The batch lane's gate (truthmachine.service). Model today: gatekeeper_model. Prod: the
+      batch drop-in gatekeeper-vertex-batch.conf runs Gemini 3.5 Flash-Lite on Vertex AI.
+  gatekeeper_forecast:
+    provider: litellm
+    model: bedrock/us.amazon.nova-micro-v1:0
+    note: >-
+      /forecast's live gate (oracle-api). Model today: gatekeeper_model, which oracle-api has no
+      drop-in for, so prod runs this id.
+  relevance:
+    provider: litellm
+    model: bedrock/us.amazon.nova-micro-v1:0
+    note: >-
+      The /relevance endpoint news-indexer calls. Model today: relevance_model, else
+      gatekeeper_model. Prod: relevance-model-vertex.conf runs Gemini 3.5 Flash-Lite on Vertex
+      AI.
+  query_distill:
+    provider: litellm
+    model: bedrock/us.amazon.nova-micro-v1:0
+    note: >-
+      /forecast's search keywords from the question (forecast_api/forecaster.py). Model today:
+      query_distill_model, else gatekeeper_model. Prod: query-distill-vertex.conf runs Gemini on
+      Vertex AI.
+  improve_keywords:
+    provider: litellm
+    model: bedrock/us.amazon.nova-micro-v1:0
+    note: >-
+      pipeline/scripts/improve_keywords.py, offline. Model today: gatekeeper_model.

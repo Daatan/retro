@@ -27,8 +27,9 @@ as a diff. Three things are normalised:
 The number of calls per role is pinned too (the length of each list).
 
 **Model ids.** Repo defaults: the roles in ``pipeline/models.yaml``, the model registry
-(retro#1102). The one exception is ``RELEVANCE_MODEL``, which has no role yet; it takes the
-value of its committed drop-in (``infra/oracle-api.service.d/``). Until retro#1102 step 2 the
+(retro#1102). The one exception is ``RELEVANCE_MODEL``: its ``relevance`` role is not read
+until step 7 (its default still falls back to the gatekeeper's), so it takes the value of its
+committed drop-in (``infra/oracle-api.service.d/``). Until retro#1102 step 2 the
 extractor had such a constant too, equal to its default; it now reads the registry, so a
 changed ``extractor`` role fails its golden. ``VERTEXAI_LOCATION`` is read by litellm from the
 environment and never passes through our kwargs, so no golden shows it. Every setting a request
@@ -105,8 +106,9 @@ GOLDEN_DIR = Path(__file__).parent / "fixtures" / "model_requests"
 UPDATE = os.environ.get("UPDATE_GOLDENS") == "1"
 REPO = Path(__file__).resolve().parents[2]
 
-# Live prod override (committed drop-in relevance-model-vertex.conf): /relevance has no registry
-# role yet, and its default would fall back to the gatekeeper's model.
+# Live prod override (committed drop-in relevance-model-vertex.conf): nothing reads the
+# `relevance` role's model until step 7 of retro#1102, and its default would fall back to the
+# gatekeeper's model.
 PROD_RELEVANCE_MODEL = "vertex_ai/gemini-3.5-flash-lite"
 # The value the threshold_extractor_model comment in tm/config.py documents for turning it on.
 THRESHOLD_EXTRACTOR_EXAMPLE = "bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0"
@@ -836,6 +838,84 @@ def test_the_model_config_line_names_the_model_each_role_sends(profile):
     assert {f["role"]: f["source"] for f in fields} == expected_source
     assert {f["role"] for f in fields if "registry_model" in f} == {
         role for role, source in expected_source.items() if source == "env"}
+
+
+# ── one registry role per call site (retro#1102 step 3a) ─────────────────────
+
+# Every default golden, key by key: the registry role its call site belongs to. A file maps to one
+# role, or to one per key. Step 3b moves each call site's params into its role, so this is the
+# table that says which role that is. tm/gatekeeper.py's one call line is three call sites
+# (batch, /forecast, /relevance), told apart by caller.
+_CALL_SITE_ROLE: dict[str, str | dict[str, str]] = {
+    "gatekeeper": {"batch_lane": "gatekeeper_batch", "forecast_lane": "gatekeeper_forecast"},
+    "relevance": "relevance",
+    "query_distill": "query_distill",
+    "improve_keywords": "improve_keywords",
+    "settlement_verifier": "settlement_verifier",
+    "subject_card": "subject_card",
+    "premise_verifier": "premise_verifier",
+    "event_decomposition": "event_decomposition",
+    "llm_proxy": "llm_proxy",
+    "v2_playground": {"decompose": "v2_decompose", "anchor_match": "anchor_match",
+                      "precursor_match": "precursor_match"},
+    "extractor": "extractor",
+    # The extractor's call site; with threshold_extractor_model on, that setting's model.
+    "threshold_extractor": "extractor",
+    "aggregator": "aggregator",
+    "jev_ab_question_rewrite": "jev_gate_ab",
+    "calibrate_edges": "calibrate_edges",
+}
+# Default goldens whose model is not their role's: a test constant, not a repo default.
+_CALL_SITE_MODEL_OVERRIDE = {
+    ("relevance", None): PROD_RELEVANCE_MODEL,
+    ("threshold_extractor", "on_documented_value"): THRESHOLD_EXTRACTOR_EXAMPLE,
+}
+
+
+def _default_golden_keys() -> list[tuple[str, str]]:
+    return [(path.stem, key) for path in sorted(GOLDEN_DIR.glob("*.json"))
+            for key in json.loads(path.read_text(encoding="utf-8"))]
+
+
+def _call_site_role(name: str, key: str) -> str:
+    entry = _CALL_SITE_ROLE[name]
+    return entry if isinstance(entry, str) else entry[key]
+
+
+def test_every_default_golden_call_site_has_one_role():
+    keys = _default_golden_keys()
+    unmapped = [(n, k) for n, k in keys
+                if n not in _CALL_SITE_ROLE
+                or (isinstance(_CALL_SITE_ROLE[n], dict) and k not in _CALL_SITE_ROLE[n])]
+    assert unmapped == [], f"a default golden with no role: {unmapped}"
+    stale = {n for n in _CALL_SITE_ROLE if n not in {n for n, _ in keys}} | {
+        (n, k) for n, e in _CALL_SITE_ROLE.items() if isinstance(e, dict)
+        for k in e if (n, k) not in keys}
+    assert stale == set(), f"mapped but no such golden: {stale}"
+
+
+def test_every_role_but_a_parent_has_a_call_site():
+    """judge and gatekeeper are only parents now: each of their call sites has its own role."""
+    from tm import model_registry as mr
+
+    used = {_call_site_role(n, k) for n, k in _default_golden_keys()}
+    assert used <= mr.ROLES
+    assert mr.ROLES - used == set(model_roles.STAGE_PARENT.values())
+
+
+def test_each_call_site_sends_its_roles_model():
+    """On the repo defaults each call site sends its role's registry model, so a stage role filed
+    under the wrong parent fails here (the parent-equality test alone cannot see that)."""
+    wrong = {}
+    for name, key in _default_golden_keys():
+        expected = _CALL_SITE_MODEL_OVERRIDE.get(
+            (name, key), _CALL_SITE_MODEL_OVERRIDE.get((name, None)))
+        if expected is None:
+            expected = model_roles.model(_call_site_role(name, key))
+        sent = _golden_model(name, key)
+        if sent != expected:
+            wrong[(name, key)] = (sent, expected)
+    assert wrong == {}, f"(golden, key): (sent, expected) {wrong}"
 
 
 # ── llm.py quirk branches, per model id ──────────────────────────────────────

@@ -1,0 +1,21 @@
+{
+  "calls": [
+    {
+      "allowed_openai_params": [
+        "temperature"
+      ],
+      "aws_region_name": "us-east-1",
+      "max_tokens": 40,
+      "messages": [
+        {
+          "content": "str",
+          "role": "user"
+        }
+      ],
+      "model": "vertex_ai/gemini-3.5-flash-lite",
+      "path": "text",
+      "temperature": 0.0,
+      "timeout": 20
+    }
+  ]
+}

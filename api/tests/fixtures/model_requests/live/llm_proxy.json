@@ -1,0 +1,19 @@
+{
+  "default": [
+    {
+      "aws_region_name": "us-east-1",
+      "max_tokens": 1024,
+      "messages": [
+        {
+          "content": "str",
+          "role": "user"
+        }
+      ],
+      "model": "vertex_ai/claude-haiku-4-5@20251001",
+      "path": "text",
+      "temperature": 0.1,
+      "timeout": 55,
+      "vertex_location": "global"
+    }
+  ]
+}

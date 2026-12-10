@@ -1,0 +1,78 @@
+{
+  "forecast_lane": {
+    "extractor": [
+      {
+        "aws_region_name": "us-east-1",
+        "instructor_mode": "markdown_json_mode",
+        "max_retries": 1,
+        "max_tokens": 8000,
+        "messages": [
+          {
+            "content": [
+              {
+                "cache_control": {
+                  "type": "ephemeral"
+                },
+                "type": "text"
+              },
+              {
+                "type": "text"
+              }
+            ],
+            "role": "user"
+          }
+        ],
+        "model": "vertex_ai/claude-sonnet-5-5@default",
+        "path": "structured",
+        "response_model": "ExtractionOutput",
+        "timeout": 180,
+        "vertex_location": "global"
+      }
+    ],
+    "gatekeeper": [
+      {
+        "aws_region_name": "us-east-1",
+        "instructor_mode": "markdown_json_mode",
+        "max_retries": 1,
+        "max_tokens": 200,
+        "messages": [
+          {
+            "content": [
+              {
+                "cache_control": {
+                  "type": "ephemeral"
+                },
+                "type": "text"
+              },
+              {
+                "type": "text"
+              }
+            ],
+            "role": "user"
+          }
+        ],
+        "model": "bedrock/us.amazon.nova-micro-v1:0",
+        "path": "structured",
+        "response_model": "GatekeeperOutput",
+        "temperature": 0.0,
+        "timeout": 90
+      }
+    ]
+  },
+  "llm_proxy": [
+    {
+      "aws_region_name": "us-east-1",
+      "max_tokens": 1024,
+      "messages": [
+        {
+          "content": "str",
+          "role": "user"
+        }
+      ],
+      "model": "vertex_ai/claude-sonnet-5-5@default",
+      "path": "text",
+      "timeout": 55,
+      "vertex_location": "global"
+    }
+  ]
+}

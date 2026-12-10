@@ -32,6 +32,14 @@ default today) and ``RELEVANCE_MODEL``. ``VERTEXAI_LOCATION`` is read by litellm
 environment and never passes through our kwargs, so no golden shows it. Every setting a request
 reads is reset to its class default first, so a developer's shell or ``.env`` cannot leak in.
 
+**Live profile.** Those defaults are not what prod sends: the drop-ins move most roles to Vertex
+AI, many of them through a fallback chain onto ``judge_model``. The goldens under ``live/`` run the
+same drivers on top of one service's committed drop-ins (``infra/<service>.service.d/`` plus
+``infra/gce/``), read the way systemd reads them, so they pin what ``oracle-api`` and
+``truthmachine`` send today. Every drop-in key is either applied or listed in
+``_LIVE_NOT_APPLIED`` with its reason; ``test_live_dropins_are_classified`` fails on a new one.
+Regenerate them like the others; a refactor that claims no wire change touches neither set.
+
 **Not covered here.** The extractor shadow call (``extractor_shadow_model``, off by default) and
 the gatekeeper shadow call (``gatekeeper_shadow_model``, off by default; its kwargs are the live
 gate's plus ``model=``, pinned in ``test_gatekeeper_shadow.py``).
@@ -62,6 +70,7 @@ import json
 import logging
 import os
 import re
+import shlex
 import sys
 from datetime import date, timedelta
 from pathlib import Path
@@ -70,6 +79,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import TypeAdapter, ValidationError
 
 from forecast_api import forecaster
 from forecast_api import main as main_module
@@ -251,16 +261,143 @@ _API_FIELDS = re.compile(
 )
 
 
-@pytest.fixture(autouse=True)
-def _hermetic_settings(monkeypatch):
-    for obj, pattern in ((tm_settings, _TM_FIELDS), (api_settings, _API_FIELDS)):
+_SETTINGS = ((tm_settings, _TM_FIELDS), (api_settings, _API_FIELDS))
+
+
+def _reset_to_class_defaults(monkeypatch) -> None:
+    for obj, pattern in _SETTINGS:
         for name, field in type(obj).model_fields.items():
             if pattern.search(name):
                 monkeypatch.setattr(obj, name, field.get_default(call_default_factory=True))
+
+
+@pytest.fixture(autouse=True)
+def _hermetic_settings(monkeypatch):
+    _reset_to_class_defaults(monkeypatch)
     monkeypatch.setattr(tm_settings, "extractor_model", PROD_EXTRACTOR_MODEL)
     monkeypatch.setattr(api_settings, "relevance_model", PROD_RELEVANCE_MODEL)
     monkeypatch.setattr(limiter, "enabled", False)
     forecaster.forecast_cache.clear()
+
+
+# ── live profile: the committed systemd drop-ins (retro#1102) ────────────────
+#
+# The goldens at the top level run on the repo defaults. Prod does not. The GCE VM's drop-ins move
+# the extractor, judge and aggregator to Claude on Vertex AI and the batch gatekeeper, /relevance
+# and query distill to Gemini, and most API roles reach judge_model or gatekeeper_model through a
+# fallback chain: the settlement verifier, the subject card, the premise verifier, decomposition,
+# /llm and the v2 playground. The goldens under live/ replay one service's committed drop-ins, so
+# they pin what that service sends today. A change to where a role gets its id must leave them as
+# they are.
+#
+# The drop-ins are hand-synced to the VM. On 2026-12-10 every Environment= line installed under
+# /etc/systemd/system/{oracle-api,truthmachine}.service.d/ on the VM `oracul` matched these files.
+# Three oracle-api files differed only in comments. jev-alt-enabled.conf and jev-shadow-enabled.conf
+# are committed but not installed, and neither sets a key the live profile applies. The service's
+# EnvironmentFile (~/truthmachine/.env) outranks Environment= in systemd. That day it set no model
+# key, only JEV_PROVIDER, and the jev/ goldens pin the request for each provider.
+
+_DROPIN_ROOTS = (REPO / "infra", REPO / "infra" / "gce")
+_SWITCH = "a stage switch or threshold: picks no model and no call parameter"
+_PROCESS_ENV = "read from the process env by litellm or google-auth, never passed in our kwargs"
+# Drop-in keys the live profile leaves alone, and why. Every other key must name a field that
+# _hermetic_settings resets, or test_live_dropins_are_classified fails, so a new model drop-in
+# cannot bypass the live goldens.
+_LIVE_NOT_APPLIED = {
+    "GATEKEEPER_SHADOW_MODEL": "a log-only background shadow of the live gate; its request is the "
+                               "live gate's plus model=, pinned in test_gatekeeper_shadow.py",
+    "RELEVANCE_CACHE_ENABLED": "read once at startup to build the cache handle; test_relevance "
+                               "drives the cached request through _StubCache",
+    "VERTEXAI_PROJECT": _PROCESS_ENV,
+    "VERTEXAI_LOCATION": _PROCESS_ENV,
+    "GOOGLE_APPLICATION_CREDENTIALS": _PROCESS_ENV,
+    **dict.fromkeys(("JEV_ALT_ENABLED", "JEV_CLASS_ENABLED", "JEV_CLASS_ENFORCE", "JEV_GATE_ENABLED",
+                     "JEV_GATE_ENFORCE", "JEV_GATE_THRESHOLD", "JEV_SEGMENT_V2", "JEV_SHADOW_ENABLED",
+                     "POOL_SHADOW_A_ENABLED", "PRECURSOR_MATCH_ENABLED", "RETRY_RELAXED_SEARCH_ENABLED"),
+                    _SWITCH),
+}
+
+
+def _dropin_files(service: str) -> list[Path]:
+    """Drop-in files in systemd's order: sorted by file name across both directories."""
+    files = [p for root in _DROPIN_ROOTS for p in (root / f"{service}.service.d").glob("*.conf")]
+    assert files, f"no committed drop-in for {service}"
+    return sorted(files, key=lambda p: p.name)
+
+
+def _dropin_env(service: str) -> dict[str, str]:
+    """The env the committed drop-ins give ``service``. A later assignment wins, and systemd
+    applies ``UnsetEnvironment=`` after every ``Environment=``."""
+    env: dict[str, str] = {}
+    unset: set[str] = set()
+    for path in _dropin_files(service):
+        for line in path.read_text(encoding="utf-8").splitlines():
+            directive, sep, value = line.partition("=")
+            if not sep:
+                continue
+            if directive == "Environment":
+                for item in shlex.split(value):
+                    key, _, val = item.partition("=")
+                    env[key] = val
+            elif directive == "UnsetEnvironment":
+                unset.update(shlex.split(value))
+    return {k: v for k, v in env.items() if k not in unset}
+
+
+def _live_split(env: dict[str, str]) -> tuple[dict[str, str], list[str]]:
+    """``env`` split into the keys the live profile applies and the keys nothing accounts for."""
+    applied: dict[str, str] = {}
+    unexplained: list[str] = []
+    for key, value in env.items():
+        if key in _LIVE_NOT_APPLIED:
+            continue
+        name = key.lower()
+        patterns = [pattern for obj, pattern in _SETTINGS if name in type(obj).model_fields]
+        if patterns and all(pattern.search(name) for pattern in patterns):
+            applied[key] = value
+        else:
+            unexplained.append(key)
+    return applied, unexplained
+
+
+def _parse_env_value(field, raw: str):
+    """``raw`` as the field's type, the way pydantic-settings reads it: lax for scalars, JSON for
+    a dict such as REQUEST_MODEL_MAP."""
+    adapter = TypeAdapter(field.annotation)
+    try:
+        return adapter.validate_python(raw)
+    except ValidationError:
+        return adapter.validate_json(raw)
+
+
+def _apply_live(monkeypatch, service: str) -> None:
+    """Class defaults, then ``service``'s committed drop-ins on top. The test constants
+    PROD_EXTRACTOR_MODEL and PROD_RELEVANCE_MODEL play no part here."""
+    applied, unexplained = _live_split(_dropin_env(service))
+    assert not unexplained, f"{service} drop-ins set {unexplained}: see _LIVE_NOT_APPLIED"
+    _reset_to_class_defaults(monkeypatch)
+    for key, raw in applied.items():
+        for obj, _ in _SETTINGS:
+            field = type(obj).model_fields.get(key.lower())
+            if field is not None:
+                monkeypatch.setattr(obj, key.lower(), _parse_env_value(field, raw))
+
+
+@pytest.fixture
+def profile(request, monkeypatch) -> str:
+    """``defaults``: the repo defaults, goldens at the top level. A service name: that service's
+    committed drop-ins, goldens under ``live/``. Parametrised indirectly per test."""
+    if request.param != "defaults":
+        _apply_live(monkeypatch, request.param)
+    return request.param
+
+
+def _golden_name(profile: str, name: str) -> str:
+    return name if profile == "defaults" else f"live/{name}"
+
+
+API_PROFILES = pytest.mark.parametrize("profile", ["defaults", "oracle-api"], indirect=True)
+BATCH_PROFILES = pytest.mark.parametrize("profile", ["defaults", "truthmachine"], indirect=True)
 
 
 # ── golden files ─────────────────────────────────────────────────────────────
@@ -388,14 +525,16 @@ async def test_threshold_extractor(rec, monkeypatch):
     })
 
 
-async def test_aggregator(rec):
+@BATCH_PROFILES
+async def test_aggregator(rec, profile):
     await aggregate_article_predictions(
         [_claim(0.9), _claim(-0.9)], QUESTION, "Fixture Times", "2026-11-01",
     )
-    _assert_golden("aggregator", {"calls": rec.take()})
+    _assert_golden(_golden_name(profile, "aggregator"), {"calls": rec.take()})
 
 
-async def test_relevance(rec, monkeypatch):
+@API_PROFILES
+async def test_relevance(rec, monkeypatch, profile):
     """/relevance via the endpoint: Flex on/off x short_form, plus a failed Flex attempt."""
     client = TestClient(app)
     body = {"claim": QUESTION, "article_text": ARTICLE, "source_name": "Fixture Times",
@@ -414,7 +553,9 @@ async def test_relevance(rec, monkeypatch):
     rec.fail_flex = False
     # retro#1099: RELEVANCE_CACHE_ENABLED. short_form goes out citing the cache; the cosine lane
     # does not; a rejected handle is answered by the ordinary request on the standard tier.
-    monkeypatch.setattr(main_module, "_relevance_cache", _StubCache())
+    stub = _StubCache()
+    stub.model = api_settings.relevance_model or tm_settings.gatekeeper_model
+    monkeypatch.setattr(main_module, "_relevance_cache", stub)
     for flex in (False, True):
         monkeypatch.setattr(api_settings, "relevance_flex_enabled", flex)
         for short_form in (False, True):
@@ -425,7 +566,7 @@ async def test_relevance(rec, monkeypatch):
     r = client.post("/relevance", json={**body, "short_form": True}, headers=HEADERS)
     assert r.status_code == 200, r.text
     payload["cache_on_flex_on_short_form_true_cache_rejected"] = rec.take()
-    _assert_golden("relevance", payload)
+    _assert_golden(_golden_name(profile, "relevance"), payload)
 
 
 class _StubCache:
@@ -443,20 +584,23 @@ class _StubCache:
         pass
 
 
-async def test_llm_proxy_default(rec):
+@API_PROFILES
+async def test_llm_proxy_default(rec, profile):
     """The raw /llm proxy with no model and no temperature in the body."""
     r = TestClient(app).post("/llm", json={"messages": [{"role": "user", "content": "Say hi."}]},
                              headers=HEADERS)
     assert r.status_code == 200, r.text
-    _assert_golden("llm_proxy", {"default": rec.take()})
+    _assert_golden(_golden_name(profile, "llm_proxy"), {"default": rec.take()})
 
 
-async def test_query_distill(rec):
+@API_PROFILES
+async def test_query_distill(rec, profile):
     await forecaster._distill_query(QUESTION)
-    _assert_golden("query_distill", {"calls": rec.take()})
+    _assert_golden(_golden_name(profile, "query_distill"), {"calls": rec.take()})
 
 
-async def test_settlement_verifier(rec, monkeypatch):
+@API_PROFILES
+async def test_settlement_verifier(rec, monkeypatch, profile):
     monkeypatch.setattr(api_settings, "settlement_verifier_enabled", True)
     monkeypatch.setattr(api_settings, "settlement_verdict_cache_enabled", False)
     vote = SettlementVote(outlet="news.example.test", claim="The central bank cut its policy rate.",
@@ -467,30 +611,34 @@ async def test_settlement_verifier(rec, monkeypatch):
         agg, question=QUESTION, votes_for_index=lambda i: [vote], rerun=lambda flags: None,
         settled_flags=[True],
     )
-    _assert_golden("settlement_verifier", {"calls": rec.take()})
+    _assert_golden(_golden_name(profile, "settlement_verifier"), {"calls": rec.take()})
 
 
-async def test_subject_card(rec, monkeypatch):
+@API_PROFILES
+async def test_subject_card(rec, monkeypatch, profile):
     monkeypatch.setattr(api_settings, "subject_gate_enabled", True)
     monkeypatch.setattr(api_settings, "subject_gate_cache_enabled", False)
     await _forecast_lane(monkeypatch, rec)
-    _assert_golden("subject_card", {"calls": rec.role("subject_card")})
+    _assert_golden(_golden_name(profile, "subject_card"), {"calls": rec.role("subject_card")})
 
 
-async def test_premise_verifier(rec, monkeypatch):
+@API_PROFILES
+async def test_premise_verifier(rec, monkeypatch, profile):
     monkeypatch.setattr(api_settings, "premise_verifier_enabled", True)
     await _forecast_lane(monkeypatch, rec, claim_archetype="scheduled")
-    _assert_golden("premise_verifier", {"calls": rec.role("premise_verifier")})
+    _assert_golden(_golden_name(profile, "premise_verifier"), {"calls": rec.role("premise_verifier")})
 
 
-async def test_event_decomposition(rec, monkeypatch):
+@API_PROFILES
+async def test_event_decomposition(rec, monkeypatch, profile):
     monkeypatch.setattr(api_settings, "inject_event_decomposition", True)
     monkeypatch.setattr(api_settings, "event_decomposition_cache_enabled", False)
     await _forecast_lane(monkeypatch, rec)
-    _assert_golden("event_decomposition", {"calls": rec.role("event_decomposition")})
+    _assert_golden(_golden_name(profile, "event_decomposition"), {"calls": rec.role("event_decomposition")})
 
 
-async def test_jev_ab_question_rewrite(rec, monkeypatch):
+@API_PROFILES
+async def test_jev_ab_question_rewrite(rec, monkeypatch, profile):
     """retro#849: the Jev gate A/B rewrite. Its 15 s timeout is an outer asyncio.wait_for."""
     js._SIMPLIFIED.clear()
 
@@ -500,10 +648,11 @@ async def test_jev_ab_question_rewrite(rec, monkeypatch):
     forecaster._fire_jev_gate_ab(text=ARTICLE, question=QUESTION, url=None, n_preds=0, live_max_noul=None)
     await asyncio.gather(*list(forecaster._AB_TASKS))
     js._SIMPLIFIED.clear()
-    _assert_golden("jev_ab_question_rewrite", {"calls": rec.take()})
+    _assert_golden(_golden_name(profile, "jev_ab_question_rewrite"), {"calls": rec.take()})
 
 
-async def test_v2_playground(rec, monkeypatch):
+@API_PROFILES
+async def test_v2_playground(rec, monkeypatch, profile):
     monkeypatch.setattr(pg, "_save", lambda job: None)
     job = {"id": "golden", "prompts": [], "calls": {"llm": 0}}
     node = {"id": "n0", "text": QUESTION}
@@ -514,7 +663,7 @@ async def test_v2_playground(rec, monkeypatch):
     payload["anchor_match"] = rec.take()
     await pg._classify_relation(job, node, "Will inflation fall below 2% in 2026?")
     payload["precursor_match"] = rec.take()
-    _assert_golden("v2_playground", payload)
+    _assert_golden(_golden_name(profile, "v2_playground"), payload)
 
 
 def test_calibrate_edges(rec, monkeypatch):
@@ -529,6 +678,85 @@ async def test_improve_keywords(rec, monkeypatch):
                           monkeypatch)
     await module.generate_keywords({"id": "A01", "name": QUESTION, "outcome_date": "2026-12-31"})
     _assert_golden("improve_keywords", {"calls": rec.take()})
+
+
+# ── live profile: roles whose two lanes run in different services ────────────
+
+async def test_live_gatekeeper(rec, monkeypatch):
+    _apply_live(monkeypatch, "truthmachine")
+    await _batch_lane(monkeypatch, rec)
+    batch = rec.role("gatekeeper")
+    rec.calls.clear()
+    _apply_live(monkeypatch, "oracle-api")
+    await _forecast_lane(monkeypatch, rec)
+    _assert_golden("live/gatekeeper", {"batch_lane_truthmachine": batch,
+                                       "forecast_lane_oracle_api": rec.role("gatekeeper")})
+
+
+async def test_live_extractor(rec, monkeypatch):
+    _apply_live(monkeypatch, "truthmachine")
+    await _batch_lane(monkeypatch, rec)
+    batch = rec.role("extractor")
+    rec.calls.clear()
+    _apply_live(monkeypatch, "oracle-api")
+    await _forecast_lane(monkeypatch, rec)
+    _assert_golden("live/extractor", {"batch_lane_truthmachine": batch,
+                                      "forecast_lane_oracle_api": rec.role("extractor")})
+
+
+async def test_live_request_model(rec, monkeypatch):
+    """A caller-supplied id rewritten by REQUEST_MODEL_MAP (vertex-claude-sonnet.conf): the body
+    ``model`` of daatan's twice-weekly /forecast cron and of /llm's fallback leg."""
+    _apply_live(monkeypatch, "oracle-api")
+    sonnet = "bedrock/us.anthropic.claude-sonnet-5-5"
+    assert api_settings.request_model_map.get(sonnet), "the live map no longer rewrites this id"
+    await _forecast_lane(monkeypatch, rec, model=sonnet)
+    forecast = {role: rec.role(role) for role in ("gatekeeper", "extractor")}
+    rec.calls.clear()
+    r = TestClient(app).post("/llm", json={"model": sonnet, "messages": [{"role": "user", "content": "Say hi."}]},
+                             headers=HEADERS)
+    assert r.status_code == 200, r.text
+    _assert_golden("live/request_model", {"forecast_lane": forecast, "llm_proxy": rec.take()})
+
+
+@pytest.mark.parametrize("service", ["oracle-api", "truthmachine"])
+def test_live_dropins_are_classified(service):
+    """Every key a committed drop-in sets is applied by the live profile or listed in
+    _LIVE_NOT_APPLIED with a reason."""
+    applied, unexplained = _live_split(_dropin_env(service))
+    assert not unexplained, (f"{service} drop-ins set {unexplained}. If it picks a model or a call "
+                             "parameter, add its field to _TM_FIELDS/_API_FIELDS; else list it in "
+                             "_LIVE_NOT_APPLIED with the reason.")
+    assert applied, f"{service}: the live profile applies nothing, so live/ pins the repo defaults"
+
+
+def test_live_not_applied_names_real_keys():
+    """No stale _LIVE_NOT_APPLIED entry: each one is set or unset by some committed drop-in."""
+    seen: set[str] = set()
+    for service in ("oracle-api", "truthmachine"):
+        for path in _dropin_files(service):
+            for line in path.read_text(encoding="utf-8").splitlines():
+                directive, _, value = line.partition("=")
+                if directive in ("Environment", "UnsetEnvironment"):
+                    seen.update(item.partition("=")[0] for item in shlex.split(value))
+    assert set(_LIVE_NOT_APPLIED) <= seen, sorted(set(_LIVE_NOT_APPLIED) - seen)
+
+
+def test_dropin_env_follows_systemd(tmp_path, monkeypatch):
+    """Files sorted by name across both directories, later assignment wins, quotes and several
+    assignments per line, comments ignored, UnsetEnvironment= last whatever its file's place."""
+    infra, gce = tmp_path / "infra", tmp_path / "infra" / "gce"
+    for root in (infra, gce):
+        (root / "svc.service.d").mkdir(parents=True)
+    (infra / "svc.service.d" / "a.conf").write_text(
+        "[Service]\nEnvironment=X=1 Y=2\nEnvironment=CRED=/path\n", encoding="utf-8")
+    (gce / "svc.service.d" / "b.conf").write_text(
+        "[Service]\nUnsetEnvironment=CRED\n", encoding="utf-8")
+    (infra / "svc.service.d" / "c.conf").write_text(
+        "[Service]\n# Environment=X=9\nEnvironment='M={\"k\": \"v w\"}'\nEnvironment=X=3 CRED=/again\n",
+        encoding="utf-8")
+    monkeypatch.setitem(globals(), "_DROPIN_ROOTS", (infra, gce))
+    assert _dropin_env("svc") == {"X": "3", "Y": "2", "M": '{"k": "v w"}'}
 
 
 # ── llm.py quirk branches, per model id ──────────────────────────────────────

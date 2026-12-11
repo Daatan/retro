@@ -28,8 +28,10 @@ reads them here: `role_params(role)` (temperature, max_tokens) and `role_timeout
 extractor's `extractor_max_tokens`), the setting's default comes from the role
 (`default_timeout_s`, `default_param`), the call site reads the setting, and the env still wins,
 as in step 2.
-The params are passed as written: tm/llm.py still drops what the model actually called rejects
-(the model can come from the env or the request, not the role), until step 4 moves the quirks.
+The params are passed as written: tm/llm.py drops what the model actually called rejects (the
+model can come from the env or the request, not the role). pipeline/models.yaml's `models:`
+records that rule per model id (step 4a); tm/llm.py reads it there from step 4b, keeping its
+name lists for ids the registry does not list.
 """
 from __future__ import annotations
 

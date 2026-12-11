@@ -1037,6 +1037,110 @@ async def test_llm_quirk_matrix(rec, model):
     _assert_golden(f"quirks/{_slug(model)}", payload)
 
 
+# ── model quirks in the registry (retro#1102 step 4) ─────────────────────────
+
+# The one quirk pipeline/models.yaml holds: `temperature`, `ok` or `ignore`, per normalised id.
+# tm/llm.py's name lists stay for ids the registry does not list (a caller's /forecast or /llm
+# `model`, REQUEST_MODEL_MAP's keys, an openrouter/ or gemini/ route), so the two must agree on
+# every id, or one model is treated two ways depending on how it is named. These checks stay
+# after step 4b, when tm/llm.py reads the entries first.
+_TEMPERATURE_RULES = {"ok", "ignore"}
+
+
+def _golden_model_ids(*subdirs: str) -> set[str]:
+    """Every `model` the goldens send: "" is the default goldens, else a subdirectory. Never jev/:
+    Jev's `model` is a Jev-API model name, not a litellm id."""
+    found: set[str] = set()
+
+    def walk(node) -> None:
+        if isinstance(node, dict):
+            for k, v in node.items():
+                found.add(v) if k == "model" and isinstance(v, str) else walk(v)
+        elif isinstance(node, list):
+            for v in node:
+                walk(v)
+
+    for sub in subdirs:
+        assert sub != "jev"
+        for path in sorted((GOLDEN_DIR / sub).glob("*.json")):
+            walk(json.loads(path.read_text(encoding="utf-8")))
+    return found
+
+
+# Not a chat model: Jev is a typed-judgment API (retro#840), its id is not a litellm route.
+_NOT_CHAT_MODEL_KEYS = {"JEV_MODEL"}
+
+
+def _dropin_model_ids() -> set[str]:
+    """Every chat model a committed drop-in sets, applied in the live goldens or not
+    (GATEKEEPER_SHADOW_MODEL is not): each `*_MODEL`, each id of a comma-separated `*_MODELS`
+    (POOL_DIGEST_SHADOW_MODELS), and REQUEST_MODEL_MAP's values, the ids we send (its keys are
+    the caller's)."""
+    ids: set[str] = set()
+    for service in ("oracle-api", "truthmachine"):
+        for key, value in _dropin_env(service).items():
+            if key in _NOT_CHAT_MODEL_KEYS:
+                continue
+            if key == "REQUEST_MODEL_MAP":
+                ids |= set(json.loads(value).values())
+            elif key.endswith("_MODEL"):
+                ids.add(value)
+            elif key.endswith("_MODELS"):
+                ids |= {m.strip() for m in value.split(",") if m.strip()}
+    return ids
+
+
+def _role_and_live_model_ids() -> set[str]:
+    """Each role's model, and every model the default and live/ goldens send or a drop-in sets."""
+    roles = {role.model for role in mr.registry().roles.values() if role.model}
+    return roles | _golden_model_ids("", "live") | _dropin_model_ids()
+
+
+def test_the_live_model_ids_are_found():
+    """Each id source finds something, so the checks below are not vacuous, and Jev stays out."""
+    assert {role.model for role in mr.registry().roles.values() if role.model}
+    assert _golden_model_ids("live") and _dropin_model_ids()
+    jev = {_dropin_env(service).get(key)
+           for service in ("oracle-api", "truthmachine") for key in _NOT_CHAT_MODEL_KEYS}
+    assert jev - {None}, "no drop-in sets JEV_MODEL any more: is _NOT_CHAT_MODEL_KEYS stale?"
+    assert not jev & _role_and_live_model_ids()
+
+
+def test_every_role_and_live_model_has_a_temperature_rule():
+    reg = mr.registry()
+    missing = sorted(m for m in _role_and_live_model_ids()
+                     if "temperature" not in reg.models.get(mr.normalize_model_id(m), {}))
+    assert missing == [], (
+        f"no temperature rule in pipeline/models.yaml for {missing}. Add one under `models:`, "
+        "keyed by the normalised id (tm.model_registry.normalize_model_id): `rule: ignore` where "
+        "tm/llm.py's _TEMPERATURE_REJECTING_MARKERS match the id, else `rule: ok`, with a `note` "
+        "naming the evidence (a probe, or the calls already sent).")
+
+
+def test_temperature_rules_are_ok_or_ignore():
+    """`reject` would stop the service from starting once a role that sends a temperature points
+    at the model; `rename` and `hook` have no meaning for it."""
+    reg = mr.registry()
+    other = {key: rules["temperature"]["rule"] for key, rules in reg.models.items()
+             if "temperature" in rules and rules["temperature"]["rule"] not in _TEMPERATURE_RULES}
+    assert other == {}
+
+
+def test_the_registry_and_llm_agree_on_temperature():
+    """A listed id `ignore`s temperature exactly where tm/llm.py's name lists drop it. Checked on
+    every entry and on every id a role, a drop-in or any golden (quirks/ included) names; an id
+    with no entry is left to the name lists."""
+    reg = mr.registry()
+    ids = _role_and_live_model_ids() | _golden_model_ids("quirks") | set(reg.models)
+    wrong = {}
+    for model in sorted(ids):
+        rule = reg.models.get(mr.normalize_model_id(model), {}).get("temperature")
+        if rule is not None and (rule["rule"] == "ignore") != llm._model_rejects_temperature(model):
+            wrong[model] = (rule["rule"], "llm.py omits it" if llm._model_rejects_temperature(model)
+                            else "llm.py sends it")
+    assert wrong == {}, f"models.yaml vs tm/llm.py: {wrong}"
+
+
 # ── Jev (raw httpx, outside litellm) ─────────────────────────────────────────
 
 def _question_shape(questions: dict) -> dict:

@@ -34,8 +34,10 @@
 #   calibrate_edges and extractor. gatekeeper and judge hold none: no call site is theirs alone.
 #   A role whose call sends no timeout sets no timeout_ms (improve_keywords, jev_gate_ab). A
 #   value that already had a setting (the stage timeouts, extractor_max_tokens) takes its
-#   default from here and its env var still wins. The model quirks are still the name lists in
-#   tm/llm.py, applied to the model actually called (step 4).
+#   default from here and its env var still wins.
+# - Model quirks (step 4): `models:` below holds the temperature rule of every role's model and
+#   every model a committed drop-in sets. tm/llm.py still decides by its own name lists, applied
+#   to the model actually called, until step 4b has it read these entries first.
 #
 # Every id carries its litellm route (bedrock/, vertex_ai/, gemini/, openrouter/): litellm
 # routes on it, so retro has one provider.
@@ -43,12 +45,70 @@
 # Model quirks, keyed by the normalised id: a `bedrock/`, `vertex_ai/` or `google/` route and a
 # `us.`/`eu.`/`apac.`/`global.` inference-profile prefix removed, so one entry covers every route
 # to the same model. Per param, one rule with a `note` (the reason and the date):
+#   ok             sent as is: listed to record that it was checked;
 #   ignore         dropped before the call, unless the role lists the param under `force`;
 #   reject         never valid: a role that sets it fails to load;
 #   rename: <to>   sent as another neutral param;
 #   hook: <name>   a named function in the loader, for what no rule can express.
-# None yet: the quirks are still tm/llm.py's name lists.
-models: {}
+#
+# Only `temperature` so far (retro#1102 step 4). Bedrock rejects it on the newest Anthropic models
+# and tm/llm.py omits it there: `ignore`, as daatan's registry.ts does for Grok, not `reject`,
+# which would stop the service from starting when a role that sends a temperature is pointed at
+# one of them. Every role's model and every model a committed drop-in sets has an entry, `ok` or
+# `ignore`, and `ignore` falls exactly where tm/llm.py's _TEMPERATURE_REJECTING_MARKERS match
+# (api/tests/test_model_request_goldens.py checks all three). An id with no entry goes by those
+# name lists: a caller's per-request id, or an `openrouter/` or `gemini/` route, which
+# normalisation keeps. Thinking, Flex, the prompt cache and Gemini's litellm allow stay in
+# tm/llm.py: the schema has no field for them.
+models:
+  # Haiku 5.5: the extractor (both lanes).
+  "anthropic.claude-haiku-5-5":
+    temperature:
+      rule: ignore
+      note: >-
+        Bedrock answers a ValidationException ("temperature is deprecated for this model"):
+        probed with Converse 2026-10-12 (retro#921).
+  "claude-haiku-5-5@default":
+    temperature:
+      rule: ignore
+      note: >-
+        The same model on Vertex AI (vertex-claude-extractor.conf, vertex-claude-batch.conf,
+        since 2026-12-03). Not probed on Vertex: tm/llm.py has omitted temperature on this route
+        from the start, by the Bedrock probe of 2026-10-12 (retro#921).
+  # Sonnet 5.5 on Vertex AI: REQUEST_MODEL_MAP's target for daatan's second opinion
+  # (vertex-claude-sonnet.conf). The Bedrock id daatan asks for is the caller's, so not listed.
+  "claude-sonnet-5-5@default":
+    temperature:
+      rule: ignore
+      note: >-
+        Bedrock rejects it on Sonnet 5 / 5.5: probed with Converse 2026-10-11, after 10 of 10
+        second opinions abstained (retro#916). Not probed on Vertex: omitted on this route
+        since it went live, 2026-12-03.
+  # Haiku 4.5: the aggregator, the judge and its stages, calibrate_edges.
+  "anthropic.claude-haiku-4-5-20251001-v1:0":
+    temperature:
+      rule: ok
+      note: Bedrock accepts it, probed with Converse 2026-10-11 (retro#916).
+  "claude-haiku-4-5@20251001":
+    temperature:
+      rule: ok
+      note: >-
+        The same model on Vertex AI (vertex-claude-judge.conf, vertex-claude-batch.conf): the
+        judge stages have sent it there since 2026-12-03 (temperature 0).
+  # Nova Micro: the gatekeeper and its stages, the Jev gate A/B rewrite.
+  "amazon.nova-micro-v1:0":
+    temperature:
+      rule: ok
+      note: Bedrock accepts it on Nova, probed with Converse 2026-10-11 (retro#916).
+  # Gemini 3.5 Flash-Lite on Vertex AI: the batch gatekeeper, /relevance, query distill and the
+  # live gate's shadow.
+  "gemini-3.5-flash-lite":
+    temperature:
+      rule: ok
+      note: >-
+        Vertex AI accepts it: probed 2026-11-20 on litellm 1.109.1, generationConfig carried 0
+        (retro#1090). litellm's own model map refuses it client-side; tm/llm.py allows it
+        explicitly (_TEMPERATURE_ALLOWLISTED_MARKERS), a client workaround that stays in code.
 
 roles:
   # The gatekeeper: is this article a prediction about the event, and how relevant is it. Both

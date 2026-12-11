@@ -70,7 +70,10 @@ def _model_supports_prompt_cache(model: str) -> bool:
 # Opus 4.7 / 4.8 / 5 / 5.5, Haiku 5.5; accepting:
 # Sonnet 4.5 / 4.6, Opus 4.5 / 4.6, Haiku 4.5, Nova. Substring markers so the
 # `us.` / `eu.` / `global.` profile prefixes all match. This list is evidence,
-# not a guess -- extend it only from a probe of the new model.
+# not a guess -- extend it only from a probe of the new model. pipeline/models.yaml
+# records the same rule per model id (`temperature: ignore`, retro#1102 step 4) for
+# every role and drop-in model; api/tests/test_model_request_goldens.py fails when
+# the two disagree, so change both together.
 _TEMPERATURE_REJECTING_MARKERS = (
     "claude-sonnet-5",
     "claude-opus-4-7",

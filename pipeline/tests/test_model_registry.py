@@ -101,8 +101,8 @@ _SENDS_NO_TIMEOUT = {"improve_keywords", "jev_gate_ab"}
 
 
 def test_no_role_sets_what_the_code_does_not_read_yet():
-    """Only the PARAM_ROLES' call sites read params and a timeout (retro#1102 step 3b, one family
-    per PR); the other roles' params still sit at their call sites, and nothing reads `force` or
+    """Only the PARAM_ROLES' call sites read params and a timeout (retro#1102 step 3b). The other
+    roles (gatekeeper, judge) have no call site of their own, and nothing reads `force` or
     `region`. One written where nothing reads it would claim a value nothing sends."""
     reg = mr.registry()
     assert model_roles.PARAM_ROLES <= mr.ROLES

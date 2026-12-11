@@ -24,8 +24,10 @@ parent's (a CI test enforces it) and has no startup line. Its own model is first
 
 Call params (step 3b): the roles in PARAM_ROLES hold their call site's params, and the call site
 reads them here: `role_params(role)` (temperature, max_tokens) and `role_timeout_s(role)` (the
-`timeout` in whole seconds). Where a setting already held the value (the stage timeouts), the
-setting's default comes from the role (`default_timeout_s`) and the env still wins, as in step 2.
+`timeout` in whole seconds). Where a setting already held the value (the stage timeouts, the
+extractor's `extractor_max_tokens`), the setting's default comes from the role
+(`default_timeout_s`, `default_param`), the call site reads the setting, and the env still wins,
+as in step 2.
 The params are passed as written: tm/llm.py still drops what the model actually called rejects
 (the model can come from the env or the request, not the role), until step 4 moves the quirks.
 """
@@ -69,7 +71,8 @@ STAGE_PARENT: dict[str, str] = {
 }
 
 # The roles whose params their call site reads (step 3b, a few roles per PR). Every other
-# role sets no params and no timeout: pipeline/tests/test_model_registry.py checks both.
+# role (gatekeeper, judge: no call site of their own) sets no params and no timeout:
+# pipeline/tests/test_model_registry.py checks both.
 PARAM_ROLES = frozenset({
     # under judge
     "settlement_verifier", "subject_card", "premise_verifier", "event_decomposition",
@@ -80,6 +83,8 @@ PARAM_ROLES = frozenset({
     "query_distill", "improve_keywords",
     # their own roles, one call site each
     "aggregator", "jev_gate_ab", "calibrate_edges",
+    # tm/extractor.py's call line, for both lanes (its max_tokens through extractor_max_tokens)
+    "extractor",
 })
 
 
@@ -115,6 +120,16 @@ def role_timeout_s(role: str) -> int:
 def default_timeout_s(role: str) -> Callable[[], int]:
     """A pydantic `default_factory`: the setting's default is the role's timeout, in seconds."""
     return lambda: role_timeout_s(role)
+
+
+def default_param(role: str, name: str) -> Callable[[], Any]:
+    """A pydantic `default_factory`: the setting's default is the role's param `name`."""
+    def factory() -> Any:
+        params = registry().role(role).params
+        if name not in params:
+            raise RegistryError(f"models.yaml: roles.{role}.params.{name} must be set")
+        return params[name]
+    return factory
 
 
 def model_config_lines(roles: Iterable[str], settings: Mapping[str, Any],

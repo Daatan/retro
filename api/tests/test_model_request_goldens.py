@@ -942,6 +942,8 @@ _ROLE_PARAM_KEYS = {
     "aggregator": {"max_tokens", "temperature"},
     "jev_gate_ab": {"max_tokens", "temperature"},
     "calibrate_edges": {"max_tokens", "temperature"},
+    # Its max_tokens through extractor_max_tokens; no temperature (the call passes none).
+    "extractor": {"max_tokens"},
 }
 
 # A Vertex Flex attempt (/relevance short_form, retro#1098) has its own timeout, the setting;

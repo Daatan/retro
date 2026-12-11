@@ -425,7 +425,8 @@ served another model's cached answer.
   which outranks every drop-in, and the batch loop sources it over its unit's variables. Both
   Vertex drop-ins therefore require `.env` to set none of their variables (`docs/ORACLE_DEPLOY.md`,
   "Claude on Vertex AI"; the files' headers).
-- `EXTRACTOR_MAX_TOKENS` (default 8000 since retro#921, was 2200): raise it together with a
+- `EXTRACTOR_MAX_TOKENS` (default 8000 since retro#921, was 2200; the default is the `extractor`
+  role's `max_tokens` in `pipeline/models.yaml` since retro#1102): raise it together with a
   thinking model — Gemini 3.8 Flash hit `finish_reason=length` at 2200 in the retro#909
   re-test, and Haiku 5.5 with thinking uses ~2.7k completion tokens per article.
 - `EXTRACTOR_THINKING` (default on, retro#921): Haiku 5.x reasons before answering. Without it

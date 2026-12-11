@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Literal
 
 from tm.model_registry import registry
-from tm.model_roles import default_model
+from tm.model_roles import default_model, default_param
 
 
 class Settings(BaseSettings):
@@ -43,8 +43,9 @@ class Settings(BaseSettings):
     # Output cap for one extractor call (retro#911). A thinking model spends part of it on
     # reasoning (Gemini 3.8 Flash hit finish_reason=length at 2200 in the retro#909 re-test;
     # Haiku 5.5 thinking uses ~2.7k completion tokens per article), so it was raised together
-    # with EXTRACTOR_MODEL (retro#921). A cap is a ceiling, not a cost.
-    extractor_max_tokens: int = 8000
+    # with EXTRACTOR_MODEL (retro#921). A cap is a ceiling, not a cost. The default is the extractor
+    # role's max_tokens in pipeline/models.yaml (retro#1102 step 3b); the env still wins.
+    extractor_max_tokens: int = Field(default_factory=default_param("extractor", "max_tokens"))
     # Let Haiku 5.x reason before answering (llm.complete_structured ``thinking``). No effect on
     # other models. Turning it off needs extractor_max_tokens back near 2200 only for speed.
     extractor_thinking: bool = True

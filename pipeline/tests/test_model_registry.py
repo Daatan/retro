@@ -37,6 +37,8 @@ FIXTURE["roles"]["judge"].update({
     "eval": "scripts/eval_judge.py",
     "eval_result": {"model": "test/judge", "ref": "ref"},
 })
+# extractor_max_tokens takes its default from here, so every Settings() built on FIXTURE needs it.
+FIXTURE["roles"]["extractor"]["params"] = {"max_tokens": 4321}
 
 
 def _base() -> dict:
@@ -153,6 +155,26 @@ def test_a_tm_setting_defaults_to_its_role(fixture_registry, role):
     field = Settings.model_fields[setting]
     assert field.get_default(call_default_factory=True) == f"test/{role}"
     assert getattr(Settings(_env_file=None), setting) == f"test/{role}"
+
+
+def test_extractor_max_tokens_defaults_to_the_roles_and_the_env_still_wins(fixture_registry,
+                                                                           monkeypatch):
+    """retro#1102 step 3b: a param that was already a setting keeps the step-2 pattern."""
+    monkeypatch.delenv("EXTRACTOR_MAX_TOKENS", raising=False)
+    field = Settings.model_fields["extractor_max_tokens"]
+    assert field.get_default(call_default_factory=True) == 4321
+    assert Settings(_env_file=None).extractor_max_tokens == 4321
+    monkeypatch.setenv("EXTRACTOR_MAX_TOKENS", "777")
+    assert Settings(_env_file=None).extractor_max_tokens == 777
+
+
+def test_a_param_default_the_role_does_not_set_fails(monkeypatch):
+    data = _base()
+    del data["roles"]["extractor"]["params"]
+    reg = mr.parse(data)
+    monkeypatch.setattr(model_roles, "registry", lambda: reg)
+    with pytest.raises(mr.RegistryError, match=r"roles\.extractor\.params\.max_tokens must be set"):
+        model_roles.default_param("extractor", "max_tokens")()
 
 
 def test_the_env_still_wins(fixture_registry, monkeypatch):

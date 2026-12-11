@@ -10,6 +10,7 @@ from .gatekeeper import has_no_article_page
 from .models import ExtractionOutput, PredictionExtraction
 from .config import settings
 from .llm import complete_structured
+from .model_roles import role_timeout_s
 
 logger = logging.getLogger(__name__)
 
@@ -1513,7 +1514,7 @@ async def extract_predictions(
     async def _call_extractor():
         return await complete_structured(
             effective_model, ExtractionOutput, prompt, max_tokens=settings.extractor_max_tokens,
-            timeout=180,
+            timeout=role_timeout_s("extractor"),
             cached_prefix=cached_prefix,
             thinking=settings.extractor_thinking,
         )

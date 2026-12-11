@@ -837,6 +837,22 @@ class TestCallerDelegation:
         assert captured["timeout"] == 180
         assert captured["cached_prefix"] == extractor.PROMPT_PREFIX
 
+    async def test_extractor_sends_the_setting_not_the_roles_cap(self, monkeypatch):
+        """retro#1102 step 3b: models.yaml only gives extractor_max_tokens its default; a set
+        EXTRACTOR_MAX_TOKENS must still be what goes out."""
+        from tm import extractor, model_roles
+
+        captured = {}
+        async def fake(model, response_model, prompt, *, max_tokens, **kwargs):
+            captured["max_tokens"] = max_tokens
+            return ("OUT", {})
+        monkeypatch.setattr(extractor, "complete_structured", fake)
+        monkeypatch.setattr(extractor.settings, "extractor_max_tokens", 1234)
+        assert model_roles.role_params("extractor")["max_tokens"] != 1234
+
+        await extractor.extract_predictions("article", "src", "2024-01-01", "Event", "desc")
+        assert captured["max_tokens"] == 1234
+
     async def test_aggregator_delegates_and_returns_output_only(self, monkeypatch):
         from tm import aggregator
         from tm.models import PredictionExtraction

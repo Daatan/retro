@@ -27,14 +27,15 @@
 # - Not here: the shadows and the threshold extractor, where an empty setting means off; Jev,
 #   which is not a chat API (JEV_PROVIDER, JEV_MODEL); a caller's per-request id (/forecast
 #   `model`, /llm `model`, REQUEST_MODEL_MAP): the caller owns that id.
-# - Call params: the judge and gatekeeper stage roles (for tm/gatekeeper.py's one call line, its
-#   caller names the role: gatekeeper_batch, gatekeeper_forecast or relevance), aggregator,
-#   jev_gate_ab and calibrate_edges hold their call sites' params (`params`, `timeout_ms`;
-#   tm/model_roles.py PARAM_ROLES), and the call sites read them. A role whose call sends no
-#   timeout sets no timeout_ms (improve_keywords, jev_gate_ab). A timeout that
-#   already had a setting takes its default from here and its env var still wins. The other roles'
-#   params still sit at their call sites and move here family by family (retro#1102 step 3b). The model quirks
-#   are still the name lists in tm/llm.py, applied to the model actually called (step 4).
+# - Call params: every role with a call site of its own holds that call's params (`params`,
+#   `timeout_ms`; tm/model_roles.py PARAM_ROLES, retro#1102 step 3b), and the call site reads
+#   them: the judge and gatekeeper stage roles (for tm/gatekeeper.py's one call line, its caller
+#   names the role: gatekeeper_batch, gatekeeper_forecast or relevance), aggregator, jev_gate_ab,
+#   calibrate_edges and extractor. gatekeeper and judge hold none: no call site is theirs alone.
+#   A role whose call sends no timeout sets no timeout_ms (improve_keywords, jev_gate_ab). A
+#   value that already had a setting (the stage timeouts, extractor_max_tokens) takes its
+#   default from here and its env var still wins. The model quirks are still the name lists in
+#   tm/llm.py, applied to the model actually called (step 4).
 #
 # Every id carries its litellm route (bedrock/, vertex_ai/, gemini/, openrouter/): litellm
 # routes on it, so retro has one provider.
@@ -68,12 +69,18 @@ roles:
   extractor:
     provider: litellm
     model: bedrock/us.anthropic.claude-haiku-5-5
+    params:
+      max_tokens: 8000
+    timeout_ms: 180000
     note: >-
-      retro#921: Haiku 5.5 with adaptive thinking (extractor_thinking, extractor_max_tokens
-      8000), was Haiku 4.5. Without thinking it inverted the sign on negated questions: 31% on
-      the twin-consistency check vs 100% with it (4.5: 76%). Nova Lite before retro#778 failed
-      an adjacent-event A/B. Prod: vertex-claude-extractor.conf and vertex-claude-batch.conf run
-      the same model on Vertex AI.
+      retro#921: Haiku 5.5 with adaptive thinking (extractor_thinking, which stays a setting:
+      the schema has no thinking flag), was Haiku 4.5. Without thinking it inverted the sign on
+      negated questions: 31% on the twin-consistency check vs 100% with it (4.5: 76%). Nova Lite
+      before retro#778 failed an adjacent-event A/B. Prod: vertex-claude-extractor.conf and
+      vertex-claude-batch.conf run the same model on Vertex AI. max_tokens is the default of
+      extractor_max_tokens (EXTRACTOR_MAX_TOKENS still wins); the call reads that setting. The
+      call passes no temperature, so the role sets none: complete_structured's default 0 goes
+      out, except to a model that rejects it (Haiku 5.x, tm/llm.py), which gets none.
 
   # The batch aggregator (aggregator.py). Followed the extractor until retro#911.
   aggregator:

@@ -3468,7 +3468,7 @@ made Nova Lite worse (retro#683 v9b/v9c).
 | Variable | Default | Meaning |
 |---|---|---|
 | `extractor_thinking` (`EXTRACTOR_THINKING`) | `true` | Adaptive thinking on extractor calls. Without it, 5.5 inverted the sign on negated questions: 31% correct on the twin-consistency check, vs 100% with thinking and 76% for 4.5. Costs about 2x completion tokens and +5 s per call, against a ~9x lower list price. No effect on other models. |
-| `extractor_max_tokens` (`EXTRACTOR_MAX_TOKENS`) | `8000` | Output cap. Thinking spends part of it (~2.7k completion tokens per article). Turning thinking off would let it go back near 2200. |
+| `extractor_max_tokens` (`EXTRACTOR_MAX_TOKENS`) | `8000` | Output cap. Thinking spends part of it (~2.7k completion tokens per article). Turning thinking off would let it go back near 2200. The default is the `extractor` role's `max_tokens` in `pipeline/models.yaml` (retro#1102); the env still wins. |
 
 `tm.llm` omits `temperature` for models that reject it (retro#916/#922). For other callers on a
 Haiku 5.x model it sends `thinking: disabled`, so a small `max_tokens` is not eaten by a

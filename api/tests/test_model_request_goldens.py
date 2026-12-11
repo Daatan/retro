@@ -939,6 +939,9 @@ _ROLE_PARAM_KEYS = {
     "relevance": {"max_tokens", "temperature"},
     "query_distill": {"max_tokens", "temperature"},
     "improve_keywords": {"max_tokens"},
+    "aggregator": {"max_tokens", "temperature"},
+    "jev_gate_ab": {"max_tokens", "temperature"},
+    "calibrate_edges": {"max_tokens", "temperature"},
 }
 
 # A Vertex Flex attempt (/relevance short_form, retro#1098) has its own timeout, the setting;
@@ -970,7 +973,7 @@ def test_each_param_role_call_site_sends_its_roles_params():
             if _is_flex(call):
                 timeout = _FLEX_TIMEOUT
             elif model_roles.registry().role(role).timeout_ms is None:
-                timeout = None  # the call sends none (improve_keywords)
+                timeout = None  # the call sends none (improve_keywords, jev_gate_ab)
             else:
                 timeout = model_roles.role_timeout_s(role)
             expected = {**params, "timeout": timeout}

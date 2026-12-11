@@ -169,7 +169,7 @@ logging.getLogger("tm.web_search").setLevel(logging.ERROR)  # suppress provider-
 
 from tm.web_search import search_articles as _tm_search, SearchResult
 from tm.llm import complete_text
-from tm.model_roles import model as registry_model
+from tm.model_roles import model as registry_model, role_params, role_timeout_s
 
 CALIBRATE_EDGES_MODEL = os.environ.get("CALIBRATE_EDGES_MODEL", registry_model("calibrate_edges"))
 
@@ -237,9 +237,8 @@ def _llm(prompt: str) -> Optional[dict]:
         raw = asyncio.run(complete_text(
             CALIBRATE_EDGES_MODEL,
             prompt,
-            max_tokens=350,
-            temperature=0,
-            timeout=40,
+            timeout=role_timeout_s("calibrate_edges"),
+            **role_params("calibrate_edges"),
         ))
         # Strip markdown code fences if the model wraps JSON in them
         raw = re.sub(r"^```(?:json)?\s*", "", raw.strip())

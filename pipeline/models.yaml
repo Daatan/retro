@@ -28,9 +28,10 @@
 #   which is not a chat API (JEV_PROVIDER, JEV_MODEL); a caller's per-request id (/forecast
 #   `model`, /llm `model`, REQUEST_MODEL_MAP): the caller owns that id.
 # - Call params: the judge and gatekeeper stage roles (for tm/gatekeeper.py's one call line, its
-#   caller names the role: gatekeeper_batch, gatekeeper_forecast or relevance) hold their call
-#   sites' params (`params`, `timeout_ms`; tm/model_roles.py PARAM_ROLES), and the call sites read
-#   them. A role whose call sends no timeout sets no timeout_ms (improve_keywords). A timeout that
+#   caller names the role: gatekeeper_batch, gatekeeper_forecast or relevance), aggregator,
+#   jev_gate_ab and calibrate_edges hold their call sites' params (`params`, `timeout_ms`;
+#   tm/model_roles.py PARAM_ROLES), and the call sites read them. A role whose call sends no
+#   timeout sets no timeout_ms (improve_keywords, jev_gate_ab). A timeout that
 #   already had a setting takes its default from here and its env var still wins. The other roles'
 #   params still sit at their call sites and move here family by family (retro#1102 step 3b). The model quirks
 #   are still the name lists in tm/llm.py, applied to the model actually called (step 4).
@@ -78,6 +79,10 @@ roles:
   aggregator:
     provider: litellm
     model: bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0
+    params:
+      max_tokens: 1000
+      temperature: 0.0
+    timeout_ms: 120000
     note: >-
       Pinned to Haiku 4.5 when the extractor moved alone (retro#911). Prod:
       vertex-claude-batch.conf runs it on Vertex AI.
@@ -99,12 +104,22 @@ roles:
   jev_gate_ab:
     provider: litellm
     model: bedrock/us.amazon.nova-micro-v1:0
-    note: The gatekeeper's model, a cheap rewrite. No drop-in enables the A/B.
+    params:
+      max_tokens: 60
+      temperature: 0.0
+    note: >-
+      The gatekeeper's model, a cheap rewrite. No drop-in enables the A/B. The call sends no
+      timeout, so the role sets none: an outer wait_for bounds it, the setting
+      jev_gate_ab_rewrite_timeout_seconds (15 s).
 
   # bayesoracle/calibrate_edges.py, offline: pY/pN per Bayes edge. Its env var still wins.
   calibrate_edges:
     provider: litellm
     model: bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0
+    params:
+      max_tokens: 350
+      temperature: 0.0
+    timeout_ms: 40000
     note: Own knob since retro#911; it used to follow the extractor.
 
   # ---- Stage roles (retro#1102 step 3a) ------------------------------------------------------

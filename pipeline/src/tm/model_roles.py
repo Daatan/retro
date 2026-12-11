@@ -68,7 +68,7 @@ STAGE_PARENT: dict[str, str] = {
     "improve_keywords": "gatekeeper",
 }
 
-# The roles whose params their call site reads (step 3b, one parent family per PR). Every other
+# The roles whose params their call site reads (step 3b, a few roles per PR). Every other
 # role sets no params and no timeout: pipeline/tests/test_model_registry.py checks both.
 PARAM_ROLES = frozenset({
     # under judge
@@ -78,6 +78,8 @@ PARAM_ROLES = frozenset({
     "gatekeeper_batch", "gatekeeper_forecast", "relevance",
     # under gatekeeper: their own call sites
     "query_distill", "improve_keywords",
+    # their own roles, one call site each
+    "aggregator", "jev_gate_ab", "calibrate_edges",
 })
 
 

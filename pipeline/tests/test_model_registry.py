@@ -95,7 +95,7 @@ def test_a_stage_role_has_its_parents_model():
 
 # PARAM_ROLES whose call sends no timeout today, so the role sets none (step 3b moves params
 # without changing what is sent).
-_SENDS_NO_TIMEOUT = {"improve_keywords"}
+_SENDS_NO_TIMEOUT = {"improve_keywords", "jev_gate_ab"}
 
 
 def test_no_role_sets_what_the_code_does_not_read_yet():

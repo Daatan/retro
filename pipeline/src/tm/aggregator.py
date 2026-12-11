@@ -17,6 +17,7 @@ from typing import Optional
 from .models import PredictionExtraction, CellSignal, ReaderConfidence
 from .config import settings
 from .llm import complete_structured
+from .model_roles import role_params, role_timeout_s
 
 STANCE_SPREAD_THRESHOLD = 0.4
 
@@ -97,7 +98,8 @@ async def aggregate_article_predictions(
     )
 
     output, _usage = await complete_structured(
-        settings.aggregator_model, PredictionExtraction, prompt, max_tokens=1000, timeout=120,
+        settings.aggregator_model, PredictionExtraction, prompt,
+        timeout=role_timeout_s("aggregator"), **role_params("aggregator"),
     )
     # Direct assignment, deliberately not `model_copy(update=...)`: that API is
     # UNVALIDATED in Pydantic v2, so a mistyped key becomes a stray attribute and

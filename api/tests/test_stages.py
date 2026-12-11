@@ -190,6 +190,7 @@ def test_shipped_defaults_are_unchanged_by_this_refactor():
         "jev_gate_ab": "off",
         "jev_class": "off",
         "pool_shadow_a": "off",
+        "pool_digest_shadow": "off",
         "jev_alt": "off",
     }
 
@@ -245,6 +246,7 @@ def test_telemetry_coverage_is_the_stages_that_log_per_request():
     }
     assert {s.name for s in STAGES if not s.expect_telemetry} == {
         "conditional_attenuation",
+        "pool_digest_shadow",
         "settlement_semantic_gates",
         "settlement_verifier",
     }

@@ -192,6 +192,14 @@ STAGES: tuple[Stage, ...] = (
         expect_telemetry=True,
     ),
     Stage(
+        name="pool_digest_shadow",
+        issue="retro#1201",
+        enabled_attr="pool_digest_shadow_enabled",
+        events=("event=pool_digest_shadow",),
+        # At most one reading per question per day, and none on a day with no recompute.
+        expect_telemetry=False,
+    ),
+    Stage(
         name="jev_gate_ab",
         issue="retro#849",
         enabled_attr="jev_gate_ab_enabled",

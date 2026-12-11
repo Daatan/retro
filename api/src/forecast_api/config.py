@@ -868,6 +868,20 @@ class ApiSettings(BaseSettings):
     pool_shadow_a_enabled: bool = False
     pool_shadow_a_path: Path = Path("")  # empty = data_dir/jev_values
 
+    # Digest shadow (retro#1201): after a pool recompute, ask each listed model for a
+    # probability from the claim texts of the newest pool rows and append the answer to a
+    # ledger (`event=pool_digest_shadow`, digest_shadow.py). Log-only and off the request path:
+    # the response and the published number are untouched. At most one reading per question per
+    # UTC day, and at most `daily_cap` model calls a day in total. Default OFF. `models` is a
+    # comma-separated list of litellm ids; empty means the lane does nothing even when enabled,
+    # so turning it on is a deliberate choice of models and spend.
+    pool_digest_shadow_enabled: bool = False
+    pool_digest_shadow_models: str = ""
+    pool_digest_shadow_daily_cap: int = 300
+    pool_digest_shadow_timeout_seconds: int = 120
+    pool_digest_shadow_path: Path = Path("")  # empty = data_dir/pool_digest_shadow (slots)
+    pool_digest_shadow_ledger: Path = Path("")  # empty = data_dir/pool_digest_shadow.jsonl
+
     # The premise verifier (retro#575 slice 1) — shadow/log-only, off by
     # default. Asks whether a question's premise is already dead (resolved
     # or structurally impossible) before pricing it. `enforce` is unread this
@@ -1237,6 +1251,18 @@ class ApiSettings(BaseSettings):
         if self.event_decomposition_cache_path != Path(""):
             return self.event_decomposition_cache_path
         return self.data_dir / "event_decomposition_cache"
+
+    @property
+    def resolved_pool_digest_shadow_path(self) -> Path:
+        if self.pool_digest_shadow_path != Path(""):
+            return self.pool_digest_shadow_path
+        return self.data_dir / "pool_digest_shadow"
+
+    @property
+    def resolved_pool_digest_shadow_ledger(self) -> Path:
+        if self.pool_digest_shadow_ledger != Path(""):
+            return self.pool_digest_shadow_ledger
+        return self.data_dir / "pool_digest_shadow.jsonl"
 
     @property
     def resolved_pool_shadow_a_path(self) -> Path:

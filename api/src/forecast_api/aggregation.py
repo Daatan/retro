@@ -656,6 +656,43 @@ def evidence_class_weight(
     return weights.get(evidence_class, default)
 
 
+def mean_evidence_age_days(
+    weights: Sequence[float],
+    published_dates: Optional[Sequence[Optional[str]]],
+    today: Optional[str] = None,
+) -> Optional[float]:
+    """Weighted mean age, in days, of the rows that carry a usable date
+    (Daatan/daatan#2525) — reporting-only.
+
+    ``weights`` are the pool's final voting weights, so the number answers
+    "how old is the evidence this estimate is made of", not "how old are the
+    rows on file": a fresh row counts for more than a faded one, exactly as it
+    does in the pooled mean. Age is measured the way :func:`recency_weight`
+    measures it — whole days from ``published_date`` to ``today`` (wall clock
+    when absent), never negative.
+
+    A row with no parseable date is left out of both sums rather than given an
+    invented age: its voting weight already sits at the recency floor, and any
+    stand-in age would be a made-up number in a field a caller may act on.
+    ``None`` when no dated row carries weight (no dates supplied, an all-zero
+    pool, or every dated row zeroed) — "no opinion", NOT "age zero".
+
+    Nothing in this module reads the result back into the pooled estimate;
+    same compute-but-don't-use contract as ``age_adjusted_mass``.
+    """
+    if not published_dates:
+        return None
+    ref = _parse_date(today) or datetime.now().date()
+    num = den = 0.0
+    for w, d in zip(weights, published_dates):
+        art = _parse_date(d)
+        if art is None or w <= 0:
+            continue
+        num += w * max(0, (ref - art).days)
+        den += w
+    return num / den if den > 0 else None
+
+
 def effective_sample_size(weights: Sequence[float]) -> float:
     """Kish's effective sample size, ``(Σ w)² / Σ w²``.
 
@@ -1004,6 +1041,11 @@ class PoolAggregateResult(NamedTuple):
     # the pooled estimate; same compute-but-don't-use contract as
     # age_adjusted_mass.
     hazard_shadow_mean: Optional[float] = None
+    # Weighted mean age (days) of the dated rows, on the final voting weights
+    # (Daatan/daatan#2525) — see mean_evidence_age_days(). Reporting-only,
+    # computed on every branch like n_eff: a pinned or abstaining pool still
+    # has evidence of some age. None when no dated row carries weight.
+    mean_evidence_age_days: Optional[float] = None
     # Leave-one-source-out sensitivity (retro#783, source-dependence Rule 4,
     # umbrella #779) — see leave_one_source_out_sensitivity(). Unlike n_eff/
     # age_adjusted_mass, computed ONLY on the branch that actually calls
@@ -1812,6 +1854,9 @@ def aggregate_pool(
     all_off_topic = relevance_mass < relevance_weight_floor
 
     evidence_mass = sum(weights)
+    # Reporting-only (Daatan/daatan#2525): how old the evidence behind this
+    # estimate is, on the same final weights the pool votes with.
+    evidence_age = mean_evidence_age_days(weights, published_dates, today)
     # Kish's effective sample size of the voting weights (retro#458 Phase 2),
     # computed once here and reused below as the CI floor's divisor (`floor_n`)
     # so the reporting field and the pooling math can never disagree about how
@@ -1949,6 +1994,7 @@ def aggregate_pool(
                 settlement_vote_indices=decision.vote_indices,
                 evidence_window_outside_rows=window_outside,
                 hazard_shadow_mean=_hazard(pinned_mean),
+                mean_evidence_age_days=evidence_age,
             )
         reason = (
             "all_articles_off_topic" if all_off_topic
@@ -1969,6 +2015,7 @@ def aggregate_pool(
             settlement_demotions=decision.demotions,
             settlement_vote_indices=(),
             evidence_window_outside_rows=window_outside,
+            mean_evidence_age_days=evidence_age,
             # Deliberately None rather than _hazard(0.0): this branch computed
             # no pooled mean at all (the placeholder zeros above), so there is
             # nothing for the hazard to drift. Decaying the placeholder would
@@ -2047,6 +2094,7 @@ def aggregate_pool(
         settlement_vote_indices=decision.vote_indices,
         evidence_window_outside_rows=window_outside,
         hazard_shadow_mean=_hazard(mean),
+        mean_evidence_age_days=evidence_age,
         max_swing=max_swing,
         dominant_source=dominant_source,
     )

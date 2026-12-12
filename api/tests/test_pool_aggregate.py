@@ -15,7 +15,7 @@ from datetime import date, timedelta
 
 import pytest
 
-from forecast_api import forecaster
+from forecast_api import aggregation, forecaster
 from forecast_api.config import settings as api_settings
 from forecast_api.models import PROVENANCE_SCHEMA_VERSION, PoolAggregateRequest, PoolSourceInput
 
@@ -351,6 +351,75 @@ class TestPoolReportingFields:
         assert resp.insufficient_data is False
         assert resp.age_adjusted_mass >= resp.evidence_mass
         assert resp.age_adjusted_mass > resp.evidence_mass  # decay actually bit here
+
+    async def test_mean_evidence_age_is_zero_for_a_pool_published_today(self):
+        today = date.today().isoformat()
+        resp = await forecaster.run_pool_aggregate(PoolAggregateRequest(
+            sources=[
+                _source(stance=0.6, evidence_weight=1.0, published_date=today),
+                _source(stance=0.4, evidence_weight=1.0, published_date=today),
+            ],
+        ))
+        assert resp.mean_evidence_age_days == 0.0
+
+    async def test_mean_evidence_age_leans_toward_the_fresh_row(self):
+        # Daatan/daatan#2525: the mean is taken on the pool's voting weights, so
+        # a 7-day-old row (recency 0.5 at the default half-life) pulls it less
+        # than the same row published today. The plain mean would be 3.5.
+        today = date.today()
+        resp = await forecaster.run_pool_aggregate(PoolAggregateRequest(
+            sources=[
+                _source(stance=0.6, evidence_weight=1.0, published_date=today.isoformat()),
+                _source(stance=0.4, evidence_weight=1.0,
+                        published_date=(today - timedelta(days=7)).isoformat()),
+            ],
+        ))
+        assert resp.mean_evidence_age_days is not None
+        assert 0 < resp.mean_evidence_age_days < 3.5
+
+
+class TestMeanEvidenceAgeDays:
+    """aggregation.mean_evidence_age_days (Daatan/daatan#2525), reporting-only."""
+
+    def test_weighted_mean_of_whole_day_ages(self):
+        got = aggregation.mean_evidence_age_days(
+            [3.0, 1.0], ["2026-08-01", "2026-07-22"], today="2026-08-01",
+        )
+        assert got == pytest.approx(2.5)  # (3*0 + 1*10) / 4
+
+    def test_undated_and_zero_weight_rows_are_left_out(self):
+        got = aggregation.mean_evidence_age_days(
+            [1.0, 5.0, 0.0, 1.0], ["2026-07-30", None, "2026-01-01", "not a date"],
+            today="2026-08-01",
+        )
+        assert got == pytest.approx(2.0)
+
+    def test_a_future_dated_row_counts_as_age_zero(self):
+        assert aggregation.mean_evidence_age_days([1.0], ["2026-08-05"], today="2026-08-01") == 0.0
+
+    @pytest.mark.parametrize("weights,dates", [
+        ([1.0], None),
+        ([1.0], [None]),
+        ([0.0], ["2026-07-30"]),
+        ([], []),
+    ])
+    def test_none_when_no_dated_row_carries_weight(self, weights, dates):
+        assert aggregation.mean_evidence_age_days(weights, dates, today="2026-08-01") is None
+
+    def test_the_pooled_estimate_does_not_read_it(self):
+        # Same stances and weights, different dates: the estimate is identical.
+        kw = dict(
+            relevance_weight_floor=0.0, decisiveness_floor=0.0, thin_evidence_ci_inflation=1.0,
+            defer_on_thin_evidence=False, settlement_min_sources=2, settlement_stance=0.94,
+            logit_clamp=0.01, pool_dispersion_floor=0.0, today="2026-08-01",
+        )
+        a = aggregation.aggregate_pool([0.5, -0.2], [1.0, 1.0], [0.8, 0.8], [False, False],
+                                       published_dates=["2026-08-01", "2026-08-01"], **kw)
+        b = aggregation.aggregate_pool([0.5, -0.2], [1.0, 1.0], [0.8, 0.8], [False, False],
+                                       published_dates=["2026-06-01", "2026-07-01"], **kw)
+        assert (a.mean, a.ci_low, a.ci_high) == (b.mean, b.ci_low, b.ci_high)
+        assert a.mean_evidence_age_days == 0.0
+        assert b.mean_evidence_age_days == pytest.approx((61 + 31) / 2)
 
 
 class TestSyndicationDedup:

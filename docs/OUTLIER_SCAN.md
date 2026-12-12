@@ -53,7 +53,7 @@ as a pass (retro#395), so an empty scan is an error, not an empty table.
 
 `run_pool_aggregate` is importable and fully offline — no search, no LLM — at
 roughly 0.03 s per call. Over HTTP the same work would sit behind
-`/pool/aggregate`'s 60/min rate limit and take hours, which is why earlier
+`/pool/aggregate`'s rate limit (60/min then, 300/min since Daatan/daatan#2525) and take hours, which is why earlier
 harnesses (`backtest_fact_signal_gate.py`) were shaped around throttling. Two
 env vars make the import work headlessly, and the driver sets both before
 importing `forecast_api`, because settings are read at import time:

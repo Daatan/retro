@@ -792,13 +792,21 @@ _ROLE_WIRE = {
 
 
 # The `source` the line must show per live profile: `env` where a committed drop-in sets the role's
-# setting. Every such drop-in differs from the registry until step 5, so each `env` line carries a
-# `registry_model=`. After a deploy this is the checklist for oracle_log.txt (oracle-api) and
+# setting. After a deploy this is the checklist for oracle_log.txt (oracle-api) and
 # pipeline_log.txt (truthmachine).
 _LIVE_SOURCE = {
     "oracle-api": {"gatekeeper": "registry", "extractor": "env", "judge": "env",
                    "jev_gate_ab": "registry"},
     "truthmachine": {"gatekeeper": "env", "extractor": "env", "aggregator": "env"},
+}
+
+# The `env` lines that carry a `registry_model=`: the drop-in's id differs from the registry's.
+# Since step 5 the registry holds the live extractor, judge and aggregator ids, so only the
+# batch gatekeeper differs (Gemini by drop-in, Nova Micro in the registry, which /forecast's
+# gate runs).
+_LIVE_DIFFERS_FROM_REGISTRY = {
+    "oracle-api": set(),
+    "truthmachine": {"gatekeeper"},
 }
 
 
@@ -828,18 +836,19 @@ def test_the_model_config_line_names_the_model_each_role_sends(profile):
     if profile == "defaults":
         set_at_start: frozenset[str] = frozenset()
         expected_source = {role: "registry" for role in roles}
+        expected_differs = set()
     else:
         applied, _ = _live_split(_dropin_env(profile))
         set_at_start = frozenset(key.lower() for key in applied)
         expected_source = _LIVE_SOURCE[profile]
+        expected_differs = _LIVE_DIFFERS_FROM_REGISTRY[profile]
     lines = model_roles.model_config_lines(
         roles, {"tm": tm_settings, "api": api_settings}, {"tm": set_at_start, "api": set_at_start})
     fields = [dict(kv.split("=", 1) for kv in line.split()[1:]) for line in lines]
     reported = {f["role"]: f["model"] for f in fields}
     assert reported == {role: _golden_model(*_ROLE_WIRE[profile][role]) for role in roles}
     assert {f["role"]: f["source"] for f in fields} == expected_source
-    assert {f["role"] for f in fields if "registry_model" in f} == {
-        role for role, source in expected_source.items() if source == "env"}
+    assert {f["role"] for f in fields if "registry_model" in f} == expected_differs
 
 
 # ── one registry role per call site (retro#1102 step 3a) ─────────────────────

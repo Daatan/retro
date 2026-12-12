@@ -9,7 +9,7 @@
           "role": "user"
         }
       ],
-      "model": "bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0",
+      "model": "vertex_ai/claude-haiku-4-5@20251001",
       "path": "text",
       "temperature": 0.0,
       "timeout": 12
@@ -23,7 +23,7 @@
           "role": "user"
         }
       ],
-      "model": "bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0",
+      "model": "vertex_ai/claude-haiku-4-5@20251001",
       "path": "text",
       "temperature": 0.0,
       "timeout": 12
@@ -37,7 +37,7 @@
           "role": "user"
         }
       ],
-      "model": "bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0",
+      "model": "vertex_ai/claude-haiku-4-5@20251001",
       "path": "text",
       "temperature": 0.0,
       "timeout": 12

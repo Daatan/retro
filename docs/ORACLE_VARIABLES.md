@@ -3230,6 +3230,35 @@ when the whole article fails.)
 | `jev_class_enforce` | `False` | Await the calls and replace Haiku's class before anchor provenance and the class weights. Off = log only. |
 | `jev_class_timeout_seconds` | `1.5` | Cap on the article's Jev calls (median call ~0.5 s); bounds what a rate-limited Jev can add to an article. |
 
+## 2026-12-12 — the registry holds the live Claude ids (retro#1102, step 5)
+
+`pipeline/models.yaml` now holds the ids prod runs for three role families. No prod call
+changes model: each of them was already set to the same id by a drop-in.
+
+| Setting | Default before | Default now |
+|---|---|---|
+| `extractor_model` (`EXTRACTOR_MODEL`) | `bedrock/us.anthropic.claude-haiku-5-5` | `vertex_ai/claude-haiku-5-5@default` |
+| `judge_model` (`JUDGE_MODEL`) and the stages that fall back to it | `bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0` | `vertex_ai/claude-haiku-4-5@20251001` |
+| `aggregator_model` (`AGGREGATOR_MODEL`) | `bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0` | `vertex_ai/claude-haiku-4-5@20251001` |
+
+What follows from it:
+
+- **A process started without the drop-ins** (a script run by hand, a local run) now calls
+  Vertex AI for these roles and needs `CLAUDE_VERTEX_LOCATION`, `VERTEXAI_PROJECT` and
+  credentials, or its own `*_MODEL`. The offline scripts that read these settings:
+  `api/scripts/replay_settlement_verifier.py`, `api/scripts/label_settlement_candidates.py`,
+  `pipeline/eval_extractor_stability.py`, `pipeline/eval_extractor_adjacent_events.py`,
+  `pipeline/scripts/ab_extractor_prompt.py`, `pipeline/smoke_test_prompt_cache.py`.
+- **Rollback to Bedrock is no longer "delete the drop-in".** Set the model line to the Bedrock
+  id instead (`vertex-claude-judge.conf`, `vertex-claude-batch.conf`). For the live extractor,
+  deleting `vertex-claude-extractor.conf` still works: `extractor-model.conf` names the Bedrock
+  id.
+- **The startup lines** (`event=model_config`) for extractor, judge and aggregator still say
+  `source=env`, now with no `registry_model=` field.
+- **Unchanged:** `gatekeeper_model` (Nova Micro; the batch's drop-in runs Gemini, `/forecast`'s
+  gate runs the default), `jev_gate_ab_model`, `CALIBRATE_EDGES_MODEL`. The judge-keyed stores
+  still key the Vertex id as the Bedrock id (`forecast_api/cache_model_id.py`).
+
 ## 2026-12-09 — Gemini Decision 1 as the live Jev-API provider (retro#1188)
 
 Mark's call on 2026-12-09, after the first live shadow lines. The `gemini-decision` preset is
@@ -3393,8 +3422,8 @@ the new model.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `judge_model` (`JUDGE_MODEL`, API) | Haiku 4.5 | Fallback for the settlement verifier, subject gate, premise verifier, event decomposition, v2 decompose / precursor match and `/llm`. Each stage's own `*_MODEL` still wins. |
-| `aggregator_model` (`AGGREGATOR_MODEL`, `tm`) | Haiku 4.5 | Batch article aggregator (`aggregator.py`), pinned to the ID it used to inherit. |
+| `judge_model` (`JUDGE_MODEL`, API) | Haiku 4.5 (on Vertex AI since retro#1102 step 5) | Fallback for the settlement verifier, subject gate, premise verifier, event decomposition, v2 decompose / precursor match and `/llm`. Each stage's own `*_MODEL` still wins. |
+| `aggregator_model` (`AGGREGATOR_MODEL`, `tm`) | Haiku 4.5 (on Vertex AI since retro#1102 step 5) | Batch article aggregator (`aggregator.py`), pinned to the ID it used to inherit. |
 | `relevance_model` / `query_distill_model` (API) | unset = `GATEKEEPER_MODEL` (Nova Micro) | `/relevance` (news-indexer's judge) and `/forecast`'s search keywords. Any litellm id works, not only `bedrock/*`: `relevance-model-vertex.conf` points `/relevance` at `vertex_ai/gemini-3.5-flash-lite` (retro#1038, live since 2026-10-30). `query-distill-vertex.conf` points the search keywords at the same model (Daatan/platform#69); the batch lane's own `GATEKEEPER_MODEL` moves with `infra/truthmachine.service.d/gatekeeper-vertex-batch.conf`, while `/forecast`'s gatekeeper stays on Nova Micro. On 400 prod pairs Nova Micro passed 148 and Gemini 21, and the extra Nova passes were noise. |
 | `relevance_flex_enabled` / `relevance_flex_timeout_seconds` (API) | off / 25 s | `/relevance` only, `short_form` requests only (the cosine lane keeps the standard tier), and only with a `vertex_ai/` `relevance_model`: sends the call to Vertex AI Flex PayGo (half the per-token price, same model and prompt, ~7–10 s instead of ~1 s) with the two `X-Vertex-AI-LLM-*` request headers. Any failure of the Flex attempt, including its own timeout, falls back to one standard call inside `complete_structured`, before the rate-limit backoff. The billed tier is read off the response (`trafficType`): `event=flex_stats` per worker every 10 min or 500 attempts and once at worker shutdown, with per-window counts (sum the lines for a day's totals; the count-only window never closed under gunicorn's `--max-requests 500`, retro#1098), `event=flex_not_honoured` when the headers were ignored. Not a stage, so not on `event=stage_modes`: the startup line `event=relevance_config` carries the flag and timeout. Turned on by `relevance-flex.conf` (retro#1098). |
 | `relevance_cache_enabled` / `relevance_cache_ttl_seconds` (API) | off / 3600 s | `/relevance` only, `short_form` requests only, and only with a `vertex_ai/` `relevance_model` (otherwise `cache=ignored`). Each worker creates a Vertex AI explicit context cache (`cachedContents`) holding instructor's MD_JSON system message and `tm.gatekeeper.RELEVANCE_SHORT_FORM_CACHED_TEXT` (prompt **v4-sf2**, ~4,277 tokens, above Vertex's 4,096 minimum), recreated 5 min before its TTL runs out (`tm/vertex_cache.py`). The call then sends only `RELEVANCE_SHORT_FORM_SUFFIX` (+ language hint) with `cached_content=`, straight through litellm, since instructor's system message cannot sit beside a cache. Fallbacks: no cache (create failed, 10-min pause) → the ordinary flag-off request; a failed cached call (rejected handle, unparseable reply, timeout) → the ordinary request on the standard tier; 5 failures in a row → 10-min pause. `/relevance` reports `v4-sf2` or `v3-r1`, whichever prompt answered. Logs: `event=relevance_cache_created`/`_create_failed`/`_call_failed`/`_breaker_open`, `event=relevance_cache_stats` per worker every 10 min or 500 calls and once at shutdown, with per-window counts, and `cache=` on `event=relevance_config`. gunicorn recycles each worker every ~500 requests, so each worker's cache is recreated about every half hour (each create ≈ $0.001; the old one is deleted on shutdown). Turned on by `relevance-cache.conf` (retro#1099). |

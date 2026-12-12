@@ -718,6 +718,7 @@ class ApiSettings(BaseSettings):
     # Pinned to Haiku 4.5 while the extractor moved to Haiku 5.5 (retro#921, code default and
     # the extractor-model.conf drop-in), so these stages and the extractor differ on the box.
     # The default is the `judge` role in pipeline/models.yaml (retro#1102); the env still wins.
+    # Since step 5 that role is the Vertex AI id of Haiku 4.5, the one prod runs.
     judge_model: str = Field(default_factory=default_model("judge"))
     # Daatan/platform#69 — rewrites a caller's request-body `model` (/forecast's `model`, /llm's
     # `model`) before anything uses it: the response-cache key, the extractor, the premise

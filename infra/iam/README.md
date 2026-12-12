@@ -105,7 +105,7 @@ aws iam put-role-policy \
 [`infra/oracle-api.service.d/extractor-model.conf`](../oracle-api.service.d/extractor-model.conf)
 — sets `Environment=EXTRACTOR_MODEL=bedrock/us.anthropic.claude-haiku-5-5` (Haiku 4.5 until
 retro#921), scoped to `oracle-api.service`. Since retro#778 (2026-09-08) `tm/config.py`'s
-`extractor_model` default has been the same Haiku ID as the drop-in, so the batch `truthmachine.service`
+`extractor_model` default was the same Haiku ID as the drop-in (until retro#1102 step 5, when the default became the same model on Vertex AI), so the batch `truthmachine.service`
 (no override, no `.env` entry needed) picks it up too — Mark's decision was to converge
 both lanes onto one model/prompt once the cost gap (batch is ~2-3% of live's call
 volume) was measured as immaterial. The drop-in above is now redundant with the shared

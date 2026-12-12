@@ -87,8 +87,8 @@ ec2_run.sh (systemd loop)
 **Models:**
 _Models corrected 2026-12-08 (Daatan/platform#69: the batch lane's drop-ins under `infra/truthmachine.service.d/`); the rest of this snapshot is as of its date._
 - Gatekeeper: `vertex_ai/gemini-3.5-flash-lite` since 2026-12-04 (`gatekeeper-vertex-batch.conf`). The code default, `bedrock/us.amazon.nova-micro-v1:0`, is what `/forecast`'s live gate still runs.
-- Extractor: `vertex_ai/claude-haiku-5-5@default` since 2026-12-03 (`vertex-claude-batch.conf`; code default `bedrock/us.anthropic.claude-haiku-5-5`), adaptive thinking. Haiku 5.5 since retro#921; it was Haiku 4.5 from retro#778 and Nova Lite before that.
-- Article aggregator: `vertex_ai/claude-haiku-4-5@20251001` since 2026-12-03 (`vertex-claude-batch.conf`; code default `bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0`; `aggregator_model`, retro#911)
+- Extractor: `vertex_ai/claude-haiku-5-5@default` since 2026-12-03 (`vertex-claude-batch.conf`; also the code default since retro#1102 step 5), adaptive thinking. Haiku 5.5 since retro#921; it was Haiku 4.5 from retro#778 and Nova Lite before that.
+- Article aggregator: `vertex_ai/claude-haiku-4-5@20251001` since 2026-12-03 (`vertex-claude-batch.conf`; also the code default since retro#1102 step 5; `aggregator_model`, retro#911)
 
 ---
 

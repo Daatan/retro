@@ -30,7 +30,7 @@ extractor's `extractor_max_tokens`), the setting's default comes from the role
 as in step 2.
 The params are passed as written: tm/llm.py drops what the model actually called rejects (the
 model can come from the env or the request, not the role). pipeline/models.yaml's `models:`
-records that rule per model id (step 4a); tm/llm.py reads it there from step 4b, keeping its
+records that rule per model id (step 4a), and tm/llm.py reads it there (step 4b), keeping its
 name lists for ids the registry does not list.
 """
 from __future__ import annotations

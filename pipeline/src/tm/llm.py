@@ -29,6 +29,7 @@ import instructor
 import litellm
 
 from .config import settings
+from .model_registry import normalize_model_id, registry
 
 logger = logging.getLogger(__name__)
 
@@ -70,10 +71,14 @@ def _model_supports_prompt_cache(model: str) -> bool:
 # Opus 4.7 / 4.8 / 5 / 5.5, Haiku 5.5; accepting:
 # Sonnet 4.5 / 4.6, Opus 4.5 / 4.6, Haiku 4.5, Nova. Substring markers so the
 # `us.` / `eu.` / `global.` profile prefixes all match. This list is evidence,
-# not a guess -- extend it only from a probe of the new model. pipeline/models.yaml
-# records the same rule per model id (`temperature: ignore`, retro#1102 step 4) for
-# every role and drop-in model; api/tests/test_model_request_goldens.py fails when
-# the two disagree, so change both together.
+# not a guess -- extend it only from a probe of the new model.
+#
+# Since retro#1102 step 4b these markers decide only for an id pipeline/models.yaml
+# does not list (a caller's /forecast or /llm `model`, REQUEST_MODEL_MAP's keys, an
+# openrouter/ or gemini/ route): the registry's `temperature` rule wins for a listed
+# id (`_temperature_omitted`). Every role and drop-in model is listed, and
+# api/tests/test_model_request_goldens.py fails when the two disagree on any id it
+# knows, so a probe that changes this list changes the entries too.
 _TEMPERATURE_REJECTING_MARKERS = (
     "claude-sonnet-5",
     "claude-opus-4-7",
@@ -84,7 +89,18 @@ _TEMPERATURE_REJECTING_MARKERS = (
 
 
 def _model_rejects_temperature(model: str) -> bool:
+    """The name lists' answer: what decides for an id the registry does not list."""
     return any(marker in model for marker in _TEMPERATURE_REJECTING_MARKERS)
+
+
+def _temperature_omitted(model: str) -> bool:
+    """Whether ``model`` gets no `temperature`: pipeline/models.yaml's rule when it lists the
+    id (retro#1102 step 4b), else the name lists above. Only `ok` sends it: `ignore` omits it, and
+    so would any other rule (CI allows only `ok` and `ignore` for temperature)."""
+    rule = registry().models.get(normalize_model_id(model), {}).get("temperature")
+    if rule is None:
+        return _model_rejects_temperature(model)
+    return rule["rule"] != "ok"
 
 
 # litellm >= 1.108 marks Gemini 3.5+ as not supporting `temperature` in its own model
@@ -108,7 +124,7 @@ def _set_temperature(kwargs: dict, model: str, temperature: float | None) -> Non
     """Put ``temperature`` on ``kwargs`` unless it is None or ``model`` rejects it."""
     if temperature is None:
         return
-    if _model_rejects_temperature(model):
+    if _temperature_omitted(model):
         logger.debug("event=temperature_omitted_unsupported_model model=%s", model)
         return
     kwargs["temperature"] = temperature
@@ -471,9 +487,10 @@ async def complete_structured(
     a future caller needs otherwise. Pass ``None`` to omit the parameter from the
     request entirely — the newest Anthropic models on Bedrock reject it outright
     (``BedrockException: `temperature` is deprecated for this model``), which
-    fails 100% of calls to them. Models known to reject it
-    (:data:`_TEMPERATURE_REJECTING_MARKERS`) get it omitted automatically whatever
-    the caller passes; ``None`` is for a model not on that list.
+    fails 100% of calls to them. Models known to reject it (``temperature: ignore`` in
+    pipeline/models.yaml, or :data:`_TEMPERATURE_REJECTING_MARKERS` for an id it does
+    not list) get it omitted automatically whatever the caller passes; ``None`` is for
+    a model on neither.
 
     ``cached_prefix``, when given and ``settings.enable_prompt_cache`` is on, is sent
     as its own Bedrock/Anthropic cache-marked content block ahead of ``prompt`` — for

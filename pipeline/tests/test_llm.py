@@ -569,6 +569,84 @@ class TestTemperatureRejectingModels:
         assert "allowed_openai_params" not in captured
 
 
+class TestTemperatureFromTheRegistry:
+    """retro#1102 step 4b: pipeline/models.yaml's `temperature` rule decides for an id it lists
+    (normalised: route and profile prefix removed); the name lists decide only for an id it does
+    not list. The real entries agree with the name lists (api/tests/test_model_request_goldens.py),
+    so these tests flip an entry to tell the two apart."""
+
+    VERTEX_HAIKU_5_5 = "vertex_ai/claude-haiku-5-5@default"
+    VERTEX_HAIKU_4_5 = "vertex_ai/claude-haiku-4-5@20251001"
+
+    @staticmethod
+    def _with_rule(monkeypatch, key: str, rule: str) -> None:
+        import dataclasses
+        reg = llm.registry()
+        assert key in reg.models, f"{key} is no longer listed: pick another entry"
+        models = {**reg.models, key: {**reg.models[key],
+                                      "temperature": {"rule": rule, "note": "test"}}}
+        monkeypatch.setattr(llm, "registry", lambda: dataclasses.replace(reg, models=models))
+
+    @staticmethod
+    async def _text_kwargs(monkeypatch, model: str) -> dict:
+        captured: dict = {}
+        async def fake_acompletion(**kwargs):
+            captured.update(kwargs)
+            msg = SimpleNamespace(content="ok")
+            return SimpleNamespace(choices=[SimpleNamespace(message=msg)], usage=None)
+        monkeypatch.setattr(llm.litellm, "acompletion", fake_acompletion)
+        await llm.complete_text_once(model, "p", max_tokens=5, temperature=0)
+        return captured
+
+    @staticmethod
+    async def _structured_kwargs(monkeypatch, model: str) -> dict:
+        captured: dict = {}
+        async def fake_create(**kwargs):
+            captured.update(kwargs)
+            return ("OUT", SimpleNamespace(usage=None))
+        monkeypatch.setattr(llm.client.chat.completions, "create_with_completion", fake_create)
+        await llm.complete_structured(model, dict, "P", max_tokens=10, timeout=5)
+        return captured
+
+    async def test_the_real_entries_decide_the_live_models(self, monkeypatch):
+        assert "temperature" not in await self._text_kwargs(monkeypatch, self.VERTEX_HAIKU_5_5)
+        assert (await self._text_kwargs(monkeypatch, self.VERTEX_HAIKU_4_5))["temperature"] == 0
+        assert "temperature" not in await self._structured_kwargs(monkeypatch, self.VERTEX_HAIKU_5_5)
+
+    async def test_an_ok_entry_sends_it_where_the_name_lists_would_not(self, monkeypatch):
+        assert llm._model_rejects_temperature(self.VERTEX_HAIKU_5_5)
+        self._with_rule(monkeypatch, "claude-haiku-5-5@default", "ok")
+        assert (await self._text_kwargs(monkeypatch, self.VERTEX_HAIKU_5_5))["temperature"] == 0
+        assert (await self._structured_kwargs(monkeypatch, self.VERTEX_HAIKU_5_5))["temperature"] == 0
+
+    async def test_an_ignore_entry_omits_it_where_the_name_lists_would_send_it(self, monkeypatch):
+        assert not llm._model_rejects_temperature(self.VERTEX_HAIKU_4_5)
+        self._with_rule(monkeypatch, "claude-haiku-4-5@20251001", "ignore")
+        assert "temperature" not in await self._text_kwargs(monkeypatch, self.VERTEX_HAIKU_4_5)
+        assert "temperature" not in await self._structured_kwargs(monkeypatch, self.VERTEX_HAIKU_4_5)
+
+    @pytest.mark.parametrize("model", ["bedrock/us.anthropic.claude-haiku-5-5",
+                                       "bedrock/eu.anthropic.claude-haiku-5-5",
+                                       "bedrock/global.anthropic.claude-haiku-5-5"])
+    async def test_one_entry_covers_every_route_and_profile(self, monkeypatch, model):
+        self._with_rule(monkeypatch, "anthropic.claude-haiku-5-5", "ok")
+        assert (await self._text_kwargs(monkeypatch, model))["temperature"] == 0
+
+    @pytest.mark.parametrize("model, omitted", [
+        ("openrouter/anthropic/claude-haiku-5-5", True),
+        ("openrouter/anthropic/claude-haiku-4-5", False),
+        ("bedrock/us.anthropic.claude-opus-4-8", True),
+        ("bedrock/us.anthropic.claude-sonnet-4-6", False),
+    ])
+    async def test_an_unlisted_id_goes_by_the_name_lists(self, monkeypatch, model, omitted):
+        from tm.model_registry import normalize_model_id
+        assert normalize_model_id(model) not in llm.registry().models
+        # Flipping every listed entry must not move an unlisted id.
+        for key in llm.registry().models:
+            self._with_rule(monkeypatch, key, "ok" if omitted else "ignore")
+        assert ("temperature" not in await self._text_kwargs(monkeypatch, model)) is omitted
+
+
 class TestGeminiTemperatureAllowed:
     """retro#1090: litellm >= 1.108 rejects `temperature` for Gemini 3.5+ client-side
     (UnsupportedParamsError), which made every /relevance call 502. Vertex accepts it, so

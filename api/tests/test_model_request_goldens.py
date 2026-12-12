@@ -1040,10 +1040,11 @@ async def test_llm_quirk_matrix(rec, model):
 # ── model quirks in the registry (retro#1102 step 4) ─────────────────────────
 
 # The one quirk pipeline/models.yaml holds: `temperature`, `ok` or `ignore`, per normalised id.
-# tm/llm.py's name lists stay for ids the registry does not list (a caller's /forecast or /llm
-# `model`, REQUEST_MODEL_MAP's keys, an openrouter/ or gemini/ route), so the two must agree on
-# every id, or one model is treated two ways depending on how it is named. These checks stay
-# after step 4b, when tm/llm.py reads the entries first.
+# tm/llm.py decides by the entry when the called id has one (step 4b), and by its name lists for
+# an id the registry does not list (a caller's /forecast or /llm `model`, REQUEST_MODEL_MAP's
+# keys, an openrouter/ or gemini/ route), so the two must agree on every id, or one model is
+# treated two ways depending on how it is named. Flipping an entry also changes what the goldens
+# above send for that model, so they fail with it.
 _TEMPERATURE_RULES = {"ok", "ignore"}
 
 
@@ -1127,17 +1128,22 @@ def test_temperature_rules_are_ok_or_ignore():
 
 
 def test_the_registry_and_llm_agree_on_temperature():
-    """A listed id `ignore`s temperature exactly where tm/llm.py's name lists drop it. Checked on
-    every entry and on every id a role, a drop-in or any golden (quirks/ included) names; an id
-    with no entry is left to the name lists."""
+    """A listed id `ignore`s temperature exactly where tm/llm.py's name lists drop it, and
+    tm/llm.py's one decision point (`_set_temperature`) sends it exactly where the entry says,
+    else where the name lists say. Checked on every entry and on every id a role, a drop-in or
+    any golden (quirks/ included) names."""
     reg = mr.registry()
     ids = _role_and_live_model_ids() | _golden_model_ids("quirks") | set(reg.models)
     wrong = {}
     for model in sorted(ids):
         rule = reg.models.get(mr.normalize_model_id(model), {}).get("temperature")
-        if rule is not None and (rule["rule"] == "ignore") != llm._model_rejects_temperature(model):
-            wrong[model] = (rule["rule"], "llm.py omits it" if llm._model_rejects_temperature(model)
-                            else "llm.py sends it")
+        by_name = "omits" if llm._model_rejects_temperature(model) else "sends"
+        kwargs: dict = {}
+        llm._set_temperature(kwargs, model, 0)
+        sent = "sends" if "temperature" in kwargs else "omits"
+        wanted = by_name if rule is None else ("omits" if rule["rule"] == "ignore" else "sends")
+        if sent != wanted or wanted != by_name:
+            wrong[model] = {"entry": rule and rule["rule"], "name lists": by_name, "llm.py": sent}
     assert wrong == {}, f"models.yaml vs tm/llm.py: {wrong}"
 
 

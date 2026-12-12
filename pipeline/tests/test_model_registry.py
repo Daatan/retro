@@ -16,14 +16,16 @@ from tm import model_roles
 from tm.config import Settings
 
 
-# The ids the code defaults held before the registry. Step 2 of retro#1102 moved them into
-# models.yaml unchanged; step 5 flips the registry to the live (drop-in) values and changes this
-# table on purpose, with the goldens.
-PRE_REGISTRY_DEFAULTS = {
+# The id of every role with a setting. Step 2 of retro#1102 moved the code defaults into
+# models.yaml unchanged; step 5 wrote the live (drop-in) values over extractor, aggregator and
+# judge. The other three have no single live value that differs: the gatekeeper is split (the
+# batch's drop-in runs Gemini, /forecast's gate runs this id), and no drop-in sets jev_gate_ab or
+# calibrate_edges. A change here is a model change: make it on purpose, with the goldens.
+REGISTRY_MODELS = {
     "gatekeeper": "bedrock/us.amazon.nova-micro-v1:0",
-    "extractor": "bedrock/us.anthropic.claude-haiku-5-5",
-    "aggregator": "bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0",
-    "judge": "bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0",
+    "extractor": "vertex_ai/claude-haiku-5-5@default",
+    "aggregator": "vertex_ai/claude-haiku-4-5@20251001",
+    "judge": "vertex_ai/claude-haiku-4-5@20251001",
     "jev_gate_ab": "bedrock/us.amazon.nova-micro-v1:0",
     "calibrate_edges": "bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0",
 }
@@ -77,10 +79,9 @@ def test_the_file_is_the_one_in_pipeline():
     assert (path.parent.name, path.name) == ("pipeline", "models.yaml")
 
 
-def test_the_registry_holds_the_pre_registry_defaults():
-    """Step 2 is a move: every role with a setting has the literal its setting held before."""
+def test_the_registry_holds_the_pinned_models():
     reg = mr.registry()
-    assert {name: reg.role(name).model for name in PRE_REGISTRY_DEFAULTS} == PRE_REGISTRY_DEFAULTS
+    assert {name: reg.role(name).model for name in REGISTRY_MODELS} == REGISTRY_MODELS
 
 
 def test_a_stage_role_has_its_parents_model():

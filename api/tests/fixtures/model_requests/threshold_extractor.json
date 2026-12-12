@@ -21,7 +21,7 @@
           "role": "user"
         }
       ],
-      "model": "bedrock/us.anthropic.claude-haiku-5-5",
+      "model": "vertex_ai/claude-haiku-5-5@default",
       "path": "structured",
       "response_model": "ExtractionOutput",
       "timeout": 180

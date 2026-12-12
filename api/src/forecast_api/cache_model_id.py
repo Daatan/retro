@@ -21,7 +21,9 @@ a new model must re-decide.
 from __future__ import annotations
 
 CACHE_MODEL_ALIASES: dict[str, str] = {
-    # Claude Haiku 4.5: infra/oracle-api.service.d/vertex-claude-judge.conf -> the judge_model default.
+    # Claude Haiku 4.5: the judge role's id (pipeline/models.yaml, and
+    # infra/oracle-api.service.d/vertex-claude-judge.conf) -> the Bedrock id that was the
+    # judge_model default until retro#1102 step 5, under which the entries are stored.
     "vertex_ai/claude-haiku-4-5@20251001": "bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0",
 }
 

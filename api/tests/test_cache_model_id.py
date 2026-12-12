@@ -59,7 +59,9 @@ def test_alias_targets_are_final():
 
 def test_alias_matches_the_judge_dropin_and_the_judge_default(tmp_path, monkeypatch):
     """If either id drifts (a new Vertex version in the drop-in, a new judge_model default), the
-    alias silently stops matching and the switch re-rolls every verdict. Fail here instead."""
+    alias silently stops matching and every verdict is re-rolled. Fail here instead. Since
+    retro#1102 step 5 the default is the Vertex id too, and still keys as the Bedrock id the
+    entries were stored under."""
     d = tmp_path / "oracle-api.service.d"
     d.mkdir()
     shutil.copy(JUDGE_DROPIN, d / JUDGE_DROPIN.name)
@@ -67,7 +69,9 @@ def test_alias_matches_the_judge_dropin_and_the_judge_default(tmp_path, monkeypa
     assert unreadable == []
     assert env["JUDGE_MODEL"][0] == VERTEX_HAIKU_45
     monkeypatch.delenv("JUDGE_MODEL", raising=False)
-    assert ApiSettings(_env_file=None).judge_model == BEDROCK_HAIKU_45
+    default = ApiSettings(_env_file=None).judge_model
+    assert default == VERTEX_HAIKU_45
+    assert cache_model_id(default) == BEDROCK_HAIKU_45
     assert cache_model_id(VERTEX_HAIKU_45) == BEDROCK_HAIKU_45
 
 

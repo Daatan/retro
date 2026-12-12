@@ -89,7 +89,7 @@ grep 'event=effective_config ' /home/ubuntu/truthmachine/oracle_log.txt | tail -
 
 | Drop-in | Sets | Issue |
 |---|---|---|
-| `extractor-model.conf` | `EXTRACTOR_MODEL` = Haiku 5.5. An explicit pin, equal to the shared default. Haiku 4.5 until retro#921; the rollback line is in the file. | retro#921 |
+| `extractor-model.conf` | `EXTRACTOR_MODEL` = Haiku 5.5 on Bedrock. An explicit pin; the shared default is the same model on Vertex AI since retro#1102 step 5, and `vertex-claude-extractor.conf` overrides this file. Haiku 4.5 until retro#921; the rollback line is in the file. | retro#921 |
 | `precursor-match-enabled.conf` | `PRECURSOR_MATCH_ENABLED=true` | retro#608 |
 | `retry-relaxed-search-enabled.conf` | `RETRY_RELAXED_SEARCH_ENABLED=true` | retro#621 |
 | `jev-shadow-enabled.conf` | `JEV_SHADOW_ENABLED=true`. **Parked, not live:** off on the box since 2026-11-23 10:35 UTC (Mark's call 2026-11-19, cost). The file sits in `/etc/systemd/system/oracle-api.service.d.parked/` as `jev-shadow-enabled.conf.off-20261119`; `stage_modes` reads `jev_shadow=off`. Only pass 2 stopped: the skip-gate's pass 1 and the `evidence_class` corrector keep running. To re-enable, move the file back, daemon-reload, restart. Rows already logged stay (retro#942). | retro#840, retro#849 |
@@ -155,8 +155,12 @@ Apply them one at a time, each only after the previous one has run cleanly:
    only after that alias is deployed. A cache hit shows as `cached=` on the
    `event=settlement_verifier` line.
 
-Rollback of any step is deleting that drop-in, `daemon-reload` and a restart of its service
-(step 3: `truthmachine`, between two cycles). No step edits `.env`.
+Rollback of the extractor step is deleting that drop-in, `daemon-reload` and a restart of
+`oracle-api`: `extractor-model.conf` names the Bedrock id. For the judge and the batch steps,
+set the model line in the drop-in to the Bedrock id instead (the lines are in each file's
+rollback note), then `daemon-reload` and a restart (`truthmachine`: between two cycles). Since
+retro#1102 step 5 the defaults are the Vertex ids, so deleting those two files no longer
+returns to Bedrock. No step edits `.env`.
 
 ### The Nova stages (Daatan/platform#69, 2026-12-04)
 

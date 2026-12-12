@@ -36,8 +36,9 @@
 #   value that already had a setting (the stage timeouts, extractor_max_tokens) takes its
 #   default from here and its env var still wins.
 # - Model quirks (step 4): `models:` below holds the temperature rule of every role's model and
-#   every model a committed drop-in sets. tm/llm.py still decides by its own name lists, applied
-#   to the model actually called, until step 4b has it read these entries first.
+#   every model a committed drop-in sets. tm/llm.py applies it to the model actually called
+#   (from the env or the request, not only a role's), and falls back to its own name lists for
+#   an id with no entry (step 4b).
 #
 # Every id carries its litellm route (bedrock/, vertex_ai/, gemini/, openrouter/): litellm
 # routes on it, so retro has one provider.
@@ -51,14 +52,16 @@
 #   rename: <to>   sent as another neutral param;
 #   hook: <name>   a named function in the loader, for what no rule can express.
 #
-# Only `temperature` so far (retro#1102 step 4). Bedrock rejects it on the newest Anthropic models
-# and tm/llm.py omits it there: `ignore`, as daatan's registry.ts does for Grok, not `reject`,
+# Only `temperature` so far (retro#1102 step 4). Bedrock rejects it on the newest Anthropic models,
+# and tm/llm.py omits it where the entry says so (step 4b): `ignore`, as daatan's registry.ts
+# does for Grok, not `reject`,
 # which would stop the service from starting when a role that sends a temperature is pointed at
 # one of them. Every role's model and every model a committed drop-in sets has an entry, `ok` or
 # `ignore`, and `ignore` falls exactly where tm/llm.py's _TEMPERATURE_REJECTING_MARKERS match
-# (api/tests/test_model_request_goldens.py checks all three). An id with no entry goes by those
-# name lists: a caller's per-request id, or an `openrouter/` or `gemini/` route, which
-# normalisation keeps. Thinking, Flex, the prompt cache and Gemini's litellm allow stay in
+# (api/tests/test_model_request_goldens.py checks all three), so an unlisted name of a listed
+# model is treated the same. An id with no entry goes by those name lists: a caller's
+# per-request id, or an `openrouter/` or `gemini/` route, which normalisation keeps. tm/llm.py
+# does not see a role's `force`; no role sets one. Thinking, Flex, the prompt cache and Gemini's litellm allow stay in
 # tm/llm.py: the schema has no field for them.
 models:
   # Haiku 5.5: the extractor (both lanes).

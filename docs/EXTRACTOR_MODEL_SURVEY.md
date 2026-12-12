@@ -452,9 +452,10 @@ served another model's cached answer.
   Vertex Gemini caches implicitly, ~65% of input in the re-test). `PROMPT_CACHE_TTL` reaches
   Claude 4.5+ only.
 - `temperature=0` is sent by default. `tm/llm.py` omits it automatically for the newest
-  Anthropic models, which reject it (`_TEMPERATURE_REJECTING_MARKERS`: Sonnet 5.x, Opus
-  4.7+/5.x, Haiku 5.x), so callers need not pass `None`; `None` remains only for a rejecting
-  model not yet on that list. For Gemini it passes `allowed_openai_params=["temperature"]`,
+  Anthropic models, which reject it: by the model's `temperature: ignore` entry in
+  `pipeline/models.yaml` (retro#1102 step 4b), or for an id it does not list by
+  `_TEMPERATURE_REJECTING_MARKERS` (Sonnet 5.x, Opus 4.7+/5.x, Haiku 5.x). So callers need not
+  pass `None`; `None` remains only for a rejecting model on neither. For Gemini it passes `allowed_openai_params=["temperature"]`,
   because litellm ≥1.108 rejects temperature for Gemini 3.5+ client-side (retro#1090).
 - Billing tier: `complete_structured(flex=True)` sends Vertex Flex PayGo headers on `vertex_ai/`
   models only. Any other model ignores the flag (logged once per model,

@@ -3470,8 +3470,9 @@ made Nova Lite worse (retro#683 v9b/v9c).
 | `extractor_thinking` (`EXTRACTOR_THINKING`) | `true` | Adaptive thinking on extractor calls. Without it, 5.5 inverted the sign on negated questions: 31% correct on the twin-consistency check, vs 100% with thinking and 76% for 4.5. Costs about 2x completion tokens and +5 s per call, against a ~9x lower list price. No effect on other models. |
 | `extractor_max_tokens` (`EXTRACTOR_MAX_TOKENS`) | `8000` | Output cap. Thinking spends part of it (~2.7k completion tokens per article). Turning thinking off would let it go back near 2200. The default is the `extractor` role's `max_tokens` in `pipeline/models.yaml` (retro#1102); the env still wins. |
 
-`tm.llm` omits `temperature` for models that reject it (retro#916/#922; the same rule per model
-id is in `pipeline/models.yaml` `models:` since retro#1102 step 4). For other callers on a
+`tm.llm` omits `temperature` for models that reject it (retro#916/#922). Since retro#1102 step
+4b it reads the rule per model id from `pipeline/models.yaml` `models:` (`temperature: ignore`),
+and uses its own name lists only for an id with no entry. For other callers on a
 Haiku 5.x model it sends `thinking: disabled`, so a small `max_tokens` is not eaten by a
 thinking block. Rollback to 4.5 is one line in `extractor-model.conf` (see its header) plus the
 config default; thinking is ignored for 4.5. The CloudWatch extractor alarms

@@ -912,6 +912,11 @@ class _OmitToday(enum.Enum):
 OMIT_TODAY = _OmitToday.TOKEN
 
 
+def _round_or_none(value: Optional[float], digits: int = 2) -> Optional[float]:
+    """`round` that passes `None` through — for optional reporting-only fields."""
+    return None if value is None else round(value, digits)
+
+
 def build_pool_kwargs(
     rows: Sequence[Any],
     *,
@@ -3357,6 +3362,7 @@ async def _run_forecast_inner(
         evidence_mass=round(agg.evidence_mass, 4),
         n_eff=round(agg.n_eff, 4),
         age_adjusted_mass=round(agg.age_adjusted_mass, 4),
+        mean_evidence_age_days=_round_or_none(agg.mean_evidence_age_days),
         provenance=build_provenance(
             method="live",
             chain=provider_chain,
@@ -3711,6 +3717,7 @@ async def run_pool_aggregate(req: PoolAggregateRequest) -> PoolAggregateResponse
             evidence_mass=round(agg.evidence_mass, 4),
             n_eff=round(agg.n_eff, 4),
             age_adjusted_mass=round(agg.age_adjusted_mass, 4),
+            mean_evidence_age_days=_round_or_none(agg.mean_evidence_age_days),
             provenance=build_provenance(method="pool"),
         )
 
@@ -3728,6 +3735,7 @@ async def run_pool_aggregate(req: PoolAggregateRequest) -> PoolAggregateResponse
         evidence_mass=round(agg.evidence_mass, 4),
         n_eff=round(agg.n_eff, 4),
         age_adjusted_mass=round(agg.age_adjusted_mass, 4),
+        mean_evidence_age_days=_round_or_none(agg.mean_evidence_age_days),
         provenance=build_provenance(method="pool"),
     )
 

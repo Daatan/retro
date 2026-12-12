@@ -493,7 +493,10 @@ async def forecast(
 
 
 @app.post("/pool/aggregate", response_model=PoolAggregateResponse, tags=["Forecast"])
-@limiter.limit("60/minute")
+# Compute-only (no search, no model call), so the limit guards against a runaway caller
+# and nothing else. daatan's daily requote recomputes every open-ended forecast's pool
+# in one pass (Daatan/daatan#2525), on top of the live article pushes.
+@limiter.limit("300/minute")
 async def pool_aggregate(
     request: Request,  # required by slowapi
     body: PoolAggregateRequest,

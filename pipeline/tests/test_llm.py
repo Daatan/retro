@@ -544,6 +544,26 @@ class TestTemperatureRejectingModels:
         assert "thinking" not in captured
         assert "temperature" not in captured
 
+    async def test_reasoning_effort_reaches_gemini_only(self, monkeypatch):
+        """retro#1180: the extractor's thinking level goes to a Gemini id, never to Claude, and
+        an empty value sends nothing (the model default)."""
+        captured = {}
+        async def fake_create(**kwargs):
+            captured.update(kwargs)
+            return ("OUT", SimpleNamespace(usage=None))
+        monkeypatch.setattr(llm.client.chat.completions, "create_with_completion", fake_create)
+        await llm.complete_structured("vertex_ai/gemini-3.8-flash", dict, "P",
+                                      max_tokens=10, timeout=5, reasoning_effort="low")
+        assert captured["reasoning_effort"] == "low"
+        assert "reasoning_effort" in captured["allowed_openai_params"]
+        for model, effort in (("vertex_ai/claude-haiku-5-5@default", "low"),
+                              ("vertex_ai/gemini-3.8-flash", None),
+                              ("vertex_ai/gemini-3.8-flash", "")):
+            captured.clear()
+            await llm.complete_structured(model, dict, "P", max_tokens=10, timeout=5,
+                                          thinking=True, reasoning_effort=effort)
+            assert "reasoning_effort" not in captured, (model, effort)
+
     async def test_text_call_omits_temperature_for_rejecting_model(self, monkeypatch):
         captured = {}
         async def fake_acompletion(**kwargs):
@@ -899,10 +919,11 @@ class TestCallerDelegation:
         from tm.models import ExtractionOutput
 
         captured = {}
-        async def fake(model, response_model, prompt, *, max_tokens, timeout, cached_prefix=None, thinking=False):
+        async def fake(model, response_model, prompt, *, max_tokens, timeout, cached_prefix=None, thinking=False,
+                       reasoning_effort=None):
             captured.update(model=model, response_model=response_model,
                             max_tokens=max_tokens, timeout=timeout, cached_prefix=cached_prefix,
-                            thinking=thinking)
+                            thinking=thinking, reasoning_effort=reasoning_effort)
             return ("OUT", {})
         monkeypatch.setattr(extractor, "complete_structured", fake)
 
@@ -914,6 +935,8 @@ class TestCallerDelegation:
         assert captured["thinking"] is True
         assert captured["timeout"] == 180
         assert captured["cached_prefix"] == extractor.PROMPT_PREFIX
+        # retro#1180: Gemini's thinking level; complete_structured drops it for non-Gemini ids
+        assert captured["reasoning_effort"] == extractor.settings.extractor_reasoning_effort == "low"
 
     async def test_extractor_sends_the_setting_not_the_roles_cap(self, monkeypatch):
         """retro#1102 step 3b: models.yaml only gives extractor_max_tokens its default; a set

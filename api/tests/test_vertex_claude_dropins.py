@@ -144,6 +144,21 @@ def test_installed_beside_every_committed_dropin_the_vertex_values_win(tmp_path)
         assert with_all[key][0] == without[key][0]
 
 
+def test_the_smoke_script_applies_the_gce_unset(tmp_path):
+    """retro#1180: the drop-in headers run the smoke with zz-gce-adc.conf last, so the GCE VM's
+    smoke uses the VM's service account, as the service does, not the WIF path."""
+    path = Path(__file__).resolve().parents[1] / "scripts" / "smoke_claude_vertex.py"
+    spec = importlib.util.spec_from_file_location("smoke_claude_vertex", path)
+    assert spec is not None and spec.loader is not None
+    smoke = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(smoke)
+    gce = Path(__file__).resolve().parents[2] / "infra" / "gce" / "oracle-api.service.d" / "zz-gce-adc.conf"
+    assert smoke.load_dropin(gce) == {"GOOGLE_APPLICATION_CREDENTIALS": None}
+    mixed = tmp_path / "mixed.conf"
+    mixed.write_text("[Service]\nUnsetEnvironment=A\nEnvironment=A=1 B=2\n", encoding="utf-8")
+    assert smoke.load_dropin(mixed) == {"A": None, "B": "2"}
+
+
 def test_the_smoke_script_reads_each_file_as_systemd_does(tmp_path):
     """scripts/smoke_claude_vertex.py has its own one-file parser (it runs before any settings
     import); it must agree with parse_dropins, or the smoke test checks a different config."""

@@ -2,7 +2,8 @@
   "off_repo_default": [
     {
       "allowed_openai_params": [
-        "temperature"
+        "temperature",
+        "reasoning_effort"
       ],
       "aws_region_name": "us-east-1",
       "instructor_mode": "markdown_json_mode",
@@ -16,6 +17,7 @@
       ],
       "model": "vertex_ai/gemini-3.8-flash",
       "path": "structured",
+      "reasoning_effort": "low",
       "response_model": "ExtractionOutput",
       "temperature": 0.0,
       "timeout": 180

@@ -2991,35 +2991,13 @@ async def _run_forecast_inner(
         # the first place; a URL-path date good enough to anchor the extractor's
         # calendar arithmetic is good enough to decay against and to store.
         article_date = _resolve_article_date(result)
-        rweight = recency_weight(
-            article_date,
-            ref_date,
-            settings.recency_half_life_days,
-            floor=settings.recency_floor,
+        row_weight = pool_row_weight(
+            credibility=credibility, evidence_weight=avg_evidence_weight,
+            published_date=article_date, relevance=relevance, ref_date=ref_date,
         )
-        # Layer C: down-weight off-topic articles by the gatekeeper's relevance, so a
-        # confident-but-tangential article (relevance ~0.5 → 0.25× pull) can't drag the
-        # pooled mean. Read off RELEVANCE_BAND_WEIGHTS rather than squared inline: the
-        # score is four band labels, not a gradient, so squaring it was arithmetic on a
-        # categorical value (retro#394). The table is initialised to the squares, so this
-        # is a no-op — it only moves the numbers somewhere they can be chosen.
-        weight = credibility * avg_evidence_weight * rweight * relevance_weight(relevance)
-        # The same product with recency UN-floored (retro#397, system-model §6.1).
-        # recency_floor exists so an old row's voting influence never reaches
-        # exactly zero; reusing it to decide whether we still know anything is
-        # what stops an aging pool from ever fading out. Voting reads `weight`,
-        # the abstention/CI valves read this.
-        valve_weight = (
-            credibility * avg_evidence_weight
-            * recency_weight(article_date, ref_date, settings.recency_half_life_days, floor=0.0)
-            * relevance_weight(relevance)
-        )
-        # Reporting-only twin of `weight` with recency's contribution forced to
-        # neutral (retro#458 Phase 2) — same product as `weight` but with
-        # `rweight` replaced by 1.0, i.e. "what would this row weigh if it had
-        # not aged". Feeds PoolAggregateResult.age_adjusted_mass; nothing in
-        # the pooling math reads it.
-        age_adjusted_weight = credibility * avg_evidence_weight * relevance_weight(relevance)
+        weight = row_weight.weight
+        valve_weight = row_weight.valve_weight
+        age_adjusted_weight = row_weight.age_adjusted_weight
 
         all_stances.append(avg_stance)
         all_weights.append(weight)
@@ -3038,7 +3016,7 @@ async def _run_forecast_inner(
             credibility_weight=round(credibility, 3),
             claims=reduction.claims,
             published_date=article_date,
-            recency_weight=round(rweight, 3),
+            recency_weight=round(row_weight.recency, 3),
             relevance_score=round(relevance, 3),
             settled=reduction.settled or None,
             quantitative_estimate=reduction.quantitative_estimate,
@@ -3510,10 +3488,59 @@ class PoolRowArrays(NamedTuple):
     source_ids: list[Optional[str]]
 
 
+class PoolRowWeight(NamedTuple):
+    weight: float
+    valve_weight: float
+    age_adjusted_weight: float
+    recency: float
+
+
+def pool_row_weight(
+    *,
+    credibility: float,
+    evidence_weight: float,
+    published_date: Optional[str],
+    relevance: float,
+    ref_date: str,
+) -> PoolRowWeight:
+    """What one row weighs in the pool. The one copy of the product: live `/forecast` and
+    the recompute path (`pool_row_arrays`) both call it (retro#1219), so the two cannot
+    disagree about a row they have both weighted.
+
+    Three numbers from the same four factors:
+
+    - `weight`, the voting weight: credibility x evidence weight x recency x relevance band.
+      Recency is floored (`recency_floor`) so an old row's vote never reaches exactly zero.
+      Relevance is read off `RELEVANCE_BAND_WEIGHTS`, not squared inline: the score is four
+      band labels, not a gradient (retro#394).
+    - `valve_weight`, the same product with recency un-floored (retro#397, system-model
+      section 6.1). The abstention and CI valves read this one: reusing the floor to decide
+      whether we still know anything is what would stop an aging pool from ever fading out.
+    - `age_adjusted_weight`, the product without recency, "what this row would weigh had it
+      not aged" (retro#458 Phase 2). Reporting only; no pooling step reads it.
+
+    `recency` is the floored recency factor on its own, for the per-source report.
+
+    The order of multiplication is part of the contract: float products are not associative,
+    and stored estimates were computed in this order.
+    """
+    rweight = recency_weight(
+        published_date, ref_date, settings.recency_half_life_days, floor=settings.recency_floor,
+    )
+    weight = credibility * evidence_weight * rweight * relevance_weight(relevance)
+    valve_weight = (
+        credibility * evidence_weight
+        * recency_weight(published_date, ref_date, settings.recency_half_life_days, floor=0.0)
+        * relevance_weight(relevance)
+    )
+    age_adjusted_weight = credibility * evidence_weight * relevance_weight(relevance)
+    return PoolRowWeight(weight, valve_weight, age_adjusted_weight, rweight)
+
+
 def pool_row_arrays(rows: Sequence[Any], ref_date: str) -> PoolRowArrays:
     """Turn stored pool rows into the arrays `aggregate_pool` reads, with recency measured
-    against `ref_date`. The one copy of the recompute path's weight formula: used by
-    `run_pool_aggregate`, the outlier scan and the pool what-if replay (retro#1218)."""
+    against `ref_date`. Used by `run_pool_aggregate`, the outlier scan and the pool what-if
+    replay (retro#1218); the weight itself is `pool_row_weight`."""
     stances: list[float] = []
     weights: list[float] = []
     valve_weights: list[float] = []
@@ -3524,10 +3551,6 @@ def pool_row_arrays(rows: Sequence[Any], ref_date: str) -> PoolRowArrays:
     published_dates: list[Optional[str]] = []
     source_ids: list[Optional[str]] = []
     for s in rows:
-        rweight = recency_weight(
-            s.published_date, ref_date,
-            settings.recency_half_life_days, floor=settings.recency_floor,
-        )
         # A row with no stored evidence_weight (legacy, pre-S2-cutover) falls back
         # to its certainty under the same R3 cap the live path applies to an
         # unclassified claim — the two are the same missing-data shape, and an
@@ -3537,19 +3560,13 @@ def pool_row_arrays(rows: Sequence[Any], ref_date: str) -> PoolRowArrays:
             s.evidence_weight if s.evidence_weight is not None
             else min(s.certainty, settings.evidence_class_weight_unclassified_cap)
         )
-        # Same band-weight table as the /forecast path above (retro#394) — the two must not
-        # disagree about what a relevance score is worth, or a pool recompute would silently
-        # re-weight the very rows the live path already weighted.
-        weight = s.credibility_weight * evidence_weight * rweight * relevance_weight(s.relevance_score)
-        # Un-floored twin of the same product — see the /forecast path (retro#397).
-        valve_weight = (
-            s.credibility_weight * evidence_weight
-            * recency_weight(s.published_date, ref_date, settings.recency_half_life_days, floor=0.0)
-            * relevance_weight(s.relevance_score)
+        row_weight = pool_row_weight(
+            credibility=s.credibility_weight, evidence_weight=evidence_weight,
+            published_date=s.published_date, relevance=s.relevance_score, ref_date=ref_date,
         )
-        # Reporting-only twin with recency forced to neutral — see the
-        # /forecast path above (retro#458 Phase 2).
-        age_adjusted_weight = s.credibility_weight * evidence_weight * relevance_weight(s.relevance_score)
+        weight = row_weight.weight
+        valve_weight = row_weight.valve_weight
+        age_adjusted_weight = row_weight.age_adjusted_weight
         stances.append(s.stance)
         weights.append(weight)
         valve_weights.append(valve_weight)

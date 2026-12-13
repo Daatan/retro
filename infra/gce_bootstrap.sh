@@ -46,8 +46,12 @@ AS_UBUNTU=(sudo -u ubuntu HOME=/home/ubuntu)
 # it back here.
 #   jev-alt-enabled.conf (retro#1188): ran on the VM from 2026-12-09 07:49 UTC until the switch to
 #   gemini-decision, whose shadow it was; parked since, as its default alternative is now live.
+#   gatekeeper-shadow-vertex.conf (Daatan/platform#69): ran from 2026-12-04 10:21 UTC until
+#   2026-12-13 19:12 UTC, when /forecast's live gate moved to the model it shadowed
+#   (gatekeeper-vertex-forecast.conf). Installed again it would compare the live model with itself
+#   and store third-party article text for nothing.
 # Keep this list equal to the live VM's not-installed set.
-PARKED=(jev-shadow-enabled.conf jev-alt-enabled.conf)
+PARKED=(jev-shadow-enabled.conf jev-alt-enabled.conf gatekeeper-shadow-vertex.conf)
 
 # `bash -s` reads this script from stdin, and so could any child that reads stdin, eating the rest of
 # it. Everything therefore runs inside main(), which bash parses whole before running any of it.

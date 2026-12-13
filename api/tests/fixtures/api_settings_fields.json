@@ -128,6 +128,7 @@
 "search_cache_ttl_seconds",
 "settled_grounding_enabled",
 "settled_grounding_enforce",
+"settlement_event_agreement_days",
 "settlement_min_claim_certainty",
 "settlement_min_claim_stance",
 "settlement_min_sources",

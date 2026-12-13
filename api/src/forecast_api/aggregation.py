@@ -1009,7 +1009,9 @@ class PoolAggregateResult(NamedTuple):
     # legacy path (suppression_reason="settlement_direction"), by conflicting
     # valid votes on the revalidation path ("settlement_conflict"), or by the
     # winning direction's votes not clearing settlement_quality_floor despite
-    # clearing settlement_min_sources ("settlement_quality_floor");
+    # clearing settlement_min_sources ("settlement_quality_floor"), or by those
+    # votes being dated too far apart to report one event
+    # ("settlement_event_dates_disagree", retro#1223);
     # settled/settled_sources still reflect the *applied* outcome, i.e. no pin.
     settled_sources: int
     settlement_suppressed: bool
@@ -1503,6 +1505,41 @@ class SettlementDecision(NamedTuple):
     vote_indices: tuple
 
 
+def agreeing_settlement_sources(
+    vote_indices: Sequence[int],
+    settlement_event_dates: Optional[Sequence[Optional[str]]],
+    cluster_ids: Optional[Sequence[int]],
+    window_days: int,
+) -> int:
+    """The largest number of independent settling votes that report one event
+    (retro#1223): votes whose ``settlement_event_date`` falls inside a single
+    window of ``window_days`` days, counted over clusters when ``cluster_ids`` is
+    given and over rows otherwise.
+
+    A vote without a parseable date fits every window. After
+    :func:`settlement_vote_validity` the only such votes are non-occurrence
+    votes on a closed claim window, whose anchor is the window itself, and that
+    contradicts no dated foreclosing event.
+    """
+    def source(i: int) -> int:
+        return cluster_ids[i] if cluster_ids is not None else i
+
+    dated: list[tuple[date, int]] = []
+    undated: set[int] = set()
+    for i in vote_indices:
+        event = _parse_date(settlement_event_dates[i]) if settlement_event_dates else None
+        if event is None:
+            undated.add(source(i))
+        else:
+            dated.append((event, source(i)))
+    if not dated:
+        return len(undated)
+    return max(
+        len(undated | {src for event, src in dated if 0 <= (event - start).days <= window_days})
+        for start, _ in dated
+    )
+
+
 def settlement_decision(
     stances: Sequence[float],
     weights: Sequence[float],
@@ -1520,6 +1557,7 @@ def settlement_decision(
     settlement_quality_floor: float = 0.0,
     cluster_ids: Optional[Sequence[int]] = None,
     today: Optional[str] = None,
+    settlement_event_agreement_days: int = 3,
 ) -> SettlementDecision:
     """Count the settlement votes and decide whether they pin the estimate.
 
@@ -1583,9 +1621,12 @@ def settlement_decision(
         # Independent-cluster count (retro#372). Falls back to the row count
         # when no assignment exists or it doesn't cover this pool (length
         # mismatch would mis-map votes to clusters — worse than not counting).
-        if cluster_ids is not None and len(cluster_ids) == len(stances):
-            pos_count = len({cluster_ids[i] for i in pos_indices})
-            neg_count = len({cluster_ids[i] for i in neg_indices})
+        usable_cluster_ids = (
+            cluster_ids if cluster_ids is not None and len(cluster_ids) == len(stances) else None
+        )
+        if usable_cluster_ids is not None:
+            pos_count = len({usable_cluster_ids[i] for i in pos_indices})
+            neg_count = len({usable_cluster_ids[i] for i in neg_indices})
         else:
             pos_count, neg_count = pos, neg
         if max(pos_count, neg_count) >= settlement_min_sources:
@@ -1603,6 +1644,17 @@ def settlement_decision(
                 # two separate questions, each answered by its own threshold.
                 return SettlementDecision(
                     None, 0, True, "settlement_quality_floor", demoted, (),
+                )
+            if settlement_event_agreement_days >= 0 and agreeing_settlement_sources(
+                pos_indices if pos > 0 else neg_indices,
+                settlement_event_dates, usable_cluster_ids, settlement_event_agreement_days,
+            ) < settlement_min_sources:
+                # Enough valid votes, but they are dated too far apart to be
+                # reports of one event (retro#1223): each stands alone, and one
+                # uncorroborated report is what settlement_min_sources exists
+                # to refuse. The pooled mean stands, unpinned.
+                return SettlementDecision(
+                    None, 0, True, "settlement_event_dates_disagree", demoted, (),
                 )
             return SettlementDecision(
                 1.0 if pos > 0 else -1.0,
@@ -1676,6 +1728,7 @@ def aggregate_pool(
     claim_archetype: Optional[str],
     settlement_revalidate: bool,
     settlement_post_deadline_grace_days: int,
+    settlement_event_agreement_days: int,
     settlement_quality_floor: float,
     cluster_ids: Optional[Sequence[int]],
     cluster_downweight_exponent: float,
@@ -1970,6 +2023,7 @@ def aggregate_pool(
         claim_archetype=claim_archetype,
         settlement_revalidate=settlement_revalidate,
         settlement_post_deadline_grace_days=settlement_post_deadline_grace_days,
+        settlement_event_agreement_days=settlement_event_agreement_days,
         settlement_quality_floor=settlement_quality_floor,
         # The same assignment the downweight uses (inert until its exponent is
         # non-zero) — but the settlement COUNT spends it unconditionally

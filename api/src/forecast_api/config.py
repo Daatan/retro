@@ -577,6 +577,19 @@ class ApiSettings(BaseSettings):
     # about the window, and ground truth there was YES). Undated expiry votes
     # are unaffected.
     settlement_post_deadline_grace_days: int = 14
+    # Settling votes must corroborate the SAME event (retro#1223). The count that
+    # reaches settlement_min_sources is taken over votes whose
+    # settlement_event_date lies inside one window of this many days; an undated
+    # vote (a "window closed quietly" non-occurrence) fits any window. Two valid
+    # votes dated weeks apart report two different events, and two different
+    # events are not corroboration: the Brent >= $130 pin of 2026-12-10 stood on
+    # one vote dated 08-21 and one dated 10-08, the second a factual error in
+    # the article. On the frozen pool corpus of 2026-12-13 (229 pools, 30
+    # pinned) the rule at 3 days removes that pin and one more that production's
+    # match gate had already vetoed, and no other. Suppressed pins carry
+    # suppression_reason="settlement_event_dates_disagree"; the pooled mean
+    # stands. Negative disables the check.
+    settlement_event_agreement_days: int = 3
     # Evidence window (retro#545 slice iii, Gate-0 decision 2026-08-19,
     # Daatan/docs decisions.md): rows dated outside
     # ``[claim_created_at − this, claim_deadline]`` on non-scheduled archetypes

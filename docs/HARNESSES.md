@@ -64,8 +64,10 @@ Five limits:
   one of them in code fails the corpus test until the corpus is rebuilt.
 - **No settlement match gate.** That gate is the one step of `/pool/aggregate`
   that can call a model. The replay stops before it, so a pool that reaches a pin
-  is replayed as pinned even where production's gate vetoed the pin (2 of 229
-  pools on 2026-12-13; `check` counts them as `pin_differs`).
+  is replayed as pinned even where production's gate vetoed the pin. `check` counts
+  every pool whose pin differs from the stored one as `pin_differs` (2 of 229 on
+  2026-12-13; since retro#1223 one of the two is Brent ≥ $130, which production
+  stored as pinned and the event-date rule no longer pins).
 - **The pooled number, not the published one.** daatan applies the evidence-age
   glide on top (daatan's `scripts/replay-glide.ts` replays that step).
 - **Extraction-time weights are already inside the numbers.** The evidence-class

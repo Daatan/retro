@@ -95,6 +95,7 @@ def config_fingerprint() -> dict:
         "settlement_quality_floor": settings.settlement_quality_floor,
         "settlement_min_sources": settings.settlement_min_sources,
         "settlement_revalidate": settings.settlement_revalidate,
+        "settlement_event_agreement_days": settings.settlement_event_agreement_days,
         "pool_dispersion_floor": settings.pool_dispersion_floor,
         "recency_half_life_days": settings.recency_half_life_days,
         "recency_floor": settings.recency_floor,

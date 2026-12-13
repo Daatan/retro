@@ -72,6 +72,7 @@
         "2026-07-28"
       ],
       "relevance_weight_floor": 0.031,
+      "settlement_event_agreement_days": 5,
       "settlement_event_dates": [
         "2026-07-29",
         "2026-07-29",
@@ -174,6 +175,7 @@
         "2026-07-28"
       ],
       "relevance_weight_floor": 0.031,
+      "settlement_event_agreement_days": 5,
       "settlement_event_dates": [
         "2026-07-29",
         "2026-07-29",

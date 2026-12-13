@@ -27,6 +27,7 @@ BARE_POOL: dict[str, Any] = dict(
     claim_archetype=None,
     settlement_revalidate=False,
     settlement_post_deadline_grace_days=14,
+    settlement_event_agreement_days=-1,
     settlement_quality_floor=0.0,
     cluster_ids=None,
     cluster_downweight_exponent=0.0,

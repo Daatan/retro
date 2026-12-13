@@ -143,10 +143,10 @@ def test_source_attribution(monkeypatch):
 
 
 def test_fields_at_their_default_are_not_logged_unless_set(monkeypatch):
-    monkeypatch.setenv("EXTRACTOR_MAX_TOKENS", "8000")  # pinned at the default
+    monkeypatch.setenv("EXTRACTOR_MAX_TOKENS", "32000")  # pinned at the default
     settings = PipelineSettings(_env_file=None)
-    lines = _lines(settings, {"EXTRACTOR_MAX_TOKENS": "8000"})
-    assert "event=effective_config scope=tm name=extractor_max_tokens source=env value=8000 same_as_default=1" in lines
+    lines = _lines(settings, {"EXTRACTOR_MAX_TOKENS": "32000"})
+    assert "event=effective_config scope=tm name=extractor_max_tokens source=env value=32000 same_as_default=1" in lines
     assert not any("name=extractor_thinking " in line for line in lines)
 
 

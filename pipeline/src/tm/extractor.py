@@ -1517,6 +1517,7 @@ async def extract_predictions(
             timeout=role_timeout_s("extractor"),
             cached_prefix=cached_prefix,
             thinking=settings.extractor_thinking,
+            reasoning_effort=settings.extractor_reasoning_effort or None,
         )
 
     if cache_coordinator is not None:

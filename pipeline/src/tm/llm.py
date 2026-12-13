@@ -132,6 +132,19 @@ def _set_temperature(kwargs: dict, model: str, temperature: float | None) -> Non
         _allow_param(kwargs, "temperature")
 
 
+def _set_reasoning_effort(kwargs: dict, model: str, effort: str | None) -> None:
+    """Send litellm's ``reasoning_effort`` (Gemini's thinking level) to a Gemini model only.
+
+    retro#1180: the extractor runs Gemini 3.8 Flash at "low" to fit live /forecast's per-article
+    cap. Other models are left alone (Haiku 5.x thinking is ``_set_thinking``'s), and an empty
+    value sends nothing, so the model's default thinking applies.
+    """
+    if not effort or "gemini" not in model:
+        return
+    kwargs["reasoning_effort"] = effort
+    _allow_param(kwargs, "reasoning_effort")
+
+
 def _set_thinking(kwargs: dict, model: str, thinking: bool) -> None:
     """Turn Haiku 5.x adaptive thinking off unless the caller opted in.
 
@@ -471,6 +484,7 @@ async def complete_structured(
     cached_prefix: str | None = None,
     temperature: float | None = 0,
     thinking: bool = False,
+    reasoning_effort: str | None = None,
     flex: bool = False,
     flex_timeout: int | None = None,
 ):
@@ -507,6 +521,9 @@ async def complete_structured(
     does (retro#921): without reasoning, 5.5 scores a negated question ("X will NOT happen")
     as if it were the inner event.
 
+    ``reasoning_effort`` (Gemini only; ignored for other models) sets the thinking level
+    (retro#1180, :func:`_set_reasoning_effort`). ``None`` or empty sends nothing.
+
     ``flex`` (retro#1098) sends the call to Vertex AI Flex PayGo — half price, slower — with
     ``flex_timeout`` as that attempt's timeout, and falls back to one standard call on any Flex
     failure (:func:`_create_with_flex`). Only ``vertex_ai/`` models have a Flex tier; for any
@@ -540,6 +557,7 @@ async def complete_structured(
     )
     _set_temperature(call_kwargs, model, temperature)
     _set_thinking(call_kwargs, model, thinking)
+    _set_reasoning_effort(call_kwargs, model, reasoning_effort)
     kwargs = apply_routing(call_kwargs)
     if flex and _model_supports_flex(model):
         output, completion = await _create_with_flex(kwargs, model, flex_timeout)

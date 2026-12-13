@@ -2,90 +2,72 @@
   "batch_lane_thinking_off": [
     {
       "allowed_openai_params": [
-        "thinking"
+        "temperature",
+        "reasoning_effort"
       ],
       "aws_region_name": "us-east-1",
       "instructor_mode": "markdown_json_mode",
       "max_retries": 1,
-      "max_tokens": 8000,
+      "max_tokens": 32000,
       "messages": [
         {
-          "content": [
-            {
-              "cache_control": {
-                "type": "ephemeral"
-              },
-              "type": "text"
-            },
-            {
-              "type": "text"
-            }
-          ],
+          "content": "str",
           "role": "user"
         }
       ],
-      "model": "vertex_ai/claude-haiku-5-5@default",
+      "model": "vertex_ai/gemini-3.8-flash",
       "path": "structured",
+      "reasoning_effort": "low",
       "response_model": "ExtractionOutput",
-      "thinking": {
-        "type": "disabled"
-      },
+      "temperature": 0.0,
       "timeout": 180
     }
   ],
   "batch_lane_thinking_on": [
     {
+      "allowed_openai_params": [
+        "temperature",
+        "reasoning_effort"
+      ],
       "aws_region_name": "us-east-1",
       "instructor_mode": "markdown_json_mode",
       "max_retries": 1,
-      "max_tokens": 8000,
+      "max_tokens": 32000,
       "messages": [
         {
-          "content": [
-            {
-              "cache_control": {
-                "type": "ephemeral"
-              },
-              "type": "text"
-            },
-            {
-              "type": "text"
-            }
-          ],
+          "content": "str",
           "role": "user"
         }
       ],
-      "model": "vertex_ai/claude-haiku-5-5@default",
+      "model": "vertex_ai/gemini-3.8-flash",
       "path": "structured",
+      "reasoning_effort": "low",
       "response_model": "ExtractionOutput",
+      "temperature": 0.0,
       "timeout": 180
     }
   ],
   "forecast_lane_thinking_on": [
     {
+      "allowed_openai_params": [
+        "temperature",
+        "reasoning_effort"
+      ],
       "aws_region_name": "us-east-1",
       "instructor_mode": "markdown_json_mode",
       "max_retries": 1,
-      "max_tokens": 8000,
+      "max_tokens": 32000,
       "messages": [
         {
-          "content": [
-            {
-              "cache_control": {
-                "type": "ephemeral"
-              },
-              "type": "text"
-            },
-            {
-              "type": "text"
-            }
-          ],
+          "content": "str",
           "role": "user"
         }
       ],
-      "model": "vertex_ai/claude-haiku-5-5@default",
+      "model": "vertex_ai/gemini-3.8-flash",
       "path": "structured",
+      "reasoning_effort": "low",
       "response_model": "ExtractionOutput",
+      "temperature": 0.0,
       "timeout": 180
     }
   ]

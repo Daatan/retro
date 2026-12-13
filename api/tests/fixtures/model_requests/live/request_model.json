@@ -5,7 +5,7 @@
         "aws_region_name": "us-east-1",
         "instructor_mode": "markdown_json_mode",
         "max_retries": 1,
-        "max_tokens": 8000,
+        "max_tokens": 32000,
         "messages": [
           {
             "content": [

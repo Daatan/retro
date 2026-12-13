@@ -425,10 +425,14 @@ served another model's cached answer.
   which outranks every drop-in, and the batch loop sources it over its unit's variables. Both
   Vertex drop-ins therefore require `.env` to set none of their variables (`docs/ORACLE_DEPLOY.md`,
   "Claude on Vertex AI"; the files' headers).
-- `EXTRACTOR_MAX_TOKENS` (default 8000 since retro#921, was 2200; the default is the `extractor`
-  role's `max_tokens` in `pipeline/models.yaml` since retro#1102): raise it together with a
-  thinking model — Gemini 3.8 Flash hit `finish_reason=length` at 2200 in the retro#909
-  re-test, and Haiku 5.5 with thinking uses ~2.7k completion tokens per article.
+- `EXTRACTOR_MAX_TOKENS` (default 32000 since retro#1180, 8000 since retro#921, 2200 before; the
+  default is the `extractor` role's `max_tokens` in `pipeline/models.yaml` since retro#1102):
+  raise it together with a thinking model — Gemini 3.8 Flash hit `finish_reason=length` at 2200
+  in the retro#909 re-test and wrote up to 22.8k on the retro#1180 gate, and Haiku 5.5 with
+  thinking uses ~2.7k completion tokens per article.
+- `EXTRACTOR_REASONING_EFFORT` (default `low`, retro#1180): Gemini's thinking level, sent as
+  litellm `reasoning_effort` to `gemini` ids only; empty sends nothing (the model default). `low`
+  keeps live `/forecast` inside its 35 s per-article cap; see `docs/ORACLE_VARIABLES.md`.
 - `EXTRACTOR_THINKING` (default on, retro#921): Haiku 5.x reasons before answering. Without it
   5.5 inverted the sign on negated questions; with it ~+5 s per call (median 12.6 s vs 7.9 s
   for Haiku 4.5, p90 15.8 s vs 12.8 s) and ~2x completion tokens. No effect on other models.

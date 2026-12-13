@@ -22,7 +22,11 @@ Roles (each refuses to run unless its model resolves to a `vertex_ai/claude-*` i
   extractor  `extract_predictions` twice, back to back, on a fixed article with the full cached
              PROMPT_PREFIX and the configured `extractor_thinking`. PASS when both calls parse
              and call 2 reads the prompt cache. Thinking is reported, not required: the model
-             decides whether to think.
+             decides whether to think. A `vertex_ai/gemini-*` extractor (retro#1180) is accepted
+             too: it needs VERTEXAI_LOCATION, so load the drop-in that sets it as well
+             (relevance-model-vertex.conf for oracle-api, gatekeeper-vertex-batch.conf for the
+             batch lane), and it PASSES when both calls parse. Vertex caches Gemini implicitly, so
+             its cache read is reported, not required.
   judge      `verify_settlement` (the settlement gate's model) and `derive_subject_card` (the
              subject gate's), once each, with the production timeouts. Both fail open in
              production, so a failure (a timeout included) shows up as `errored` / `None`, not an
@@ -92,13 +96,17 @@ ARTICLE = (
 )
 
 
-def load_dropin(path: Path) -> dict[str, str]:
+def load_dropin(path: Path) -> dict[str, Optional[str]]:
     """`Environment=` assignments of one drop-in, as systemd applies them.
 
     Same rules as `forecast_api.effective_config.parse_dropins`, for one file: only the
     [Service] section, shlex quoting, later assignments win, an empty `Environment=` clears.
+    `UnsetEnvironment=NAME` maps NAME to None, applied after every assignment as systemd does:
+    the GCE VM's zz-gce-adc.conf unsets the WIF credential path the Vertex drop-ins set
+    (retro#1180), and passing that file too makes this process see what the service sees.
     """
-    env: dict[str, str] = {}
+    env: dict[str, Optional[str]] = {}
+    unset: list[str] = []
     section = ""
     for raw in path.read_text(encoding="utf-8").splitlines():
         line = raw.strip()
@@ -108,6 +116,9 @@ def load_dropin(path: Path) -> dict[str, str]:
             section = line
             continue
         key, sep, rhs = line.partition("=")
+        if section == "[Service]" and sep and key.strip() == "UnsetEnvironment":
+            unset += [name.upper() for name in shlex.split(rhs)]
+            continue
         if section != "[Service]" or not sep or key.strip() != "Environment":
             continue
         rhs = rhs.strip()
@@ -118,6 +129,8 @@ def load_dropin(path: Path) -> dict[str, str]:
             name, eq, value = item.partition("=")
             if eq and name:
                 env[name.upper()] = value
+    for name in unset:
+        env[name] = None
     return env
 
 
@@ -133,6 +146,7 @@ class CallLog:
                 "model": kwargs.get("model"),
                 "vertex_location": kwargs.get("vertex_location"),
                 "thinking_kwarg": kwargs.get("thinking", "(omitted)"),
+                "reasoning_effort": kwargs.get("reasoning_effort"),
             }
             self.calls.append(entry)
             t0 = time.monotonic()
@@ -169,6 +183,7 @@ def describe(entry: dict[str, Any]) -> dict[str, Any]:
         "cache_write": getattr(usage, "cache_creation_input_tokens", 0) or 0,
         "reasoning_tokens_est": getattr(details, "reasoning_tokens", None),
         "thinking_blocks": len(blocks),
+        "reasoning_effort": entry.get("reasoning_effort"),
         "thinking_kwarg": entry.get("thinking_kwarg"),
         "error": entry.get("error"),
     }
@@ -196,6 +211,9 @@ async def run_extractor(role: str, model: str, log: CallLog) -> tuple[bool, str]
             show(role, f"extract#{n}", log.take())
             return False, f"extract call {n} raised {exc!r}"[:400]
         rows += show(role, f"extract#{n} predictions={len(out.predictions)}", log.take())
+    if model.startswith(VERTEX_GEMINI_PREFIX):
+        cached = rows[-1]["cache_read"] if rows else 0
+        return True, f"both calls parsed (Gemini: implicit cache, call 2 cache_read={cached}, not required)"
     if not rows or rows[-1]["cache_read"] <= 0:
         return False, "call 2 did not read the prompt cache (cache_read=0): caching is not working"
     note = "" if any(r["thinking_blocks"] for r in rows) else " (no thinking block came back: adaptive, not a failure)"
@@ -321,7 +339,8 @@ async def main_async(roles: list[str]) -> int:
     llm.litellm.acompletion = log.wrap(litellm.acompletion, structured=False)  # type: ignore[assignment]
 
     print(f"project={os.environ.get('VERTEXAI_PROJECT')} claude_vertex_location={tm_settings.claude_vertex_location!r} "
-          f"VERTEXAI_LOCATION={os.environ.get('VERTEXAI_LOCATION')!r} extractor_thinking={tm_settings.extractor_thinking}")
+          f"VERTEXAI_LOCATION={os.environ.get('VERTEXAI_LOCATION')!r} extractor_thinking={tm_settings.extractor_thinking} "
+          f"extractor_reasoning_effort={tm_settings.extractor_reasoning_effort!r}")
     results: dict[str, tuple[bool, str]] = {}
     for role in roles:
         print(f"-- {role}")
@@ -345,7 +364,14 @@ async def main_async(roles: list[str]) -> int:
         else:
             results[role] = await run_judge(log)
             continue
-        if not model.startswith(VERTEX_CLAUDE_PREFIX):
+        if role == "extractor" and model.startswith(VERTEX_GEMINI_PREFIX):
+            # retro#1180: Gemini reads VERTEXAI_LOCATION, not CLAUDE_VERTEX_LOCATION. Unset, litellm
+            # picks its own default region, where the model may not be served.
+            if not os.environ.get("VERTEXAI_LOCATION"):
+                results[role] = (False, "Gemini extractor without VERTEXAI_LOCATION (also load "
+                                 "relevance-model-vertex.conf or gatekeeper-vertex-batch.conf with --dropin)")
+                continue
+        elif not model.startswith(VERTEX_CLAUDE_PREFIX):
             how = "set AGGREGATOR_MODEL" if role == "aggregator" else f"load vertex-claude-{role}.conf with --dropin"
             results[role] = (False, f"model {model!r} is not a Vertex Claude id ({how})")
             continue
@@ -388,7 +414,10 @@ def main() -> int:
         ap.error(f"unknown role(s) {unknown}; choose from {ROLES}")
     for path in args.dropin:
         for name, value in load_dropin(path).items():
-            os.environ[name] = value
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
         print(f"loaded {path.name}")
     if args.location:
         os.environ["CLAUDE_VERTEX_LOCATION"] = args.location

@@ -9,7 +9,7 @@ import logging
 
 import pytest
 
-from forecast_api.aggregation import aggregate_pool, cluster_downweight_factors
+from forecast_api.aggregation import cluster_downweight_factors
 from forecast_api.clustering import (
     SIMILARITY_BANDS,
     cluster_text_for_claims,
@@ -18,6 +18,9 @@ from forecast_api.clustering import (
     jaccard,
     shingles,
 )
+
+# `aggregate_pool` over `BARE_POOL` (tests/pool_call.py): every optional rule off unless a test turns it on.
+from .pool_call import aggregate_bare as aggregate_pool
 
 POOL_KWARGS = dict(
     relevance_weight_floor=0.05,

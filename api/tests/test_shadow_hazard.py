@@ -9,11 +9,13 @@ from datetime import date
 import pytest
 
 from forecast_api.aggregation import (
-    aggregate_pool,
     shadow_hazard_mean,
     stance_to_prob,
 )
 from forecast_api.resolution_scorer import archetype_base_rate
+
+# `aggregate_pool` over `BARE_POOL` (tests/pool_call.py): every optional rule off unless a test turns it on.
+from .pool_call import aggregate_bare as aggregate_pool
 
 
 CREATED = "2026-01-01"

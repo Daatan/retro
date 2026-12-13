@@ -12,7 +12,6 @@ from __future__ import annotations
 import pytest
 
 from forecast_api.aggregation import (
-    aggregate_pool,
     cap_source_mass,
     capped_weight_count,
     claim_weighted_stance,
@@ -34,6 +33,9 @@ from forecast_api.aggregation import (
     widen_ci_for_thin_evidence,
 )
 from forecast_api.config import settings as api_settings
+
+# `aggregate_pool` over `BARE_POOL` (tests/pool_call.py): every optional rule off unless a test turns it on.
+from .pool_call import aggregate_bare as aggregate_pool
 
 
 def _aggregate_kwargs(**overrides):

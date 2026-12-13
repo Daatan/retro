@@ -1668,35 +1668,42 @@ def aggregate_pool(
     settlement_stance: float,
     logit_clamp: float,
     pool_dispersion_floor: float,
-    claim_direction: Optional[str] = None,
-    claim_deadline: Optional[str] = None,
-    settlement_event_dates: Optional[Sequence[Optional[str]]] = None,
-    published_dates: Optional[Sequence[Optional[str]]] = None,
-    claim_created_at: Optional[str] = None,
-    claim_archetype: Optional[str] = None,
-    settlement_revalidate: bool = False,
-    settlement_post_deadline_grace_days: int = 14,
-    settlement_quality_floor: float = 0.0,
-    cluster_ids: Optional[Sequence[int]] = None,
-    cluster_downweight_exponent: float = 0.0,
-    event_key_ids: Optional[Sequence[int]] = None,
-    event_key_dependence_collapse: bool = False,
-    valve_weights: Optional[Sequence[float]] = None,
-    age_adjusted_weights: Optional[Sequence[float]] = None,
-    source_ids: Optional[Sequence[str]] = None,
-    max_source_share: float = 1.0,
-    harmonic_source_discount: bool = False,
-    source_strata_map: Optional[dict[str, str]] = None,
-    min_stratum_share: float = 0.0,
-    source_lineage_stratum_balance: bool = False,
-    evidence_window_lookback_days: int = -1,
-    hazard_shadow_base_rate: Optional[float] = None,
-    hazard_shadow_half_life_fraction: float = 0.5,
+    claim_direction: Optional[str],
+    claim_deadline: Optional[str],
+    settlement_event_dates: Optional[Sequence[Optional[str]]],
+    published_dates: Optional[Sequence[Optional[str]]],
+    claim_created_at: Optional[str],
+    claim_archetype: Optional[str],
+    settlement_revalidate: bool,
+    settlement_post_deadline_grace_days: int,
+    settlement_quality_floor: float,
+    cluster_ids: Optional[Sequence[int]],
+    cluster_downweight_exponent: float,
+    event_key_ids: Optional[Sequence[int]],
+    event_key_dependence_collapse: bool,
+    valve_weights: Optional[Sequence[float]],
+    age_adjusted_weights: Optional[Sequence[float]],
+    source_ids: Optional[Sequence[str]],
+    max_source_share: float,
+    harmonic_source_discount: bool,
+    source_strata_map: Optional[dict[str, str]],
+    min_stratum_share: float,
+    source_lineage_stratum_balance: bool,
+    evidence_window_lookback_days: int,
+    hazard_shadow_base_rate: Optional[float],
+    hazard_shadow_half_life_fraction: float,
     today: Optional[str] = None,
 ) -> Optional[PoolAggregateResult]:
     """Pool a set of already-extracted, already-weighted per-source signals
     into a final estimate: the relevance off-topic safety net, logit
     pooling, thin-evidence CI widening, and the settlement override.
+
+    Every keyword argument but ``today`` is required (retro#1219). Production
+    fills them from settings in ``forecaster.pool_kwargs_for_ids``, the one
+    place that names every setting this function reads; a default here would
+    be a second configuration, and four of the old ones differed from what
+    production runs. Call it through that function to get production's
+    arithmetic.
 
     This is every step ``forecast_api.forecaster.run_forecast`` performs
     *after* its per-article extraction loop, extracted here so a recompute

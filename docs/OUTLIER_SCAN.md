@@ -31,11 +31,9 @@ cd api
 # 1. print the ready-to-run prod dump command
 uv run python scripts/scan_outlier_estimates.py sql
 
-# 2. run that on the daatan PROD box — the DB is there, NOT on the Oracul box —
-#    and bring the file back (see "The dump" below). Since the 2026-12-07 cutover
-#    that box is the GCE VM `daatan-prod` (gcloud compute ssh daatan-prod --project daatan
-#    --zone europe-west3-a --tunnel-through-iap). The EC2 i-04ea44d4243d35624 that the
-#    script's printed command still names has been stopped since 2026-12-08.
+# 2. run it as printed: the query streams through the daatan PROD VM `daatan-prod`
+#    (the DB is there, NOT on the Oracul VM) into a local gzip; nothing is written
+#    on the VM (see "The dump" below).
 
 # 3. score it, gated on the deployed commit
 uv run python scripts/scan_outlier_estimates.py score stage_a.jsonl \
@@ -188,16 +186,13 @@ Reported, not asserted — both are Stage A results in their own right.
 
 ## The dump
 
-> **Historical (AWS era):** the SSM transport below applied to the daatan prod EC2 box, which has
-> been stopped since 2026-12-08. Prod is the GCE VM `daatan-prod`, reached over IAP, with no SSM.
-> A GCE procedure for bringing the dump back is still to be written (retro#1183). The one-object-per-line
-> format below holds either way.
-
-~16 MB of JSONL over the current corpus. **SSM truncates output at ~24 KB and
-errors hide mid-output**, so never pull it through `get-command-invocation`:
-write it to a file on the box, `gzip`, and either `base64 | split` it or push it
-through S3 and delete the object afterwards. Base64 the SQL going *in*, too —
-it avoids quoting hell through `send-command`.
+About 190 MB of JSONL (25 MB gzipped) on 2026-12-13: 240 forecasts, 47 thousand
+roster rows with their claim text. `scan_outlier_estimates.py sql` prints the
+command: the query goes in on stdin over an IAP `gcloud compute ssh` to the VM
+`daatan-prod`, and the result is gzipped locally as it streams back. Nothing is
+written on the VM, and the session is read-only (`SET default_transaction_read_only`).
+Keep the dump outside git: it holds article text. The numbers-only reduction of
+it that *is* committed is the pool corpus, see [`HARNESSES.md`](./HARNESSES.md).
 
 The dump emits **one JSON object per line**, not one `json_agg` array, so a
 truncated transfer fails to parse at the truncation point instead of silently

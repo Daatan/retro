@@ -821,6 +821,8 @@ with a `reason` (e.g. `no_search_results`, `all_articles_off_topic`,
    stored corpus without touching HTTP: `outlier_scan.py` recomputes every
    published estimate against its own frozen `oracle_snapshot.sources[]` roster
    in-process — see [`docs/OUTLIER_SCAN.md`](./OUTLIER_SCAN.md) (retro#526).
+   A frozen sample of real pools lives in the repo, and `pool_whatif.py` replays it
+   under changed settings — see [`docs/HARNESSES.md`](./HARNESSES.md) (retro#1218).
 
 > **Why Oracul probabilities stay in ~20–80% (by design, not a clamp).** There is
 > no hard cap on the output. `logit_clamp` (0.01) is applied in three places, all

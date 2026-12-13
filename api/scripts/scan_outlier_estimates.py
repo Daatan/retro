@@ -63,13 +63,10 @@ from forecast_api.outlier_scan import (  # noqa: E402
     top_rows,
 )
 
-# Runs inside `docker exec -i daatan-postgres psql -U daatan -d daatan -X -A -t`
-# on the daatan PROD box (i-04ea44d4243d35624) — the DB is there, not on the
-# Oracul box. Emits one JSON object per line (not one giant json_agg): a
-# truncated dump then fails to parse at the truncation point instead of
-# silently yielding a shorter array, which matters because SSM caps output at
-# ~24KB and this dump is megabytes — write it to a file on the box and pull it
-# back gzipped and base64-split.
+# Runs in `psql -X -A -t` against daatan's production database (the VM `daatan-prod`;
+# the DB is there, not on the Oracul VM). Emits one JSON object per line (not one
+# giant json_agg): a truncated dump then fails to parse at the truncation point
+# instead of silently yielding a shorter array.
 #
 # The universe is the LATEST non-clock snapshot per prediction that carries a
 # source roster. Clock rows are excluded because they are arithmetic glide with
@@ -96,6 +93,8 @@ WITH latest AS (
 )
 SELECT json_build_object(
   'pid',                  p.id,
+  'slug',                 p.slug,
+  'is_public',            p."isPublic",
   'claim',                p."claimText",
   'status',               p.status,
   'outcome_type',         p."outcomeType",
@@ -117,22 +116,24 @@ FROM latest l JOIN predictions p ON p.id = l.pid;
 """
 
 DUMP_HELP = """\
-# 1. On the daatan PROD box (i-04ea44d4243d35624), write the dump to a file.
-#    Base64 the SQL through SSM rather than quoting it inline.
-docker exec -i daatan-postgres psql -U daatan -d daatan -X -A -t > /tmp/stage_a.jsonl <<'SQL'
-{sql}SQL
-wc -l /tmp/stage_a.jsonl; du -h /tmp/stage_a.jsonl
+# 1. Save the query below as dump.sql, then stream it through the daatan PROD VM
+#    (the database is there, not on the Oracul VM). Nothing is written on the VM:
+#    the dump is tens of megabytes and holds article text, so keep it out of git.
+gcloud compute ssh daatan-prod --project daatan --zone europe-west3-a --tunnel-through-iap \\
+    --command 'sudo docker exec -i daatan-postgres psql -U daatan -d daatan -X -A -t -q' \\
+    < dump.sql | gzip > dump.jsonl.gz
 
-# 2. Pull it back. SSM truncates output at ~24KB and errors hide mid-output, so
-#    compress, base64 and split — then reassemble locally in the listed order.
-gzip -c /tmp/stage_a.jsonl | base64 -w0 | split -b 20000 - /tmp/stage_a.b64.
-ls -1 /tmp/stage_a.b64.*
-#    locally:  cat parts... | base64 -d | gunzip > stage_a.jsonl
-
-# 3. Score it (V4 gate: pass the sha from https://oracle.daatan.com/version):
-uv run python scripts/scan_outlier_estimates.py score stage_a.jsonl \\
+# 2. Score it (V4 gate: pass the sha from https://oracle.daatan.com/version):
+gunzip -k dump.jsonl.gz
+uv run python scripts/scan_outlier_estimates.py score dump.jsonl \\
     --out scan_a.json --deployed-commit <sha>
-"""
+
+#    or rebuild the frozen pool corpus from it (retro#1218):
+uv run python scripts/pool_whatif.py build dump.jsonl.gz
+
+# --- dump.sql ---
+SET default_transaction_read_only = on;
+{sql}"""
 
 
 def load_records(path: Path) -> list[dict]:

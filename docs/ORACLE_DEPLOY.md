@@ -1,8 +1,13 @@
 # Oracul API — Deploy
 
 Zero-downtime deploy flow for the Oracul API. Since the step-3 cutover (2026-12-05,
-Daatan/platform#72) the box is the GCE VM `oracul`. Before that it was the retro EC2 box, which is
-now fenced and kept only for a rollback ("GCE standby" and "The EC2 fence" below).
+Daatan/platform#72) the box is the GCE VM `oracul`. Before that it was the retro EC2 box.
+
+> **The EC2 box is being removed (Daatan/platform#76).** Its Terraform resources (instance, Elastic
+> IP, daily snapshots) and its deploy workflow `deploy-oracle.yml` are deleted from this repo. There
+> is no EC2 rollback any more. Every passage below about the fenced box, `deploy-oracle.yml`,
+> `confirm=EC2-ROLLBACK` or a rollback to EC2 is history, kept until the doc sweep in retro#1175 and
+> retro#1183.
 
 ## Topology
 

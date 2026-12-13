@@ -1,18 +1,11 @@
 # retro/terraform
 
-> **The EC2 box is fenced.** Since the step-3 cutover (2026-12-05, Daatan/platform#72) the live
-> Oracul is the GCE VM `oracul` (project `daatan`). `oracle.` and `bayes.daatan.com` point at it
-> (`eip.tf`). This stack still describes the EC2 box, which is kept only for a rollback, and the
-> AWS resources around it. Its Bedrock-keyed pieces predate the extractor's move to Vertex AI
-> (2026-12-03, Daatan/platform#69): see `docs/ORACLE_VARIABLES.md`, the 2026-12-03 entry.
-
-Infrastructure-as-code for the **Oracul / TruthMachine EC2 box** (`i-00ac444b94c5ff9b2`)
-— the EC2 instance that served `oracle.daatan.com` (Oracle FastAPI), `bayes.daatan.com`
-(BayesOracle), and ran the `truthmachine.service` batch pipeline until the cutover.
-
-This box was hand-provisioned and operated out-of-band (via `infra/*.sh` over SSM).
-It was load-bearing for daatan (the forecast path calls it through `ORACLE_URL`), so it
-was brought under terraform here to make it auditable and rebuildable.
+> **The EC2 box is gone from this stack (Daatan/platform#76).** The live Oracul is the GCE VM
+> `oracul` (project `daatan`) since 2026-12-05 (Daatan/platform#72). `aws_instance.oracle`, its
+> Elastic IP and the DLM snapshot policy were removed from the code; the sections below that
+> describe them are history. What this stack still manages: the Route53 records for `oracle.` and
+> `bayes.daatan.com` (`eip.tf`), the Cognito pool of the MCP server (`cognito.tf`) and the two
+> Bedrock extractor alarms (`monitoring.tf`).
 
 ## State
 - Backend: S3 `daatan-terraform-state`, key `retro/terraform.tfstate`, region `eu-central-1`.

@@ -156,11 +156,17 @@ roles:
       Gemini on Vertex bills the GCP credit). Gemini 3.8 Flash passed the #909 gate against the
       stored Haiku 5.5 arm (0 regressions, 0 profile failures) and the retro#921 negation-twin
       check (14/14 strong pairs with opposite signs; Haiku 4.5 13/17). Gemini 3.5 and 3.1
-      Flash-Lite failed the gate on saturation (2026-12-07). It
-      thinks by default; no thinking param is sent (extractor_thinking acts on Haiku 5.x only).
-      max_tokens 32000, not Haiku's 8000: 18 of 700 gate calls wrote 8k+ completion tokens
+      Flash-Lite failed the gate on saturation (2026-12-07). Its
+      thinking level is extractor_reasoning_effort (default low, sent as reasoning_effort to
+      gemini ids only; extractor_thinking acts on Haiku 5.x only). At the model default the
+      gate ran p50 15 s / p90 25 s with 4.2% of calls over /forecast's 35 s per-article cap;
+      at low it passed the same gate (0 regressions, 0 profile failures; preds/run 1.44 vs
+      1.25, |stance|>=0.95 12.6% vs 11%) and the negation-twin check (14/14) at p50 5.1 s /
+      p90 7.4 s, 0.1% over 35 s, with no reasoning tokens on 99% of calls. max_tokens 32000,
+      not Haiku's 8000: at the model default 18 of 700 gate calls wrote 8k+ completion tokens
       (up to 22.8k, mostly conjunction cases), which an 8k cap truncates into a failed
-      extraction. It is the default of extractor_max_tokens (EXTRACTOR_MAX_TOKENS still wins);
+      extraction; at low the most was 1.2k, so 32000 is headroom for an empty
+      EXTRACTOR_REASONING_EFFORT. It is the default of extractor_max_tokens (EXTRACTOR_MAX_TOKENS still wins);
       the call reads that setting. It needs VERTEXAI_LOCATION=global, which each lane already
       gets from its Gemini gatekeeper drop-in (relevance-model-vertex.conf,
       gatekeeper-vertex-batch.conf). Prod: vertex-claude-extractor.conf and

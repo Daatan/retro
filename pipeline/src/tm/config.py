@@ -52,8 +52,9 @@ class Settings(BaseSettings):
     # retro#1180: how hard a Gemini extractor thinks (litellm `reasoning_effort`, which it maps to
     # Gemini's thinking level). "low" because live /forecast has a 35 s per-article cap and daatan's
     # interactive estimate waits 19 s: at the model default, 3.8 Flash ran p50 15 s / p90 25 s on
-    # the #909 fixture (Haiku 5.5: 8.5 / 11.8), 4% of calls over 35 s. Sent to `gemini` ids only
-    # (llm._set_reasoning_effort); empty = send nothing, i.e. the model's default thinking.
+    # the #909 fixture (Haiku 5.5: 8.5 / 11.8), 4.2% of calls over 35 s. At "low" it passed the
+    # same gate and the negation-twin check at p50 5.1 s / p90 7.4 s, 0.1% over 35 s. Sent to
+    # `gemini` ids only (llm._set_reasoning_effort); empty = send nothing (the model default).
     extractor_reasoning_effort: str = "low"
     # Batch aggregator (aggregator.py). Followed extractor_model until retro#911; pinned to
     # the same Haiku ID so the split changes nothing, and the extractor can now move alone.

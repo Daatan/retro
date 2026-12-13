@@ -3,7 +3,9 @@
 - infra/oracle-api.service.d/query-distill-vertex.conf: /forecast's query distillation only.
 - infra/truthmachine.service.d/gatekeeper-vertex-batch.conf: the batch lane's gatekeeper only.
 - infra/oracle-api.service.d/gatekeeper-shadow-vertex.conf: a log-only shadow of /forecast's live
-  gatekeeper; the live gate itself stays on Nova.
+  gatekeeper, which ran while the live gate was still on Nova.
+- infra/oracle-api.service.d/gatekeeper-vertex-forecast.conf: /forecast's live gatekeeper only
+  (2026-12-13).
 
 Both are hand-synced, so a quoting or scope mistake would surface only on the box. These read the
 committed files the way systemd does (`effective_config.parse_dropins`) and feed the result to the
@@ -23,6 +25,7 @@ API_DIR = ROOT / "infra" / "oracle-api.service.d"
 BATCH_DIR = ROOT / "infra" / "truthmachine.service.d"
 DISTILL_FILE = "query-distill-vertex.conf"
 GATE_FILE = "gatekeeper-vertex-batch.conf"
+LIVE_GATE_FILE = "gatekeeper-vertex-forecast.conf"
 SHADOW_FILE = "gatekeeper-shadow-vertex.conf"
 RELEVANCE_FILE = "relevance-model-vertex.conf"
 FLASH_LITE = "vertex_ai/gemini-3.5-flash-lite"
@@ -61,16 +64,27 @@ def test_distill_runs_on_the_model_relevance_already_runs(tmp_path):
     assert distill["QUERY_DISTILL_MODEL"][0] == env["RELEVANCE_MODEL"][0]
 
 
-def test_no_committed_oracle_api_dropin_moves_the_live_gatekeeper(tmp_path, monkeypatch):
-    """Mark's pick (2026-12-04): the live /forecast gate stays on Nova until measured on live articles.
-    With every committed oracle-api drop-in installed, GATEKEEPER_MODEL is unset and distill is Gemini."""
+def test_live_gate_file_moves_the_live_gatekeeper_and_nothing_else(tmp_path, monkeypatch):
+    """Mark's go (2026-12-13), after eight days of live shadow and blind labels on the
+    disagreements: /forecast's gate runs Gemini 3.5 Flash-Lite. The file sets the model only."""
+    env = _env_of(tmp_path, API_DIR, [LIVE_GATE_FILE])
+    assert set(env) == {"GATEKEEPER_MODEL"}
+    _apply(monkeypatch, env)
+    assert PipelineSettings(_env_file=None).gatekeeper_model == FLASH_LITE
+    # The distiller has its own variable, so it does not follow the gate.
+    assert not ApiSettings(_env_file=None).query_distill_model
+
+
+def test_live_gate_runs_on_the_model_relevance_already_runs(tmp_path):
+    """It borrows /relevance's Vertex variables, so the model must be the same one."""
     committed = sorted(p.name for p in API_DIR.glob("*.conf"))
     env = _env_of(tmp_path, API_DIR, committed)
-    assert "GATEKEEPER_MODEL" not in env
+    assert env["GATEKEEPER_MODEL"] == (FLASH_LITE, LIVE_GATE_FILE)
+    assert env["GATEKEEPER_MODEL"][0] == env["RELEVANCE_MODEL"][0]
     assert env["QUERY_DISTILL_MODEL"] == (FLASH_LITE, DISTILL_FILE)
-    # Adding the distill file leaves /relevance exactly as it was.
+    # Adding the gate file leaves /relevance exactly as it was.
     (tmp_path / "without").mkdir()
-    without = _env_of(tmp_path / "without", API_DIR, [n for n in committed if n != DISTILL_FILE])
+    without = _env_of(tmp_path / "without", API_DIR, [n for n in committed if n != LIVE_GATE_FILE])
     for key in ("RELEVANCE_MODEL", "VERTEXAI_LOCATION", "VERTEXAI_PROJECT", "GOOGLE_APPLICATION_CREDENTIALS"):
         assert env[key] == without[key]
 

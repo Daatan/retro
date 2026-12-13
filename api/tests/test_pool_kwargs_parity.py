@@ -72,6 +72,7 @@ _SENTINEL_SETTINGS: dict[str, Any] = {
     "hazard_shadow_half_life_fraction": 0.37,
     "settlement_revalidate": False,
     "settlement_post_deadline_grace_days": 9,
+    "settlement_event_agreement_days": 5,
     "settlement_quality_floor": 0.13,
     "cluster_downweight_exponent": 0.29,
     "event_key_dependence_collapse": False,

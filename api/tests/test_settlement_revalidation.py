@@ -19,7 +19,11 @@ from __future__ import annotations
 
 import pytest
 
-from forecast_api.aggregation import event_date_state, settlement_vote_validity
+from forecast_api.aggregation import (
+    agreeing_settlement_sources,
+    event_date_state,
+    settlement_vote_validity,
+)
 from forecast_api.config import settings as api_settings
 
 # `aggregate_pool` over `BARE_POOL` (tests/pool_call.py): every optional rule off unless a test turns it on.
@@ -688,3 +692,83 @@ class TestEventDateState:
     @pytest.mark.parametrize("value", ["2026-07-19", "2026-07-19T12:00:00Z"])
     def test_parsed(self, value):
         assert event_date_state(value) == "parsed"
+
+
+class TestSettlingVotesReportOneEvent:
+    """retro#1223: Brent >= $130 was pinned at 97% on 2026-12-10 by two valid votes
+    dated 2026-08-21 and 2026-10-08. Two reports of two different events are not
+    corroboration, so the count is taken inside one window of event dates."""
+
+    BRENT = dict(
+        claim_direction="arrival", claim_archetype="threshold",
+        claim_created_at="2026-05-01", claim_deadline="2026-12-31", today="2026-12-12",
+    )
+
+    def test_votes_dated_weeks_apart_do_not_pin(self):
+        agg = _pool(
+            [1.0, 1.0], [True, True], ["2026-08-21", "2026-10-08"],
+            settlement_event_agreement_days=3, **self.BRENT,
+        )
+        assert not agg.settled
+        assert agg.settlement_suppressed
+        assert agg.suppression_reason == "settlement_event_dates_disagree"
+
+    def test_the_same_votes_pin_with_the_check_off(self):
+        agg = _pool(
+            [1.0, 1.0], [True, True], ["2026-08-21", "2026-10-08"],
+            settlement_event_agreement_days=-1, **self.BRENT,
+        )
+        assert agg.settled
+
+    def test_votes_inside_the_window_pin(self):
+        agg = _pool(
+            [1.0, 1.0], [True, True], ["2026-10-08", "2026-10-11"],
+            settlement_event_agreement_days=3, **self.BRENT,
+        )
+        assert agg.settled and agg.settled_sources == 2
+
+    def test_one_day_past_the_window_does_not_pin(self):
+        agg = _pool(
+            [1.0, 1.0], [True, True], ["2026-10-08", "2026-10-12"],
+            settlement_event_agreement_days=3, **self.BRENT,
+        )
+        assert not agg.settled
+
+    def test_a_stray_early_vote_does_not_cost_a_corroborated_pin(self):
+        agg = _pool(
+            [1.0, 1.0, 1.0], [True, True, True], ["2026-08-21", "2026-12-04", "2026-12-04"],
+            settlement_event_agreement_days=3, **self.BRENT,
+        )
+        assert agg.settled
+
+    def test_two_copies_of_one_report_and_a_distant_vote_do_not_pin(self):
+        # Rows 1 and 2 are one cluster: inside the window there is one source, not two.
+        agg = _pool(
+            [1.0, 1.0, 1.0], [True, True, True], ["2026-08-21", "2026-12-04", "2026-12-04"],
+            settlement_event_agreement_days=3, cluster_ids=[0, 1, 1], **self.BRENT,
+        )
+        assert not agg.settled
+        assert agg.suppression_reason == "settlement_event_dates_disagree"
+
+    def test_undated_expiry_votes_on_a_closed_window_still_pin(self):
+        agg = _pool(
+            [-1.0, -1.0], [True, True], [None, None],
+            settlement_event_agreement_days=3,
+            claim_direction="arrival", claim_deadline="2026-07-15", today="2026-07-17",
+        )
+        assert agg.settled
+
+    def test_an_undated_expiry_vote_corroborates_a_dated_foreclosure(self):
+        agg = _pool(
+            [-1.0, -1.0], [True, True], [None, "2026-07-10"],
+            settlement_event_agreement_days=3,
+            claim_direction="arrival", claim_deadline="2026-07-15", today="2026-07-17",
+        )
+        assert agg.settled
+
+    def test_helper_counts_the_best_window(self):
+        dates = ["2026-08-21", "2026-12-03", "2026-12-04", "2026-12-06", "2026-12-08"]
+        assert agreeing_settlement_sources(range(5), dates, None, 3) == 3
+        # 12-06 and 12-08 are two clusters in one window; 12-03..12-06 is one cluster.
+        assert agreeing_settlement_sources(range(5), dates, [0, 1, 1, 1, 2], 3) == 2
+        assert agreeing_settlement_sources(range(5), dates, None, 0) == 1

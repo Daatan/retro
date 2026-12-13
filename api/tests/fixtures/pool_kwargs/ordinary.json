@@ -64,6 +64,7 @@
         "2026-07-31"
       ],
       "relevance_weight_floor": 0.031,
+      "settlement_event_agreement_days": 5,
       "settlement_event_dates": [
         null,
         null,
@@ -155,6 +156,7 @@
         "2026-07-31"
       ],
       "relevance_weight_floor": 0.031,
+      "settlement_event_agreement_days": 5,
       "settlement_event_dates": [
         null,
         null,

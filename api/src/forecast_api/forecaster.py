@@ -1023,6 +1023,7 @@ def pool_kwargs_for_ids(
         hazard_shadow_half_life_fraction=evidence.hazard_shadow_half_life_fraction,
         settlement_revalidate=settlement.settlement_revalidate,
         settlement_post_deadline_grace_days=settlement.settlement_post_deadline_grace_days,
+        settlement_event_agreement_days=settlement.settlement_event_agreement_days,
         settlement_quality_floor=settlement.settlement_quality_floor,
         cluster_ids=cluster_ids,
         cluster_downweight_exponent=evidence.cluster_downweight_exponent,

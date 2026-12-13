@@ -946,13 +946,63 @@ def build_pool_kwargs(
     which leaves `today` out so `aggregate_pool` keeps its default (`None`).
     `tests/test_pool_kwargs_parity.py` pins the result for both paths.
     """
-    grouped_settings = grouped(settings)
-    evidence, settlement = grouped_settings.evidence, grouped_settings.settlement
+    cluster_ids, event_key_ids = pool_group_ids(rows, question_hash)
+    return pool_kwargs_for_ids(
+        cluster_ids=cluster_ids,
+        event_key_ids=event_key_ids,
+        claim_direction=claim_direction,
+        claim_deadline=claim_deadline,
+        claim_created_at=claim_created_at,
+        claim_archetype=claim_archetype,
+        today=today,
+        settlement_event_dates=settlement_event_dates,
+        published_dates=published_dates,
+        valve_weights=valve_weights,
+        age_adjusted_weights=age_adjusted_weights,
+        source_ids=source_ids,
+    )
+
+
+def pool_group_ids(
+    rows: Sequence[Any], question_hash: str,
+) -> tuple[Optional[tuple[int, ...]], Optional[tuple[int, ...]]]:
+    """`(cluster_ids, event_key_ids)` for a pool's rows: the only two `aggregate_pool`
+    arguments that are derived from claim text. Same clusterer and same text derivation on
+    both paths: they must never disagree, or a recompute would re-weight rows `/forecast`
+    already weighted (retro#355). Logs one `event=evidence_clusters` line.
+
+    The frozen pool corpus (`pool_corpus.py`, retro#1218) stores what this returns, so a
+    replay needs no text."""
     # Computed once and reused for both the Jaccard side-by-side logging
     # (`_cluster_ids`) and the live retro#780 discount (`_event_ids`) — the two
     # must see IDENTICAL per-row keys, or the log line would describe a
     # different pool than the one actually collapsed.
     event_keys = [_event_key_of(s) for s in rows]
+    return (
+        _cluster_ids([_cluster_text_of(s) for s in rows], event_keys, question_hash),
+        _event_ids(event_keys),
+    )
+
+
+def pool_kwargs_for_ids(
+    *,
+    cluster_ids: Optional[Sequence[int]],
+    event_key_ids: Optional[Sequence[int]],
+    claim_direction: Optional[str],
+    claim_deadline: Optional[str],
+    claim_created_at: Optional[str],
+    claim_archetype: Optional[str],
+    today: Optional[str] | Literal[_OmitToday.TOKEN],
+    settlement_event_dates: Sequence[Optional[str]],
+    published_dates: Sequence[Optional[str]],
+    valve_weights: Sequence[float],
+    age_adjusted_weights: Sequence[float],
+    source_ids: Sequence[Optional[str]],
+) -> dict[str, Any]:
+    """`build_pool_kwargs` with the two text-derived arguments already computed. Every pool
+    setting `aggregate_pool` reads is named here and nowhere else."""
+    grouped_settings = grouped(settings)
+    evidence, settlement = grouped_settings.evidence, grouped_settings.settlement
     kwargs: dict[str, Any] = dict(
         relevance_weight_floor=evidence.relevance_weight_floor,
         decisiveness_floor=evidence.decisiveness_floor,
@@ -974,11 +1024,9 @@ def build_pool_kwargs(
         settlement_revalidate=settlement.settlement_revalidate,
         settlement_post_deadline_grace_days=settlement.settlement_post_deadline_grace_days,
         settlement_quality_floor=settlement.settlement_quality_floor,
-        # Same clusterer, same text derivation on both paths — they must never disagree,
-        # or a recompute would re-weight rows /forecast already weighted (retro#355).
-        cluster_ids=_cluster_ids([_cluster_text_of(s) for s in rows], event_keys, question_hash),
+        cluster_ids=cluster_ids,
         cluster_downweight_exponent=evidence.cluster_downweight_exponent,
-        event_key_ids=_event_ids(event_keys),
+        event_key_ids=event_key_ids,
         event_key_dependence_collapse=evidence.event_key_dependence_collapse,
         valve_weights=valve_weights,
         age_adjusted_weights=age_adjusted_weights,
@@ -3436,6 +3484,87 @@ def _log_pool_shadow_a(
         logger.warning("event=pool_shadow_a_error", exc_info=True)
 
 
+def dedupe_pool_sources(sources: Sequence[Any]) -> list[Any]:
+    """Collapse syndicated near-duplicates in a stored pool, as `/pool/aggregate` does
+    before weighting. See the comment at its call in `run_pool_aggregate`."""
+    return dedupe_syndicated(
+        sources,
+        title_of=lambda s: _cluster_text_of(s) or "",
+        url_of=lambda s: s.url or "",
+        priority_of=lambda s: s.credibility_weight,
+        threshold=settings.syndication_title_similarity,
+    )
+
+
+class PoolRowArrays(NamedTuple):
+    """The per-row arrays `/pool/aggregate` pools, in row order."""
+
+    stances: list[float]
+    weights: list[float]
+    valve_weights: list[float]
+    age_adjusted_weights: list[float]
+    relevances: list[float]
+    settled_flags: list[bool]
+    settlement_dates: list[Optional[str]]
+    published_dates: list[Optional[str]]
+    source_ids: list[Optional[str]]
+
+
+def pool_row_arrays(rows: Sequence[Any], ref_date: str) -> PoolRowArrays:
+    """Turn stored pool rows into the arrays `aggregate_pool` reads, with recency measured
+    against `ref_date`. The one copy of the recompute path's weight formula: used by
+    `run_pool_aggregate`, the outlier scan and the pool what-if replay (retro#1218)."""
+    stances: list[float] = []
+    weights: list[float] = []
+    valve_weights: list[float] = []
+    age_adjusted_weights: list[float] = []
+    relevances: list[float] = []
+    settled_flags: list[bool] = []
+    settlement_dates: list[Optional[str]] = []
+    published_dates: list[Optional[str]] = []
+    source_ids: list[Optional[str]] = []
+    for s in rows:
+        rweight = recency_weight(
+            s.published_date, ref_date,
+            settings.recency_half_life_days, floor=settings.recency_floor,
+        )
+        # A row with no stored evidence_weight (legacy, pre-S2-cutover) falls back
+        # to its certainty under the same R3 cap the live path applies to an
+        # unclassified claim — the two are the same missing-data shape, and an
+        # uncapped fallback would let the rows we know least about weigh most
+        # (F10; 22 of 5729 prod COMPLETE rows, all above the cap, 2026-08-01).
+        evidence_weight = (
+            s.evidence_weight if s.evidence_weight is not None
+            else min(s.certainty, settings.evidence_class_weight_unclassified_cap)
+        )
+        # Same band-weight table as the /forecast path above (retro#394) — the two must not
+        # disagree about what a relevance score is worth, or a pool recompute would silently
+        # re-weight the very rows the live path already weighted.
+        weight = s.credibility_weight * evidence_weight * rweight * relevance_weight(s.relevance_score)
+        # Un-floored twin of the same product — see the /forecast path (retro#397).
+        valve_weight = (
+            s.credibility_weight * evidence_weight
+            * recency_weight(s.published_date, ref_date, settings.recency_half_life_days, floor=0.0)
+            * relevance_weight(s.relevance_score)
+        )
+        # Reporting-only twin with recency forced to neutral — see the
+        # /forecast path above (retro#458 Phase 2).
+        age_adjusted_weight = s.credibility_weight * evidence_weight * relevance_weight(s.relevance_score)
+        stances.append(s.stance)
+        weights.append(weight)
+        valve_weights.append(valve_weight)
+        age_adjusted_weights.append(age_adjusted_weight)
+        relevances.append(s.relevance_score)
+        settled_flags.append(s.settled)
+        settlement_dates.append(s.settlement_event_date)
+        published_dates.append(s.published_date)
+        source_ids.append(s.source_id)
+    return PoolRowArrays(
+        stances, weights, valve_weights, age_adjusted_weights, relevances, settled_flags,
+        settlement_dates, published_dates, source_ids,
+    )
+
+
 async def run_pool_aggregate(req: PoolAggregateRequest) -> PoolAggregateResponse:
     """Recompute a pooled estimate over a caller-supplied set of already-
     extracted per-source signals — no search and no extraction calls (retro
@@ -3467,13 +3596,7 @@ async def run_pool_aggregate(req: PoolAggregateRequest) -> PoolAggregateResponse
     # directly (already resolved onto the row, unlike the /forecast path which
     # derives it via a URL lookup) so the highest-credibility duplicate survives.
     n_before_dedupe = len(req.sources)
-    sources = dedupe_syndicated(
-        req.sources,
-        title_of=lambda s: _cluster_text_of(s) or "",
-        url_of=lambda s: s.url or "",
-        priority_of=lambda s: s.credibility_weight,
-        threshold=settings.syndication_title_similarity,
-    )
+    sources = dedupe_pool_sources(req.sources)
     if len(sources) < n_before_dedupe:
         logger.info(
             "event=syndication_dedupe_pool before=%d after=%d collapsed=%d",
@@ -3524,15 +3647,6 @@ async def run_pool_aggregate(req: PoolAggregateRequest) -> PoolAggregateResponse
         claim_strength_min=settings.confusion_flag_claim_strength_min,
         question_quantity=question_threshold(req.question_quantity),
     )
-    stances: list[float] = []
-    weights: list[float] = []
-    valve_weights: list[float] = []
-    age_adjusted_weights: list[float] = []
-    relevances: list[float] = []
-    settled_flags: list[bool] = []
-    settlement_dates: list[Optional[str]] = []
-    published_dates: list[Optional[str]] = []
-    source_ids: list[Optional[str]] = []
     # Whitelist, deliberately: only the eight scalars below reach the
     # estimator. PoolSourceInput also carries identity and per-claim data
     # (url / source_id / outlet / evidence_class / fact_signal + facets /
@@ -3552,42 +3666,10 @@ async def run_pool_aggregate(req: PoolAggregateRequest) -> PoolAggregateResponse
     # the same reason: the syndication dedup call above groups rows by URL (and
     # by claims_detail-derived title similarity) before this loop even starts —
     # again identity only, never a value in the weight formula below.
-    for s in sources:
-        rweight = recency_weight(
-            s.published_date, ref_date,
-            settings.recency_half_life_days, floor=settings.recency_floor,
-        )
-        # A row with no stored evidence_weight (legacy, pre-S2-cutover) falls back
-        # to its certainty under the same R3 cap the live path applies to an
-        # unclassified claim — the two are the same missing-data shape, and an
-        # uncapped fallback would let the rows we know least about weigh most
-        # (F10; 22 of 5729 prod COMPLETE rows, all above the cap, 2026-08-01).
-        evidence_weight = (
-            s.evidence_weight if s.evidence_weight is not None
-            else min(s.certainty, settings.evidence_class_weight_unclassified_cap)
-        )
-        # Same band-weight table as the /forecast path above (retro#394) — the two must not
-        # disagree about what a relevance score is worth, or a pool recompute would silently
-        # re-weight the very rows the live path already weighted.
-        weight = s.credibility_weight * evidence_weight * rweight * relevance_weight(s.relevance_score)
-        # Un-floored twin of the same product — see the /forecast path (retro#397).
-        valve_weight = (
-            s.credibility_weight * evidence_weight
-            * recency_weight(s.published_date, ref_date, settings.recency_half_life_days, floor=0.0)
-            * relevance_weight(s.relevance_score)
-        )
-        # Reporting-only twin with recency forced to neutral — see the
-        # /forecast path above (retro#458 Phase 2).
-        age_adjusted_weight = s.credibility_weight * evidence_weight * relevance_weight(s.relevance_score)
-        stances.append(s.stance)
-        weights.append(weight)
-        valve_weights.append(valve_weight)
-        age_adjusted_weights.append(age_adjusted_weight)
-        relevances.append(s.relevance_score)
-        settled_flags.append(s.settled)
-        settlement_dates.append(s.settlement_event_date)
-        published_dates.append(s.published_date)
-        source_ids.append(s.source_id)
+    (
+        stances, weights, valve_weights, age_adjusted_weights, relevances, settled_flags,
+        settlement_dates, published_dates, source_ids,
+    ) = pool_row_arrays(sources, ref_date)
 
     # Same builder as the live /forecast path above (retro#1120). Clustering here is
     # the first estimator use of claims_detail, which the whitelist comment above

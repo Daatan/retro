@@ -57,8 +57,6 @@ from typing import Awaitable, Callable, Iterator, Optional, Sequence
 from . import aggregation as _aggregation_mod
 from . import forecaster as _forecaster_mod
 from .aggregation import (
-    recency_weight,
-    relevance_weight,
     settlement_vote_validity,
     stance_to_prob,
 )
@@ -286,30 +284,16 @@ def parse_record(raw: dict) -> tuple[Optional[SnapshotRecord], Optional[str]]:
 
 
 def row_weights(sources: Sequence[PoolSourceInput], ref_date: str) -> list[float]:
-    """Re-derive each row's voting weight exactly as ``run_pool_aggregate``'s
-    per-source loop does (``forecaster.py``, the ``weight = ...`` line).
+    """Each row's voting weight, from the function ``run_pool_aggregate`` itself uses
+    (``forecaster.pool_row_arrays``).
 
     This is the **pre-pooling** weight: syndication dedup, cluster downweighting,
     ``cap_source_mass`` and settlement demotion all happen inside
     ``aggregate_pool`` and are not reflected here. That is exactly why the LOO
     attribution exists alongside it, and why V8 checks the two agree on which row
-    dominates — when they stop agreeing, this re-derivation has drifted from the
-    estimator and the mass signals (S4) are no longer describing the real pool.
+    dominates.
     """
-    out = []
-    for s in sources:
-        evidence_weight = (
-            s.evidence_weight
-            if s.evidence_weight is not None
-            else min(s.certainty, settings.evidence_class_weight_unclassified_cap)
-        )
-        rweight = recency_weight(
-            s.published_date, ref_date, settings.recency_half_life_days, floor=settings.recency_floor
-        )
-        out.append(
-            s.credibility_weight * evidence_weight * rweight * relevance_weight(s.relevance_score)
-        )
-    return out
+    return _forecaster_mod.pool_row_arrays(sources, ref_date).weights
 
 
 def _weighted_median(values: Sequence[float], weights: Sequence[float]) -> Optional[float]:

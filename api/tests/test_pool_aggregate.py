@@ -19,6 +19,8 @@ from forecast_api import aggregation, forecaster
 from forecast_api.config import settings as api_settings
 from forecast_api.models import PROVENANCE_SCHEMA_VERSION, PoolAggregateRequest, PoolSourceInput
 
+from .pool_call import aggregate_bare
+
 
 def _prob(stance: float) -> float:
     return (stance + 1.0) / 2.0
@@ -413,10 +415,10 @@ class TestMeanEvidenceAgeDays:
             defer_on_thin_evidence=False, settlement_min_sources=2, settlement_stance=0.94,
             logit_clamp=0.01, pool_dispersion_floor=0.0, today="2026-08-01",
         )
-        a = aggregation.aggregate_pool([0.5, -0.2], [1.0, 1.0], [0.8, 0.8], [False, False],
-                                       published_dates=["2026-08-01", "2026-08-01"], **kw)
-        b = aggregation.aggregate_pool([0.5, -0.2], [1.0, 1.0], [0.8, 0.8], [False, False],
-                                       published_dates=["2026-06-01", "2026-07-01"], **kw)
+        a = aggregate_bare([0.5, -0.2], [1.0, 1.0], [0.8, 0.8], [False, False],
+                           published_dates=["2026-08-01", "2026-08-01"], **kw)
+        b = aggregate_bare([0.5, -0.2], [1.0, 1.0], [0.8, 0.8], [False, False],
+                           published_dates=["2026-06-01", "2026-07-01"], **kw)
         assert (a.mean, a.ci_low, a.ci_high) == (b.mean, b.ci_low, b.ci_high)
         assert a.mean_evidence_age_days == 0.0
         assert b.mean_evidence_age_days == pytest.approx((61 + 31) / 2)

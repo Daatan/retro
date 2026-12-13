@@ -19,8 +19,11 @@ from __future__ import annotations
 
 import pytest
 
-from forecast_api.aggregation import aggregate_pool, event_date_state, settlement_vote_validity
+from forecast_api.aggregation import event_date_state, settlement_vote_validity
 from forecast_api.config import settings as api_settings
+
+# `aggregate_pool` over `BARE_POOL` (tests/pool_call.py): every optional rule off unless a test turns it on.
+from .pool_call import aggregate_bare as aggregate_pool
 
 TODAY = "2026-07-17"
 

@@ -24,8 +24,10 @@ from __future__ import annotations
 
 import pytest
 
-from forecast_api.aggregation import aggregate_pool
 from forecast_api.config import settings as api_settings
+
+# `aggregate_pool` over `BARE_POOL` (tests/pool_call.py): every optional rule off unless a test turns it on.
+from .pool_call import aggregate_bare as aggregate_pool
 
 
 def _kwargs(**overrides):

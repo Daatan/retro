@@ -481,3 +481,44 @@ async def test_snapshot_of_both_paths_under_distinct_settings(monkeypatch, caplo
         "live": _snapshot_payload(r.live[0]),
         "recompute": _snapshot_payload(r.pool[0]),
     })
+
+
+def _keyword_only_parameters() -> dict[str, inspect.Parameter]:
+    from forecast_api.aggregation import aggregate_pool
+
+    params = inspect.signature(aggregate_pool).parameters
+    return {n: p for n, p in params.items() if p.kind is p.KEYWORD_ONLY}
+
+
+def test_the_bridge_supplies_every_argument_of_aggregate_pool():
+    """`aggregate_pool` has no defaults (retro#1219), and production reaches it through
+    `**pool_kwargs_for_ids(...)`, a dict the type checker cannot see into. A parameter added
+    to one side only would be a TypeError on a live request; this catches it here. `today`
+    is the one optional argument: live `/forecast` leaves it out."""
+    params = _keyword_only_parameters()
+    assert {n for n, p in params.items() if p.default is not p.empty} == {"today"}
+
+    per_call = dict(
+        cluster_ids=None, event_key_ids=None, claim_direction=None, claim_deadline=None,
+        claim_created_at=None, claim_archetype=None, settlement_event_dates=[],
+        published_dates=[], valve_weights=[], age_adjusted_weights=[], source_ids=[],
+    )
+    with_today = forecaster.pool_kwargs_for_ids(today="2026-01-01", **per_call)
+    without = forecaster.pool_kwargs_for_ids(today=forecaster.OMIT_TODAY, **per_call)
+    assert set(with_today) == set(params)
+    assert set(without) == set(params) - {"today"}
+
+
+def test_bare_pool_names_every_optional_argument():
+    """`tests/pool_call.BARE_POOL` (what a rule-by-rule test runs under) plus the eight
+    arguments such a test always sets is the whole signature, so a new parameter cannot be
+    left to an accident there either."""
+    from .pool_call import BARE_POOL
+
+    always_set = {
+        "relevance_weight_floor", "decisiveness_floor", "thin_evidence_ci_inflation",
+        "defer_on_thin_evidence", "settlement_min_sources", "settlement_stance",
+        "logit_clamp", "pool_dispersion_floor",
+    }
+    assert set(BARE_POOL) | always_set | {"today"} == set(_keyword_only_parameters())
+    assert not set(BARE_POOL) & always_set

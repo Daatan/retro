@@ -133,6 +133,7 @@ async def _run_case(
             out, usage = await llm.complete_structured(
                 model, ExtractionOutput, prompt, max_tokens=settings.extractor_max_tokens,
                 timeout=180, cached_prefix=PROMPT_PREFIX, thinking=thinking,
+                reasoning_effort=_arm_reasoning_effort(),
             )
         except Exception as exc:  # noqa: BLE001 — report, keep going
             print(f"    [{case.id}] EXCEPTION: {type(exc).__name__}: {exc}")
@@ -141,6 +142,14 @@ async def _run_case(
         article_out.append({f: _article_value(out, f) for f in _ARTICLE_FIELDS})
         usage_out.append(dict(usage or {}))
     return runs_out, article_out, usage_out
+
+
+def _arm_reasoning_effort() -> str | None:
+    """The live extractor's Gemini thinking level (retro#1180: `extractor_reasoning_effort`,
+    "low" in prod), passed the way `extractor._call_extractor` passes it, so a Gemini arm
+    measures what ships. `llm` sends it to gemini ids only. For the model's default level set
+    `EXTRACTOR_REASONING_EFFORT=` (empty) for the run."""
+    return settings.extractor_reasoning_effort or None
 
 
 def _arm_thinking(*, no_thinking: bool) -> bool:
@@ -176,6 +185,7 @@ async def _cmd_run(args: argparse.Namespace) -> None:
         "git_commit": _git_commit(),
         "model": model,
         "thinking": thinking,
+        "reasoning_effort": _arm_reasoning_effort(),
         "use_control_description": args.use_control_description,
         "cases": {
             c.id: {

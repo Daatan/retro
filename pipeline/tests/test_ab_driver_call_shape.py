@@ -54,3 +54,12 @@ def test_an_arm_thinks_exactly_when_the_live_extractor_does(monkeypatch):
     assert ab._arm_thinking(no_thinking=True) is False
     monkeypatch.setattr(settings, "extractor_thinking", False)
     assert ab._arm_thinking(no_thinking=False) is False
+
+
+def test_passes_the_live_reasoning_effort(monkeypatch):
+    """retro#1180: the live extractor sends `extractor_reasoning_effort` to Gemini; an arm that
+    left it out measured the model's default thinking level, which prod does not run."""
+    monkeypatch.setattr(settings, "extractor_reasoning_effort", "low")
+    assert _calls(monkeypatch, thinking=True)[0]["reasoning_effort"] == "low"
+    monkeypatch.setattr(settings, "extractor_reasoning_effort", "")
+    assert _calls(monkeypatch, thinking=True)[0]["reasoning_effort"] is None

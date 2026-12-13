@@ -43,6 +43,9 @@ no thinking, so every arm after the retro#921 switch measured a config nobody sh
 re-run any pre-fix baseline instead of comparing against it. For a model without
 thinking (e.g. a Haiku 4.5 comparison arm, retro#984) pass
 `--model <id> --no-thinking`. The results JSON records `thinking` beside `model`.
+A Gemini arm also gets the live thinking level, `settings.extractor_reasoning_effort`
+(`low` in prod since retro#1180), and the JSON records it as `reasoning_effort`. To measure
+the model's default level instead, run with `EXTRACTOR_REASONING_EFFORT=` (empty).
 
 The exit code of `compare` **is** the zero-regression gate: `0` means no
 in-scope case lost a facet it used to satisfy. Improvements and no-change

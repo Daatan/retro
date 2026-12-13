@@ -1701,8 +1701,9 @@ def aggregate_pool(
     Every keyword argument but ``today`` is required (retro#1219). Production
     fills them from settings in ``forecaster.pool_kwargs_for_ids``, the one
     place that names every setting this function reads; a default here would
-    be a second configuration, and four of the old ones differed from what
-    production runs. Call it through that function to get production's
+    be a second configuration, and four of the old ones differed from the
+    settings defaults (a fifth, the strata map, was ``None`` against the
+    loaded map). Call it through that function to get production's
     arithmetic.
 
     This is every step ``forecast_api.forecaster.run_forecast`` performs

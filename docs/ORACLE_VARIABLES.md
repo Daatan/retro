@@ -3497,8 +3497,8 @@ made Nova Lite worse (retro#683 v9b/v9c).
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `extractor_thinking` (`EXTRACTOR_THINKING`) | `true` | Adaptive thinking on extractor calls. Without it, 5.5 inverted the sign on negated questions: 31% correct on the twin-consistency check, vs 100% with thinking and 76% for 4.5. Costs about 2x completion tokens and +5 s per call, against a ~9x lower list price. No effect on other models. |
-| `extractor_max_tokens` (`EXTRACTOR_MAX_TOKENS`) | `8000` | Output cap. Thinking spends part of it (~2.7k completion tokens per article). Turning thinking off would let it go back near 2200. The default is the `extractor` role's `max_tokens` in `pipeline/models.yaml` (retro#1102); the env still wins. |
+| `extractor_thinking` (`EXTRACTOR_THINKING`) | `true` | Haiku 5.x only; Gemini 3.8 Flash, the extractor since retro#1180, thinks by default and gets no thinking param. Adaptive thinking on extractor calls. Without it, 5.5 inverted the sign on negated questions: 31% correct on the twin-consistency check, vs 100% with thinking and 76% for 4.5. Costs about 2x completion tokens and +5 s per call, against a ~9x lower list price. No effect on other models. |
+| `extractor_max_tokens` (`EXTRACTOR_MAX_TOKENS`) | `32000` | Output cap, thinking included. 32000 since the move to Gemini 3.8 Flash (retro#1180): its median is ~2.2k completion tokens, but 18 of 700 gate calls wrote 8k+ (up to 22.8k), which the old 8000 cap would truncate into a failed extraction. Was 8000 for Haiku 5.5 with thinking (~2.7k per article). The default is the `extractor` role's `max_tokens` in `pipeline/models.yaml` (retro#1102); the env still wins. |
 
 `tm.llm` omits `temperature` for models that reject it (retro#916/#922). Since retro#1102 step
 4b it reads the rule per model id from `pipeline/models.yaml` `models:` (`temperature: ignore`),

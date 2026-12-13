@@ -73,7 +73,7 @@ def test_batch_file_moves_both_batch_claude_stages_and_nothing_else(tmp_path, mo
     for k, (v, _f) in env.items():
         monkeypatch.setenv(k, v)
     s = PipelineSettings(_env_file=None)
-    assert s.extractor_model == "vertex_ai/claude-haiku-5-5@default"
+    assert s.extractor_model == "vertex_ai/gemini-3.8-flash"
     assert s.aggregator_model == "vertex_ai/claude-haiku-4-5@20251001"
     assert s.claude_vertex_location == env["CLAUDE_VERTEX_LOCATION"][0]
     assert s.threshold_extractor_model == ""
@@ -88,13 +88,25 @@ def test_batch_and_live_lanes_run_the_same_extractor(tmp_path):
     assert batch["EXTRACTOR_MODEL"][0] == live["EXTRACTOR_MODEL"][0]
 
 
-def test_extractor_file_sets_a_vertex_claude_extractor(tmp_path, monkeypatch):
+def test_extractor_file_sets_the_vertex_extractor(tmp_path, monkeypatch):
     env = _env_of(tmp_path, ["vertex-claude-extractor.conf"])
     for k, (v, _f) in env.items():
         monkeypatch.setenv(k, v)
     s = PipelineSettings(_env_file=None)
-    assert s.extractor_model == "vertex_ai/claude-haiku-5-5@default"
+    assert s.extractor_model == "vertex_ai/gemini-3.8-flash"
     assert s.claude_vertex_location == env["CLAUDE_VERTEX_LOCATION"][0]
+
+
+@pytest.mark.parametrize("service,dropin_dir", [
+    ("oracle-api", DROPIN_DIR), ("truthmachine", BATCH_DROPIN_DIR)])
+def test_each_lane_gives_the_gemini_extractor_a_global_location(tmp_path, service, dropin_dir):
+    """retro#1180: a vertex_ai/gemini-* extractor reads VERTEXAI_LOCATION, which no
+    vertex-claude-*.conf may set. Each lane's committed Gemini gatekeeper drop-in sets it to
+    `global`, the location 3.8 Flash is served from; installed beside it, the extractor gets it."""
+    committed = sorted(p.name for p in dropin_dir.glob("*.conf"))
+    env = _env_of(tmp_path, committed, dropin_dir)
+    assert env["EXTRACTOR_MODEL"][0].startswith("vertex_ai/gemini-")
+    assert env["VERTEXAI_LOCATION"][0] == "global"
 
 
 def test_judge_file_sets_a_vertex_claude_judge(tmp_path, monkeypatch):
@@ -123,7 +135,7 @@ def test_installed_beside_every_committed_dropin_the_vertex_values_win(tmp_path)
     without = _env_of(tmp_path / "before", [n for n in committed if n not in VERTEX_FILES])
     with_all = _env_of(tmp_path / "after", committed)
 
-    assert with_all["EXTRACTOR_MODEL"] == ("vertex_ai/claude-haiku-5-5@default", "vertex-claude-extractor.conf")
+    assert with_all["EXTRACTOR_MODEL"] == ("vertex_ai/gemini-3.8-flash", "vertex-claude-extractor.conf")
     assert with_all["JUDGE_MODEL"][1] == "vertex-claude-judge.conf"
     for key in ("VERTEXAI_LOCATION", "RELEVANCE_MODEL"):
         assert with_all[key] == without[key]

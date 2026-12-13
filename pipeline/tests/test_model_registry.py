@@ -23,7 +23,7 @@ from tm.config import Settings
 # calibrate_edges. A change here is a model change: make it on purpose, with the goldens.
 REGISTRY_MODELS = {
     "gatekeeper": "bedrock/us.amazon.nova-micro-v1:0",
-    "extractor": "vertex_ai/claude-haiku-5-5@default",
+    "extractor": "vertex_ai/gemini-3.8-flash",  # retro#1180, 2026-12-13 (was Haiku 5.5)
     "aggregator": "vertex_ai/claude-haiku-4-5@20251001",
     "judge": "vertex_ai/claude-haiku-4-5@20251001",
     "jev_gate_ab": "bedrock/us.amazon.nova-micro-v1:0",

@@ -12,8 +12,10 @@ integer ids). No claim text and no URL is stored.
 
 **What a what-if can vary.** Any setting read by `pool_row_arrays`, `pool_kwargs_for_ids`
 or `aggregate_pool`: the recency half-life and floor, the relevance floor, the logit clamp,
-the settlement rules, the cluster and source discounts. It cannot vary the three text
+the settlement rules, the cluster and event-key discounts. It cannot vary the three text
 thresholds the ids were frozen under (`TEXT_SETTINGS`); `settings_overrides` refuses them.
+A setting applied when an article is extracted (the evidence-class weights, credibility)
+is already inside the stored numbers, so overriding it moves nothing.
 
 **Nothing here copies pool arithmetic.** `replay_pool` calls the functions
 `run_pool_aggregate` calls, with the clock passed in (`ref_date` and `today` are the
@@ -22,8 +24,10 @@ snapshot's own date). It stops before the settlement match gate, which is the on
 even where production's gate vetoed the pin. `PoolReplay.settled` says when that applies.
 
 `source_ids` are replayed as `None`, as in production: daatan does not send `source_id`,
-so the per-source cap and the strata balance see no groups. The stored site is there to
-read a result by, and for the day that changes.
+so the per-source cap, the harmonic discount and the strata balance treat every row as a
+source of its own. A what-if on those settings shows what production would do with today's
+payload, which is a per-row rule, not a per-outlet one. The stored site is there to read a
+result by. A forecast is named by its public slug; daatan's internal id is not stored.
 """
 from __future__ import annotations
 
@@ -52,7 +56,7 @@ CORPUS_VERSION = 1
 #: Column order of one stored row.
 COLUMNS = (
     "stance", "certainty", "credibility_weight", "relevance_score", "evidence_weight",
-    "published_date", "settled", "settlement_event_date", "outlet",
+    "published_date", "settled", "settlement_event_date", "site",
 )
 
 #: Settings that shaped the frozen dedup and group ids. A what-if cannot vary them.
@@ -74,14 +78,13 @@ class FrozenRow:
     published_date: Optional[str]
     settled: bool
     settlement_event_date: Optional[str]
-    outlet: Optional[str]
+    site: Optional[str]
     source_id: None = None
 
 
 @dataclass(frozen=True)
 class FrozenPool:
-    id: str
-    slug: Optional[str]
+    slug: str
     status: Optional[str]
     at: str
     claim_direction: Optional[str]
@@ -190,8 +193,7 @@ def settings_overrides(overrides: Mapping[str, Any]) -> Iterator[dict[str, tuple
 
 @dataclass(frozen=True)
 class WhatIfRow:
-    id: str
-    slug: Optional[str]
+    slug: str
     rows: int
     before: PoolReplay
     after: PoolReplay
@@ -214,7 +216,7 @@ def what_if(pools: Sequence[FrozenPool], overrides: Mapping[str, Any]) -> list[W
     before = [replay_pool(p) for p in pools]
     with settings_overrides(overrides):
         after = [replay_pool(p) for p in pools]
-    return [WhatIfRow(p.id, p.slug, len(p.rows), b, a) for p, b, a in zip(pools, before, after)]
+    return [WhatIfRow(p.slug, len(p.rows), b, a) for p, b, a in zip(pools, before, after)]
 
 
 def summarize(rows: Sequence[WhatIfRow]) -> dict[str, Any]:
@@ -255,6 +257,8 @@ def freeze_record(raw: dict) -> tuple[Optional[dict], Optional[str]]:
         return None, "not_public"
     if raw.get("status") in UNPUBLISHED_STATUSES:
         return None, "unpublished"
+    if not raw.get("slug"):
+        return None, "no_slug"
     rec, skip = parse_record(raw)
     if rec is None:
         return None, skip
@@ -264,8 +268,7 @@ def freeze_record(raw: dict) -> tuple[Optional[dict], Optional[str]]:
     kept = dedupe_pool_sources(sources)
     cluster_ids, event_key_ids = pool_group_ids(kept, _question_hash(rec.claim))
     return {
-        "id": rec.prediction_id,
-        "slug": raw.get("slug"),
+        "slug": raw["slug"],
         "status": rec.status,
         "at": rec.snapshot_created_at,
         "claim_direction": rec.claim_direction,
@@ -294,8 +297,7 @@ def pool_from_record(rec: Mapping[str, Any]) -> FrozenPool:
         return tuple(value) if value is not None else None
 
     return FrozenPool(
-        id=rec["id"],
-        slug=rec.get("slug"),
+        slug=rec["slug"],
         status=rec.get("status"),
         at=rec["at"],
         claim_direction=rec.get("claim_direction"),
@@ -309,7 +311,7 @@ def pool_from_record(rec: Mapping[str, Any]) -> FrozenPool:
             FrozenRow(
                 stance=r[0], certainty=r[1], credibility_weight=r[2], relevance_score=r[3],
                 evidence_weight=r[4], published_date=r[5], settled=bool(r[6]),
-                settlement_event_date=r[7], outlet=r[8],
+                settlement_event_date=r[7], site=r[8],
             )
             for r in rec["rows"]
         ),
@@ -326,7 +328,7 @@ def baseline_of(replay: PoolReplay) -> Optional[float]:
 
 def build_corpus(raws: Sequence[dict]) -> tuple[list[dict], dict[str, int]]:
     """Freeze every dumped forecast and stamp each record with its replay under the
-    current settings. Returns `(records sorted by id, skip counts)`."""
+    current settings. Returns `(records sorted by slug, skip counts)`."""
     records: list[dict] = []
     skips: dict[str, int] = {}
     for raw in raws:
@@ -336,7 +338,7 @@ def build_corpus(raws: Sequence[dict]) -> tuple[list[dict], dict[str, int]]:
             continue
         rec["baseline"] = baseline_of(replay_pool(pool_from_record(rec)))
         records.append(rec)
-    records.sort(key=lambda r: r["id"])
+    records.sort(key=lambda r: r["slug"])
     return records, skips
 
 

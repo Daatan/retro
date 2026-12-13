@@ -83,12 +83,18 @@ def cmd_run(args: argparse.Namespace) -> int:
             note = "  [pinned]"
         if (r.before.percent is None) != (r.after.percent is None):
             note += f"  [{r.before.reason or 'pooled'} -> {r.after.reason or 'pooled'}]"
-        print(f"{_pct(r.before.percent)} {_pct(r.after.percent)} {delta} {r.rows:>5}  {r.slug or r.id}{note}")
+        print(f"{_pct(r.before.percent)} {_pct(r.after.percent)} {delta} {r.rows:>5}  {r.slug}{note}")
     if len(moved) > args.top:
         print(f"... and {len(moved) - args.top} more (--top)")
     print()
     for key, value in summary.items():
         print(f"{key:<20}{value}")
+    if not moved:
+        print(
+            "\nNothing moved. Either the change has no effect on these pools, or the replay "
+            "does not read this setting: a weight applied when an article is extracted is "
+            "already inside the stored numbers. See docs/HARNESSES.md."
+        )
     if args.out:
         args.out.write_text(json.dumps({
             "corpus": {k: header.get(k) for k in ("pools", "rows", "dump_at", "built_from")},
@@ -96,7 +102,7 @@ def cmd_run(args: argparse.Namespace) -> int:
             "summary": summary,
             "rows": [
                 {
-                    "id": r.id, "slug": r.slug, "rows": r.rows,
+                    "slug": r.slug, "rows": r.rows,
                     "before": r.before.percent, "after": r.after.percent, "delta": r.delta,
                     "before_settled": r.before.settled, "after_settled": r.after.settled,
                     "before_reason": r.before.reason, "after_reason": r.after.reason,
@@ -120,8 +126,8 @@ def cmd_check(args: argparse.Namespace) -> int:
 
 def cmd_rebaseline(args: argparse.Namespace) -> int:
     moved = pc.rebaseline(args.corpus)
-    for pool, new in sorted(moved, key=lambda m: m[0].slug or m[0].id):
-        print(f"{_pct(pool.baseline)} -> {_pct(new)}  {pool.slug or pool.id}")
+    for pool, new in sorted(moved, key=lambda m: m[0].slug):
+        print(f"{_pct(pool.baseline)} -> {_pct(new)}  {pool.slug}")
     print(f"{len(moved)} baselines restamped in {args.corpus}")
     return 0
 

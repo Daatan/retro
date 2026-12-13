@@ -40,7 +40,7 @@ def corpus() -> tuple[dict, list[pc.FrozenPool]]:
 def test_every_pool_replays_to_its_baseline(corpus):
     _header, pools = corpus
     moved = [
-        (p.slug or p.id, p.baseline, now)
+        (p.slug, p.baseline, now)
         for p in pools
         if (now := pc.baseline_of(pc.replay_pool(p))) != pytest.approx(p.baseline, abs=1e-6)
     ]
@@ -67,11 +67,21 @@ def test_corpus_is_a_real_sample(corpus):
     assert any(pc.replay_pool(p).settled for p in pools)
 
 
+def test_corpus_still_matches_what_production_stored(corpus):
+    """The baselines above compare this code with itself. This one ties the replay to the
+    whole percents production stored for the same rosters, as counted when the corpus was
+    built: a refactor that moves a real pool away from its published number fails here even
+    if someone restamps the baselines."""
+    header, pools = corpus
+    assert pc.fidelity(pools) == header["stored_match_at_build"]
+    assert header["stored_match_at_build"]["same"] >= 0.9 * len(pools)
+
+
 def test_corpus_holds_no_article_text():
     with gzip.open(CORPUS, "rt", encoding="utf-8") as fh:
         header, *records = [json.loads(line) for line in fh]
     allowed = {
-        "id", "slug", "status", "at", "claim_direction", "claim_deadline", "claim_created_at",
+        "slug", "status", "at", "claim_direction", "claim_deadline", "claim_created_at",
         "claim_archetype", "stored_percent", "stored_settled", "rows_in", "cluster_ids",
         "event_key_ids", "rows", "baseline",
     }
@@ -122,7 +132,7 @@ def _source(i: int, **over) -> dict:
 
 def _raw(sources: list[dict], **over) -> dict:
     base = {
-        "pid": "pred-1", "slug": "a-test-forecast", "is_public": True,
+        "pid": "cmtestinternalid0001", "slug": "a-test-forecast", "is_public": True,
         "claim": "Something testable happens before the deadline", "status": "ACTIVE",
         "claim_created_at": "2026-08-01T00:00:00", "claim_direction": "ARRIVAL",
         "claim_deadline": "2026-12-31", "claim_archetype": "DIFFUSE",
@@ -201,12 +211,14 @@ def test_freezing_keeps_the_site_and_drops_the_text():
     assert [row[8] for row in frozen["rows"]] == [f"site{i}.example" for i in range(4)]
     assert "Parliament" not in json.dumps(frozen)
     assert "story-" not in json.dumps(frozen)
+    assert "cmtestinternalid0001" not in json.dumps(frozen)
 
 
 @pytest.mark.parametrize("over,reason", [
     ({"is_public": False}, "not_public"),
     ({"status": "DRAFT"}, "unpublished"),
     ({"status": "VOID"}, "unpublished"),
+    ({"slug": None}, "no_slug"),
 ])
 def test_unpublished_forecasts_are_not_frozen(over, reason):
     assert pc.freeze_record(_raw(POOLS["ordinary"], **over)) == (None, reason)
@@ -270,25 +282,25 @@ def test_what_if_with_no_change_moves_nothing(corpus):
 
 
 def test_write_is_byte_stable_and_round_trips(tmp_path):
-    records, skips = pc.build_corpus([_raw(POOLS[n], pid=n) for n in sorted(POOLS)])
+    records, skips = pc.build_corpus([_raw(POOLS[n], slug=n) for n in sorted(POOLS)])
     assert skips == {}
     a, b = tmp_path / "a.gz", tmp_path / "b.gz"
     pc.write_corpus(a, records, source={"dump_at": "2026-08-10"})
     pc.write_corpus(b, records, source={"dump_at": "2026-08-10"})
     assert a.read_bytes() == b.read_bytes()
     header, pools = pc.read_corpus(a)
-    assert [p.id for p in pools] == sorted(POOLS)
+    assert [p.slug for p in pools] == sorted(POOLS)
     assert header["pools"] == len(POOLS)
 
 
 def test_rebaseline_restamps_only_what_moved(tmp_path):
-    records, _ = pc.build_corpus([_raw(POOLS[n], pid=n) for n in sorted(POOLS)])
+    records, _ = pc.build_corpus([_raw(POOLS[n], slug=n) for n in sorted(POOLS)])
     path = tmp_path / "c.gz"
     pc.write_corpus(path, records, source={})
     assert pc.rebaseline(path) == []
     with pc.settings_overrides({"recency_half_life_days": 2.0}):
         moved = pc.rebaseline(path)
-        assert {p.id for p, _ in moved} >= {"ordinary"}
+        assert {p.slug for p, _ in moved} >= {"ordinary"}
         _header, pools = pc.read_corpus(path)
         assert all(pc.baseline_of(pc.replay_pool(p)) == p.baseline for p in pools)
     assert pc.rebaseline(path) != []

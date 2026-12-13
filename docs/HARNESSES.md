@@ -5,7 +5,7 @@ run costs, and what data it needs. "Free" means no model call and no network.
 
 | You changed | Run | Cost | Data |
 |---|---|---|---|
-| A pool setting (recency half-life or floor, relevance floor, logit clamp, settlement rules, cluster or source discounts) | `cd api && uv run python scripts/pool_whatif.py run --set NAME=VALUE` | Free, about 1 s | The frozen pool corpus, in the repo |
+| A pool setting (recency half-life or floor, relevance floor, logit clamp, settlement rules, cluster or event-key discounts) | `cd api && uv run python scripts/pool_whatif.py run --set NAME=VALUE` | Free, about 1 s | The frozen pool corpus, in the repo |
 | Pool arithmetic (`aggregation.py`, the weight formula in `forecaster.py`) | `cd api && uv run pytest tests/test_pool_corpus.py tests/test_aggregation_matrix.py tests/test_pool_kwargs_parity.py` | Free, seconds | The corpus and the pinned cases, in the repo |
 | Anything that should leave published numbers where they are | `cd api && uv run python scripts/scan_outlier_estimates.py score dump.jsonl` ([`OUTLIER_SCAN.md`](./OUTLIER_SCAN.md)) | Free, minutes | A fresh production dump |
 | The extractor prompt or model | `pipeline/scripts/ab_extractor_prompt.py` ([`AB_HARNESS.md`](./AB_HARNESS.md)) | Paid model calls | The fixed case sample in `pipeline/scripts/ab_cases/` |
@@ -27,7 +27,8 @@ check is a paid run (retro#1218, "Also found").
 every public, published forecast whose newest evidence snapshot had a usable roster
 on the dump date (229 forecasts and 47,136 rows on 2026-12-13, 0.7 MB). Each row
 holds the numbers and dates the pool arithmetic reads, plus the article's site.
-It holds no claim text and no URL.
+It holds no claim text, no URL and no internal id: a forecast is named by its
+public slug.
 
 ```bash
 cd api
@@ -42,8 +43,8 @@ uv run python scripts/pool_whatif.py run --set logit_clamp=0.02 --out whatif.jso
 uv run python scripts/pool_whatif.py check
 ```
 
-`--set` takes any `ApiSettings` field by name. A setting the pool does not read
-moves nothing, and the run says so (`moved 0`).
+`--set` takes any `ApiSettings` field by name. When nothing moves, the run says
+that the replay may not read that setting at all (see the limits below).
 
 ### What it replays, and what it cannot
 
@@ -53,7 +54,7 @@ every deadline check are measured from the snapshot's date, not from today.
 `tests/test_pool_corpus.py` holds the replay equal to `run_pool_aggregate` on
 pools that have text.
 
-Three limits:
+Five limits:
 
 - **Text thresholds are frozen.** The syndication dedup and the cluster and
   event-key ids are computed from claim text when the corpus is built, by the
@@ -67,10 +68,20 @@ Three limits:
   pools on 2026-12-13; `check` counts them as `pin_differs`).
 - **The pooled number, not the published one.** daatan applies the evidence-age
   glide on top (daatan's `scripts/replay-glide.ts` replays that step).
+- **Extraction-time weights are already inside the numbers.** The evidence-class
+  weights and source credibility are applied when an article is extracted and
+  stored as `evidence_weight` and `credibility_weight`. Overriding their settings
+  moves nothing.
+- **Source settings act per row.** daatan sends no `source_id`, so
+  `max_source_share`, the harmonic discount and the strata balance treat each row
+  as a source of its own, in production and here alike. A what-if on them shows
+  what production would do with today's payload, not a per-outlet rule.
 
 On 2026-12-13 the replay gave the whole percent production had stored for 221 of
-229 pools, and was within one point for 2 more. The 3 further off were stored in
-August, under earlier rules.
+229 pools, and was within one point for 2 more. Three are 2 to 3 points off (their
+snapshots date from August; the cause was not investigated), 2 differ on the pin
+and 1 abstains. `test_corpus_still_matches_what_production_stored` holds these
+counts.
 
 ### When the corpus test fails
 

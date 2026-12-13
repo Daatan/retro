@@ -329,8 +329,9 @@ roles:
       temperature: 0.0
     timeout_ms: 90000
     note: >-
-      /forecast's live gate (oracle-api). Model today: gatekeeper_model, which oracle-api has no
-      drop-in for, so prod runs this id.
+      /forecast's live gate (oracle-api). Model today: gatekeeper_model. Prod since 2026-12-13:
+      the drop-in gatekeeper-vertex-forecast.conf runs Gemini 3.5 Flash-Lite on Vertex AI
+      (Daatan/platform#69).
   relevance:
     provider: litellm
     model: bedrock/us.amazon.nova-micro-v1:0

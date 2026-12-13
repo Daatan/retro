@@ -795,17 +795,17 @@ _ROLE_WIRE = {
 # setting. After a deploy this is the checklist for oracle_log.txt (oracle-api) and
 # pipeline_log.txt (truthmachine).
 _LIVE_SOURCE = {
-    "oracle-api": {"gatekeeper": "registry", "extractor": "env", "judge": "env",
+    "oracle-api": {"gatekeeper": "env", "extractor": "env", "judge": "env",
                    "jev_gate_ab": "registry"},
     "truthmachine": {"gatekeeper": "env", "extractor": "env", "aggregator": "env"},
 }
 
 # The `env` lines that carry a `registry_model=`: the drop-in's id differs from the registry's.
 # Since step 5 the registry holds the live extractor, judge and aggregator ids, so only the
-# batch gatekeeper differs (Gemini by drop-in, Nova Micro in the registry, which /forecast's
-# gate runs).
+# gatekeepers differ: Gemini by drop-in in both processes (batch since 2026-12-04, /forecast
+# since 2026-12-13), Nova Micro in the registry.
 _LIVE_DIFFERS_FROM_REGISTRY = {
-    "oracle-api": set(),
+    "oracle-api": {"gatekeeper"},
     "truthmachine": {"gatekeeper"},
 }
 

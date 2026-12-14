@@ -785,6 +785,21 @@ class ApiSettings(BaseSettings):
     # A semantic judgment about aspect and role — the class Nova Lite failed on in
     # the adjacent-event A/B (see docs/ORACLE_VARIABLES.md). None = `judge_model`.
     settlement_verifier_model: Optional[str] = None
+    # retro#1225: what a Gemini verifier needs on top of the role's params (pipeline/models.yaml).
+    # A Gemini 3.x model thinks by default and the thoughts are spent out of max_tokens: at the
+    # role's 200 tokens Gemini 3.8 Flash had its replies cut off (33 of 177 samples), and a
+    # cut-off reply is an errored verdict that fails open. `reasoning_effort` is litellm's name
+    # for the thinking level; tm.llm sends it to gemini ids only. Unset = the role's own call.
+    settlement_verifier_max_tokens: Optional[int] = None
+    settlement_verifier_reasoning_effort: str = ""
+    # retro#1225: the model whose stored verdicts a NEW verifier model keeps. The verdict store
+    # keys on the model, so without this a model switch re-decides every remembered verdict on
+    # the next recompute, and a veto that flips pins for good (daatan's `settled` latch is
+    # one-way; that ratchet is what the store exists to stop). When set, a miss under the current
+    # model is looked up under this one, and a hit is used and copied to the current model's key.
+    # Only an unchanged prompt (same question, direction and votes) can hit, so new evidence is
+    # still decided by the current model. None = no carry-over.
+    settlement_verdict_carryover_model: Optional[str] = None
     # retro#532 — decide each verdict ONCE, then remember it. The gate's
     # verdict is not idempotent even at temperature=0 (6 of the 13 questions
     # it ever saw twice returned both verdicts on an unchanged vote-set), and
@@ -905,6 +920,9 @@ class ApiSettings(BaseSettings):
     premise_verifier_enabled: bool = False
     premise_verifier_enforce: bool = False
     premise_verifier_model: Optional[str] = None
+    # retro#1225: as the settlement verifier's two, for a Gemini premise verifier.
+    premise_verifier_max_tokens: Optional[int] = None
+    premise_verifier_reasoning_effort: str = ""
     premise_verifier_timeout_seconds: int = Field(default_factory=default_timeout_s("premise_verifier"))
 
     # Jev shadow extraction (retro#840) — shadow/log-only, off by default. After the

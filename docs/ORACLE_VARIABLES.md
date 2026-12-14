@@ -2234,6 +2234,8 @@ never triggers, zero added cost — the same additive/fail-open framing
 | `premise_verifier_enabled` | `False` | Master switch. While off, the check never runs and never spends a token. |
 | `premise_verifier_enforce` | `False` | Unread this slice — reserved for the follow-up that acts on the verdict. |
 | `premise_verifier_model` | `None` | Falls back to a per-request `model`, then `judge_model` (Claude Haiku 4.5) — not to `extractor_model` since retro#911. |
+| `premise_verifier_max_tokens` | `None` | Overrides the role's `max_tokens` (200) for this call. For a Gemini model, which spends its thoughts out of the cap (retro#1225). |
+| `premise_verifier_reasoning_effort` | `""` | Gemini's thinking level (litellm `reasoning_effort`), sent to a Gemini id only. Empty sends nothing. |
 | `premise_verifier_timeout_seconds` | `12` | Per-call timeout; a timeout is fail-open, not a `dead=True`. The default is the `premise_verifier` role's `timeout_ms` in `pipeline/models.yaml` (retro#1102); the env wins. |
 
 ### Explicitly out of scope for this slice

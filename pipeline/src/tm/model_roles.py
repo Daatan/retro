@@ -109,6 +109,22 @@ def role_params(role: str) -> dict[str, Any]:
     return dict(registry().role(role).params)
 
 
+def stage_call_params(
+    role: str, *, max_tokens: int | None = None, reasoning_effort: str | None = None,
+) -> dict[str, Any]:
+    """`role_params(role)` with a stage's two optional overrides (retro#1225), for a judge stage
+    that can be pointed at a Gemini model by its own `*_model` setting. A Gemini 3.x model thinks
+    by default and spends the thoughts out of `max_tokens`, so such a stage needs a thinking level
+    and a larger cap than the role's. Both come from the stage's settings; unset (None, 0 or "")
+    they add nothing, so the call is the role's own."""
+    params = role_params(role)
+    if max_tokens:
+        params["max_tokens"] = max_tokens
+    if reasoning_effort:
+        params["reasoning_effort"] = reasoning_effort
+    return params
+
+
 def role_timeout_s(role: str) -> int:
     """The role's `timeout_ms` as the call's `timeout`: whole seconds, an int, as the call sites
     always sent it."""

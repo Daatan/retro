@@ -78,3 +78,16 @@ def test_a_failing_model_config_log_does_not_stop_startup(monkeypatch, caplog):
     with caplog.at_level(logging.ERROR), TestClient(main.app) as client:
         assert client.get("/health").status_code == 200
     assert "model config log failed" in caplog.text
+
+
+def test_stage_call_params_adds_only_what_is_set():
+    """retro#1225: a stage's overrides for a Gemini model. Unset, the call is the role's own."""
+    base = model_roles.role_params("settlement_verifier")
+    assert model_roles.stage_call_params("settlement_verifier") == base
+    assert model_roles.stage_call_params(
+        "settlement_verifier", max_tokens=None, reasoning_effort="",
+    ) == base
+    assert model_roles.stage_call_params(
+        "settlement_verifier", max_tokens=2000, reasoning_effort="low",
+    ) == {**base, "max_tokens": 2000, "reasoning_effort": "low"}
+    assert model_roles.role_params("settlement_verifier") == base, "the registry's dict is not mutated"

@@ -467,6 +467,58 @@ class TestVerdictStore:
         await forecaster.run_pool_aggregate(_pool_request("[store-votes] Will the step be taken?", variant="b"))
         assert len(calls) == 2, "new evidence is a new decision — a stale veto must not outlive its vote-set"
 
+    async def test_a_model_switch_keeps_the_previous_models_verdicts(self, monkeypatch):
+        """retro#1225: with the carry-over set, a veto the old verifier model remembered is not
+        re-decided by the new model (the flip would pin for good), and it is copied to the new
+        model's key so it holds after the setting is removed."""
+        calls = self._stub_verify(monkeypatch, [
+            Verdict(settles=False, reason="announced, not carried out"),
+            Verdict(settles=True, reason="the new model's roll that must never be asked for"),
+        ])
+        monkeypatch.setattr(api_settings, "settlement_verifier_model", "vertex_ai/old-judge")
+        first = await forecaster.run_pool_aggregate(_pool_request("[carry] Will the step be taken?"))
+        monkeypatch.setattr(api_settings, "settlement_verifier_model", "vertex_ai/new-judge")
+        monkeypatch.setattr(api_settings, "settlement_verdict_carryover_model", "vertex_ai/old-judge")
+        second = await forecaster.run_pool_aggregate(_pool_request("[carry] Will the step be taken?"))
+        monkeypatch.setattr(api_settings, "settlement_verdict_carryover_model", None)
+        third = await forecaster.run_pool_aggregate(_pool_request("[carry] Will the step be taken?"))
+        assert (first.settled, second.settled, third.settled) == (False, False, False)
+        assert len(calls) == 1
+
+    async def test_a_model_switch_without_carry_over_rolls_fresh(self, monkeypatch):
+        calls = self._stub_verify(monkeypatch, [Verdict(settles=False, reason="precursor only")])
+        monkeypatch.setattr(api_settings, "settlement_verifier_model", "vertex_ai/old-judge")
+        await forecaster.run_pool_aggregate(_pool_request("[no-carry] Will the step be taken?"))
+        monkeypatch.setattr(api_settings, "settlement_verifier_model", "vertex_ai/new-judge")
+        await forecaster.run_pool_aggregate(_pool_request("[no-carry] Will the step be taken?"))
+        assert len(calls) == 2
+
+    async def test_carry_over_does_not_reach_a_changed_vote_set(self, monkeypatch):
+        """New evidence is decided by the current model even with the carry-over set."""
+        calls = self._stub_verify(monkeypatch, [Verdict(settles=False, reason="precursor only")])
+        monkeypatch.setattr(api_settings, "settlement_verifier_model", "vertex_ai/old-judge")
+        await forecaster.run_pool_aggregate(_pool_request("[carry-votes] Will the step be taken?", variant="a"))
+        monkeypatch.setattr(api_settings, "settlement_verifier_model", "vertex_ai/new-judge")
+        monkeypatch.setattr(api_settings, "settlement_verdict_carryover_model", "vertex_ai/old-judge")
+        await forecaster.run_pool_aggregate(_pool_request("[carry-votes] Will the step be taken?", variant="b"))
+        assert len(calls) == 2
+
+    async def test_the_verifier_call_gets_the_stage_overrides(self, monkeypatch):
+        """retro#1225: the cap and thinking level a Gemini verifier needs reach the call."""
+        seen: list[dict] = []
+
+        async def fake_verify(question, votes, **kwargs):
+            seen.append(kwargs)
+            return Verdict(settles=True, reason="reported as done")
+
+        monkeypatch.setattr(forecaster, "verify_settlement", fake_verify)
+        await forecaster.run_pool_aggregate(_pool_request("[overrides-off] Will the step be taken?"))
+        assert (seen[-1]["max_tokens"], seen[-1]["reasoning_effort"]) == (None, None)
+        monkeypatch.setattr(api_settings, "settlement_verifier_max_tokens", 2000)
+        monkeypatch.setattr(api_settings, "settlement_verifier_reasoning_effort", "low")
+        await forecaster.run_pool_aggregate(_pool_request("[overrides-on] Will the step be taken?"))
+        assert (seen[-1]["max_tokens"], seen[-1]["reasoning_effort"]) == (2000, "low")
+
     @staticmethod
     def _prompt_fps(caplog) -> list[str]:
         import re

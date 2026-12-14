@@ -7,7 +7,7 @@ run costs, and what data it needs. "Free" means no model call and no network.
 |---|---|---|---|
 | A pool setting (recency half-life or floor, relevance floor, logit clamp, settlement rules, cluster or event-key discounts) | `cd api && uv run python scripts/pool_whatif.py run --set NAME=VALUE` | Free, about 1 s | The frozen pool corpus, in the repo |
 | Pool arithmetic (`aggregation.py`, the weight formula in `forecaster.py`) | `cd api && uv run pytest tests/test_pool_corpus.py tests/test_aggregation_matrix.py tests/test_pool_kwargs_parity.py` | Free, seconds | The corpus and the pinned cases, in the repo |
-| Pool arithmetic or a pool setting, against the cases people complained about | `cd api && uv run python scripts/pool_whatif.py run --corpus tests/fixtures/pool_corpus/reference_cases.jsonl.gz --set NAME=VALUE` (see "The reference cases" below) | Free, about 1 s | Five real pools frozen at the moment of the complaint, in the repo |
+| Pool arithmetic or a pool setting, against the cases people complained about | `cd api && uv run python scripts/pool_whatif.py run --corpus tests/fixtures/pool_corpus/reference_cases.jsonl.gz --set NAME=VALUE` (see "The reference cases" below) | Free, about 1 s | Four real pools frozen at the moment of the complaint, in the repo |
 | Anything that should leave published numbers where they are | `cd api && uv run python scripts/scan_outlier_estimates.py score dump.jsonl` ([`OUTLIER_SCAN.md`](./OUTLIER_SCAN.md)) | Free, minutes | A fresh production dump |
 | The extractor prompt or model | `pipeline/scripts/ab_extractor_prompt.py` ([`AB_HARNESS.md`](./AB_HARNESS.md)) | Paid model calls | The fixed case sample in `pipeline/scripts/ab_cases/` |
 | Where `settled` is decided | `api/scripts/ab_settled_decision.py` ([`SETTLED_DECISION_AB.md`](./SETTLED_DECISION_AB.md)) | Paid model calls | Labelled settlement pairs |
@@ -109,34 +109,43 @@ The dump holds article text and stays outside git.
 
 ## The reference cases
 
-`api/tests/fixtures/pool_corpus/reference_cases.jsonl.gz` holds the reference cases of
-the plan in retro#1198 as real pools, each frozen at the moment someone complained about
-its number. It has the corpus's format, so `pool_whatif.py run --corpus …` and
+`api/tests/fixtures/pool_corpus/reference_cases.jsonl.gz` holds reference cases of the
+plan in retro#1198 as real pools, each frozen at the moment someone complained about its
+number. It has the corpus's format, so `pool_whatif.py run --corpus …` and
 `rebaseline --corpus …` read it, and `tests/test_reference_cases.py` fails when a case moves.
 
-| Case | Moment (UTC) | Published then | Wanted | From |
-|---|---|---|---|---|
-| `speaker-majority-filed` | 2026-11-11 10:40 | 65 | higher | retro#1063 |
-| `unity-offer-stuck` | 2026-12-06 08:36 | 46 | higher | retro#1177 |
-| `rotation-offer` | 2026-11-29 09:28 | 48 | lower | retro#1114 |
-| `government-change-eve` | 2026-12-09 01:50 | 35 | lower | retro#1198, row 4 |
-| `five-article-pool` | 2026-12-01 02:40 | 59 | unchanged | retro#1198, row 7 |
+| Case | Moment (UTC) | Pool number stored then | Rebuilt pool gives | Rows (used then) | Wanted | From |
+|---|---|---|---|---|---|---|
+| `speaker-majority-filed` | 2026-11-11 10:40 | 65 | 65.9 | 99 (93) | higher | retro#1063 |
+| `unity-offer-stuck` | 2026-12-06 08:36 | 46 | 46.2 | 537 (537) | higher | retro#1177 |
+| `rotation-offer` | 2026-11-29 09:28 | 48 | 48.2 | 285 (285) | lower | retro#1114 |
+| `government-change-eve` | 2026-12-09 01:50 | 35 | 34.5 | 2,396 (2,396) | lower | retro#1198, row 4 |
 
 What to know before reading a result:
 
 - **The pinned number is today's, not a target.** No target number has been agreed for
   these cases. `wanted` is only the direction the complaint asked for. For
   `rotation-offer` it is not the outcome's: that forecast later resolved YES.
+- **"Stored then" is the pool number, not the number on the site.** daatan applied its
+  time step after the pool, so the published number could differ.
 - **A past pool is rebuilt, not read back.** Production keeps the article roster only on
-  a forecast's newest snapshot. The four dated cases are rebuilt from the article table:
-  every row added by the moment and not superseded at it, less the rows excluded or failed
-  today. A rebuilt pool is kept only if it gives the number production stored at that
-  moment within 1.5 points; all four do (65.9, 46.2, 48.0, 34.5). `changed_since` on each
-  record counts rows whose record changed after the moment (all of the Speaker pool's).
-- **Two cases of the plan are not here.** The false 97 pin of 2026-07-14 cannot be
-  rebuilt: its 7 articles have changed since, and the surviving rows give 48 unpinned. A
-  quiet forecast with no new articles moves only by daatan's time step, which
-  `scripts/replay-glide.ts` in daatan covers. Both are named in the file's header.
+  a forecast's newest snapshot. A case is rebuilt from the article table: every row added
+  by the moment and not superseded at it, less the rows excluded or failed today. Rows
+  whose record changed after the moment are kept or dropped, whichever gives the row
+  count production used then (dropped for `rotation-offer`: 285 of 301). A rebuilt pool
+  is kept only if it gives the stored pool number within 1.5 points.
+- **`speaker-majority-filed` is the weakest rebuild.** All of its rows changed after the
+  moment and it has 99 rows where production used 93; it still gives 65.9 against 65.
+- **`baseline` moves, `rebuilt_percent` does not.** `rebaseline` restamps `baseline`
+  after an intended change; the check against the stored number reads `rebuilt_percent`.
+- **Four entries are named in the file's header as not held**, each with its reason: the
+  false 97 pin of 2026-07-14 (its 7 articles have changed; the survivors give 48
+  unpinned; written cases of the class are `aggregation_matrix` B7, B19 and B21), the
+  night of the government change (rebuilt, it pins NO, because rows carry settled flags
+  set later, so that week is held at its eve only), a quiet forecast with no new
+  articles (daatan's time step; `scripts/replay-glide.ts` there), and a five-article
+  pool (small real pools are already in `pools.jsonl.gz`, and the replay pins the
+  percent, not the interval the plan's row 7 is about).
 - **The limits of the corpus replay apply** (above): no settlement match gate, frozen
   text thresholds.
 

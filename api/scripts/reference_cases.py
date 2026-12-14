@@ -9,14 +9,19 @@ the complaint.
 The file has the pool corpus's format (`forecast_api/pool_corpus.py`), so `pool_whatif.py`
 reads it with `--corpus`. Each record also names its case, the issue it comes from, and
 which way the number was wanted to move. `baseline` is what today's code gives on those
-rows; `stored_percent` is what production published at that moment.
+rows and moves with `rebaseline`. `stored_percent` is the pool number production stored
+at that moment, before daatan's time step: the number shown on the site could differ.
+`rebuilt_percent` is what the rebuilt pool gave when the file was built; it never moves.
 
 How a past pool is rebuilt. Production keeps the article roster only on a forecast's
 newest snapshot, so a past pool is rebuilt from the article table: every row added by
 the moment and not yet superseded at it, less the rows excluded or failed today. A row
-whose record changed after the moment may carry a later reading than the one it had
-(`changed_since` counts them; the table does not say what changed). A case is kept only if the rebuilt pool gives the stored number within
-`MAX_GAP` points; a case that does not is listed in the header under `not_reproducible`.
+whose record changed after the moment may carry a later reading than the one it had, or
+may not have counted then (`changed_since`; the table does not say what changed). Of the
+two candidates, every such row or only the unchanged ones, the build takes the one whose
+row count equals the count production used then (`rows_used_then`), and every row when
+neither does. A case is kept only if the rebuilt pool gives the stored number within
+`MAX_GAP` points; a case a pool replay cannot hold is listed in the header under `not_held`.
 
 The export holds article text: keep it out of git.
 """
@@ -40,7 +45,6 @@ from forecast_api import pool_corpus as pc  # noqa: E402
 
 FIXTURES = Path(__file__).resolve().parent.parent / "tests" / "fixtures" / "pool_corpus"
 OUT = FIXTURES / "reference_cases.jsonl.gz"
-MAIN_CORPUS = FIXTURES / "pools.jsonl.gz"
 
 #: Points between the rebuilt pool and the number production stored at that moment.
 MAX_GAP = 1.5
@@ -82,18 +86,27 @@ CASES: tuple[dict, ...] = (
         "moment": "2026-12-09 01:51",
         "issue": "retro#1198",
         "wanted": "lower",
-        "note": "35 the day before a rival government was sworn in: weak NO readings averaged "
-                "over some 2,400 rows.",
+        "note": "The pool stood at 35 the day before a rival government was sworn in: weak NO "
+                "readings averaged over some 2,400 rows.",
     },
 )
 
-#: Cases of the plan that this file cannot hold, and why.
-NOT_REPRODUCIBLE: tuple[dict, ...] = (
+#: Cases of the plan that this file does not hold, and where to look instead.
+NOT_HELD: tuple[dict, ...] = (
     {
         "case": "july-false-pin",
         "issue": "retro#1198",
-        "why": "The 97 pin of 2026-07-14 stood on 7 articles. Their rows have changed since, "
-               "and the rows that survive give 48 unpinned on 21 articles, not the stored number.",
+        "why": "The 97 pin of 2026-07-14 stood on 7 articles. Their rows have changed since, and "
+               "the rows that survive give 48 unpinned on 21 articles, not the stored number. Pins "
+               "cast by copied or sign-flipped rows are held as written cases in "
+               "aggregation_matrix/group_b (B7, B19, B21).",
+    },
+    {
+        "case": "government-change-night",
+        "issue": "retro#1198",
+        "why": "The same pool at 2026-12-10 23:00, the end of the day the rival government was "
+               "sworn in, stored 28. Rebuilt, it gives a NO pin (3): rows carry today's settled "
+               "flags, set after that moment. So the week is held at one moment only, its eve.",
     },
     {
         "case": "quiet-forecast",
@@ -101,16 +114,14 @@ NOT_REPRODUCIBLE: tuple[dict, ...] = (
         "why": "A forecast with no new articles moves only by the time step, which daatan applies "
                "after the pool. It is covered there by scripts/replay-glide.ts, not by a pool replay.",
     },
+    {
+        "case": "five-article-pool",
+        "issue": "retro#1198",
+        "why": "Row 7 of the plan is about showing a small pool's wide interval, and the replay "
+               "pins only the percent. Small real pools are already in pools.jsonl.gz (30 with at "
+               "most 6 rows on 2026-12-13); a copy here would add nothing.",
+    },
 )
-
-#: A small real pool already in the main corpus, copied as it is (its own date, no rebuild).
-SMALL_POOL = {
-    "case": "five-article-pool",
-    "slug": "anthropic-will-lose-its-position-as-the-best-llm-for-coding-with-at-least-one-other-model-surpassing",
-    "issue": "retro#1198",
-    "wanted": "unchanged",
-    "note": "Row 7 of the plan: do not smooth a small pool, show its wide interval.",
-}
 
 _SQL = """\
 SET default_transaction_read_only = on;
@@ -154,17 +165,30 @@ def cmd_sql(_args: argparse.Namespace) -> int:
     return 0
 
 
-def _freeze(raw: dict) -> tuple[dict, int]:
-    """One exported case → a corpus record and the count of rows changed after the moment."""
+def _freeze(raw: dict) -> dict:
+    """One exported case → a corpus record with the rebuild's own fields."""
     at = str(raw["snapshot_created_at"])
     snap = raw["oracle_snapshot"]
-    snap["sources"] = [s for s in snap["sources"] if not s["_excluded"] and s["_status"] == "COMPLETE"]
-    changed = sum(1 for s in snap["sources"] if s.get("_updated") and str(s["_updated"]) > at)
-    rec, skip = pc.freeze_record(raw)
-    if rec is None:
-        raise SystemExit(f"{raw['case']}: cannot freeze ({skip})")
-    rec["baseline"] = pc.baseline_of(pc.replay_pool(pc.pool_from_record(rec)))
-    return rec, changed
+    used_then = snap.get("articlesUsed")
+    usable = [s for s in snap["sources"] if not s["_excluded"] and s["_status"] == "COMPLETE"]
+    unchanged = [s for s in usable if not (s.get("_updated") and str(s["_updated"]) > at)]
+    best: dict | None = None
+    for sources in (usable, unchanged):
+        rec, skip = pc.freeze_record({**raw, "oracle_snapshot": {**snap, "sources": sources}})
+        if rec is None:
+            continue
+        rec["changed_since"] = len(usable) - len(unchanged)
+        rec["changed_rows_kept"] = sources is usable
+        rec["rows_used_then"] = used_then
+        if best is None or len(rec["rows"]) == used_then:
+            best = rec
+        if len(best["rows"]) == used_then:
+            break
+    if best is None:
+        raise SystemExit(f"{raw['case']}: cannot freeze")
+    best["baseline"] = pc.baseline_of(pc.replay_pool(pc.pool_from_record(best)))
+    best["rebuilt_percent"] = best["baseline"]
+    return best
 
 
 def cmd_build(args: argparse.Namespace) -> int:
@@ -176,24 +200,19 @@ def cmd_build(args: argparse.Namespace) -> int:
         raw = raws.get(case["case"])
         if raw is None:
             raise SystemExit(f"{case['case']}: not in {args.dump}")
-        rec, changed = _freeze(raw)
+        rec = _freeze(raw)
         gap = None if rec["baseline"] is None else abs(rec["baseline"] - float(rec["stored_percent"]))
         if gap is None or gap > MAX_GAP:
             raise SystemExit(
                 f"{case['case']}: the rebuilt pool gives {rec['baseline']}, production stored "
-                f"{rec['stored_percent']}: not the pool of that moment. Move it to NOT_REPRODUCIBLE."
+                f"{rec['stored_percent']}: not the pool of that moment. Move it to NOT_HELD."
             )
         meta = {k: case[k] for k in ("case", "issue", "wanted", "note")}
-        records.append({**meta, "rebuilt": True, "changed_since": changed, **rec})
+        records.append({**meta, **rec})
         print(f"{case['case']:24} {rec['at'][:16]} stored {rec['stored_percent']} rebuilt {rec['baseline']:.1f} "
-              f"rows {len(rec['rows'])} changed since {changed}")
-    with gzip.open(MAIN_CORPUS, "rt", encoding="utf-8") as fh:
-        small = next(r for r in (json.loads(line) for line in fh) if r.get("slug") == SMALL_POOL["slug"])
-    meta = {k: SMALL_POOL[k] for k in ("case", "issue", "wanted", "note")}
-    records.append({**meta, "rebuilt": False, "changed_since": 0, **small})
-    print(f"{SMALL_POOL['case']:24} {small['at'][:16]} stored {small['stored_percent']} baseline {small['baseline']:.1f} "
-          f"rows {len(small['rows'])} (copied from the main corpus)")
-    pc.write_corpus(args.out, records, source={"reference_cases": 1, "not_reproducible": list(NOT_REPRODUCIBLE)})
+              f"rows {len(rec['rows'])} (used then {rec['rows_used_then']}) changed since {rec['changed_since']} "
+              f"kept {rec['changed_rows_kept']}")
+    pc.write_corpus(args.out, records, source={"reference_cases": 1, "not_held": list(NOT_HELD)})
     print(f"wrote {args.out}: {len(records)} cases, {args.out.stat().st_size} bytes")
     return 0
 

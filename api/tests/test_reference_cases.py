@@ -18,12 +18,13 @@ from forecast_api import pool_corpus as pc
 
 FIXTURE = Path(__file__).parent / "fixtures" / "pool_corpus" / "reference_cases.jsonl.gz"
 
-#: The plan's seven cases; the two a pool replay cannot hold are named in the header.
+#: The plan's seven cases: four are held; the rest are named in the header with the
+#: reason and the place that covers them.
 EXPECTED = {
     "speaker-majority-filed", "unity-offer-stuck", "rotation-offer",
-    "government-change-eve", "five-article-pool",
+    "government-change-eve",
 }
-NOT_HELD = {"july-false-pin", "quiet-forecast"}
+NOT_HELD = {"july-false-pin", "quiet-forecast", "five-article-pool", "government-change-night"}
 #: Points between a rebuilt pool and the number production stored at that moment.
 MAX_GAP = 1.5
 
@@ -40,8 +41,8 @@ def test_the_file_is_a_pool_corpus_with_every_case(cases):
     _header, pools = pc.read_corpus(FIXTURE)
     assert len(pools) == len(records)
     assert {r["case"] for r in records} == EXPECTED
-    assert {c["case"] for c in header["not_reproducible"]} == NOT_HELD
-    assert all(c["why"] for c in header["not_reproducible"])
+    assert {c["case"] for c in header["not_held"]} == NOT_HELD
+    assert all(c["why"] for c in header["not_held"])
     assert header["text_settings"] == pc.text_settings()
 
 
@@ -61,13 +62,14 @@ def test_every_case_still_gives_its_number(cases):
 
 
 def test_a_rebuilt_case_is_the_pool_of_its_moment(cases):
-    """A rebuilt pool must give what production published then, or it is not that pool."""
+    """A rebuilt pool must give the pool number production stored then, or it is not that
+    pool. Checked on `rebuilt_percent`, stamped at build time: `baseline` is free to move
+    when a change is meant to move the case."""
     _header, records = cases
     for rec in records:
-        assert rec["wanted"] in ("higher", "lower", "unchanged")
+        assert rec["wanted"] in ("higher", "lower")
         assert rec["issue"] and rec["note"]
-        if rec["rebuilt"]:
-            assert abs(rec["baseline"] - rec["stored_percent"]) <= MAX_GAP, rec["case"]
+        assert abs(rec["rebuilt_percent"] - rec["stored_percent"]) <= MAX_GAP, rec["case"]
 
 
 def test_the_file_holds_no_article_text(cases):

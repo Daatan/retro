@@ -121,7 +121,7 @@ def test_sonnet_file_map_is_valid_json_that_settings_accept(tmp_path, monkeypatc
     for k, (v, _f) in env.items():
         monkeypatch.setenv(k, v)
     assert ApiSettings(_env_file=None).request_model_map == {
-        "bedrock/us.anthropic.claude-sonnet-5-5": "vertex_ai/claude-sonnet-5-5@default",
+        "bedrock/us.anthropic.claude-sonnet-5-5": "vertex_ai/gemini-3.1-pro-preview",
     }
 
 

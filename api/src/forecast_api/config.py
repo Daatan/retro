@@ -152,6 +152,13 @@ class ApiSettings(BaseSettings):
     # once, but well under forecast_timeout_seconds: primary + relaxed retry
     # (2 x 35s) still fit inside the 90s outer budget.
     per_article_timeout_seconds: int = 35
+    # Daatan/daatan#2542: the per-article ceiling for a /forecast request that carries a body
+    # `model` (after request_model_map). The only such caller is daatan's evidence second
+    # opinion: one article, a stronger and slower model, nobody waiting on a page. On its first
+    # run on Gemini 3.1 Pro (2026-12-14) 5 of 10 articles hit the 35 s ceiling above, where
+    # Sonnet lost none. None (the default) = per_article_timeout_seconds. Keep it under
+    # forecast_timeout_seconds, and the caller's own timeout has to be longer than both.
+    request_model_article_timeout_seconds: Optional[int] = None
 
     # retro#1178: the retro#564 cache-write coordinator made every extractor call in a
     # multi-article /forecast wait for the first one to finish, and that wait counted against

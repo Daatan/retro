@@ -2396,6 +2396,15 @@ def build_claim_meta(req: ForecastRequest) -> Optional[str]:
     return "|".join(parts) if any(parts) else None
 
 
+def _article_timeout_s(request_model: Optional[str]) -> int:
+    """The per-article ceiling: longer for a request with a body ``model`` when
+    ``request_model_article_timeout_seconds`` is set (Daatan/daatan#2542)."""
+    longer = settings.request_model_article_timeout_seconds
+    if request_model and longer is not None:
+        return longer
+    return settings.per_article_timeout_seconds
+
+
 def resolve_request_model(model: Optional[str], *, route: str) -> Optional[str]:
     """A caller's request-body ``model`` after ``request_model_map`` (Daatan/platform#69).
 
@@ -2861,7 +2870,7 @@ async def _run_forecast_inner(
                 max_article_chars=settings.max_article_chars,
                 timings=timings,
                 article_debugs=article_debugs,
-                timeout_s=settings.per_article_timeout_seconds,
+                timeout_s=_article_timeout_s(req.model),
                 claim_deadline=req.claim_deadline,
                 claim_created_at=req.claim_created_at,
                 claim_direction=req.claim_direction,

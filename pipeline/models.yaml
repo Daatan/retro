@@ -116,6 +116,15 @@ models:
         Vertex AI accepts it: the extractor sends 0 through tm/llm.py's Gemini allow
         (_TEMPERATURE_ALLOWLISTED_MARKERS), and all 698 answered calls of the #909 gate run on
         2026-12-13 carried it (retro#1180).
+  # Gemini 3.1 Pro (preview) on Vertex AI: REQUEST_MODEL_MAP's target for daatan's second opinion
+  # since 2026-12-14 (vertex-claude-sonnet.conf, Daatan/daatan#2542).
+  "gemini-3.1-pro-preview":
+    temperature:
+      rule: ok
+      note: >-
+        Vertex AI accepts it: the extractor smoke run of 2026-12-14 sent 0 through tm/llm.py's
+        Gemini allow and both calls parsed. litellm warns that temperature is planned for
+        removal on Gemini 3+ models; nothing is rejected today.
   # Gemini 3.5 Flash-Lite on Vertex AI: the batch gatekeeper, /relevance, query distill and the
   # live gate's shadow.
   "gemini-3.5-flash-lite":

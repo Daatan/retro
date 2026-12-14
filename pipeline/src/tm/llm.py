@@ -690,6 +690,7 @@ async def complete_text_once_with_usage(
     response_format: dict | None = None,
     timeout: int | None = None,
     thinking: bool = False,
+    reasoning_effort: str | None = None,
 ) -> tuple[str, dict]:
     """Make one plain-text LLM call and return ``(text, usage)``.
 
@@ -700,6 +701,11 @@ async def complete_text_once_with_usage(
 
     ``thinking`` works as in :func:`complete_structured`: Haiku 5.x reasoning is off unless
     the caller opts in, because it is spent out of ``max_tokens``.
+
+    ``reasoning_effort`` also works as there: Gemini's thinking level, sent to a Gemini model
+    only, nothing sent when empty. A Gemini 3.x model thinks by default and the thoughts are
+    spent out of ``max_tokens``, so a short-cap text role needs a level and a cap sized for it
+    (retro#1225: at 200 tokens Gemini 3.8 Flash's verifier replies were cut off).
     """
     if messages is None:
         messages = []
@@ -709,6 +715,7 @@ async def complete_text_once_with_usage(
     kwargs = apply_routing(dict(model=model, messages=messages, max_tokens=max_tokens))
     _set_temperature(kwargs, model, temperature)
     _set_thinking(kwargs, model, thinking)
+    _set_reasoning_effort(kwargs, model, reasoning_effort)
     if response_format is not None:
         kwargs["response_format"] = response_format
     if timeout is not None:
@@ -728,6 +735,7 @@ async def complete_text_once(
     response_format: dict | None = None,
     timeout: int | None = None,
     thinking: bool = False,
+    reasoning_effort: str | None = None,
 ) -> str:
     """Make one plain-text LLM call (no structured-output schema) and return the text.
 
@@ -755,6 +763,7 @@ async def complete_text_once(
         response_format=response_format,
         timeout=timeout,
         thinking=thinking,
+        reasoning_effort=reasoning_effort,
     )
     return text
 

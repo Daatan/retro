@@ -391,6 +391,34 @@ class TestCompleteText:
                                                 max_tokens=1000, thinking=True)
         assert "thinking" not in acompletion.await_args.kwargs
 
+    async def test_text_reasoning_effort_reaches_gemini_only(self, monkeypatch):
+        """retro#1225: a text role's thinking level goes to a Gemini id (through both text
+        functions), never to Claude, and an empty value sends nothing."""
+        acompletion = AsyncMock(return_value=self._resp("x"))
+        monkeypatch.setattr(llm.litellm, "acompletion", acompletion)
+
+        for call in (llm.complete_text_once, llm.complete_text_once_with_usage):
+            await call("vertex_ai/gemini-3.8-flash", "p", max_tokens=2000, reasoning_effort="low")
+            kw = acompletion.await_args.kwargs
+            assert kw["reasoning_effort"] == "low"
+            assert "reasoning_effort" in kw["allowed_openai_params"]
+
+        for model, effort in (("vertex_ai/claude-haiku-4-5@20251001", "low"),
+                              ("vertex_ai/gemini-3.8-flash", None),
+                              ("vertex_ai/gemini-3.8-flash", "")):
+            await llm.complete_text_once(model, "p", max_tokens=200, reasoning_effort=effort)
+            assert "reasoning_effort" not in acompletion.await_args.kwargs, (model, effort)
+
+    async def test_text_role_params_may_carry_a_reasoning_effort(self, monkeypatch):
+        """retro#1225: role params go to the call as `**role_params(role)`, so a role that sets
+        `reasoning_effort` in models.yaml must be a call the text path accepts."""
+        acompletion = AsyncMock(return_value=self._resp("x"))
+        monkeypatch.setattr(llm.litellm, "acompletion", acompletion)
+
+        params = {"max_tokens": 2000, "temperature": 0.0, "reasoning_effort": "low"}
+        await llm.complete_text_once("vertex_ai/gemini-3.8-flash", "p", timeout=12, **params)
+        assert acompletion.await_args.kwargs["reasoning_effort"] == "low"
+
 
 class TestModelSupportsPromptCache:
     """retro#650 — allowlist, not denylist: an unrecognized model must default to

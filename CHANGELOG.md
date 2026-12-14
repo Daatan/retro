@@ -21,6 +21,7 @@ version heading — see `docs/ORACLE_DEPLOY.md` § Cutting a release.
 ## [Unreleased]
 
 ### Added
+- The reference cases of the plan in retro#1198 as real pools frozen at the moment of the complaint: `api/tests/fixtures/pool_corpus/reference_cases.jsonl.gz` (four cases, numbers only), built by `api/scripts/reference_cases.py` and held by `tests/test_reference_cases.py`. Each pins today's number and names the direction it was wanted to move; `pool_whatif.py run --corpus` reads the file. Test and script only: nothing the service runs changes. See `docs/HARNESSES.md`, "The reference cases".
 - Handles for moving the settlement verifier and the premise verifier to a Gemini model (retro#1225). Each gets two optional settings, `*_max_tokens` and `*_reasoning_effort` (Gemini's thinking level), added to the role's params only when set: Gemini 3.8 Flash needs `low` and a cap above the role's 200 tokens, or its replies are cut off and the verifier fails open. `settlement_verdict_carryover_model` names the model whose remembered verdicts a new verifier model keeps: a miss under the current model is looked up under that one and copied over, so a model switch does not re-decide remembered vetoes (a veto that flips pins for good). Only an unchanged vote-set can hit. The log line `event=settlement_verifier` gains `carried=`. No setting is set anywhere, so no call changes; the switch itself is a drop-in in a later change, on Mark's go.
 
 ### Changed

@@ -265,6 +265,7 @@ _TM_FIELDS = re.compile(
 _API_FIELDS = re.compile(
     r"_model$|_timeout_seconds$|^relevance_flex_|^jev_provider$|^jev_shadow_api_url$"
     r"|^settlement_verifier_votes$|^subject_gate_languages$|^request_model_map$"
+    r"|_verifier_max_tokens$|_verifier_reasoning_effort$"
 )
 
 

@@ -63,7 +63,7 @@ from dataclasses import dataclass
 from typing import Optional, Sequence
 
 from tm.llm import complete_text_once
-from tm.model_roles import role_params
+from tm.model_roles import stage_call_params
 
 logger = logging.getLogger(__name__)
 
@@ -188,6 +188,8 @@ async def verify_settlement(
     model: str,
     timeout_s: int,
     answer: str = "YES",
+    max_tokens: Optional[int] = None,
+    reasoning_effort: Optional[str] = None,
 ) -> Verdict:
     """Ask whether ``votes`` settle ``question``. Never raises.
 
@@ -202,7 +204,9 @@ async def verify_settlement(
             model,
             build_prompt(question, votes, answer=answer),
             timeout=timeout_s,
-            **role_params("settlement_verifier"),  # pipeline/models.yaml
+            **stage_call_params(
+                "settlement_verifier", max_tokens=max_tokens, reasoning_effort=reasoning_effort,
+            ),
         )
     except Exception as exc:  # noqa: BLE001 - fail-open is the point
         logger.warning("event=settlement_verifier_error err=%r", exc)

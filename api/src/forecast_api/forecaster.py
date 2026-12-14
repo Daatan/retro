@@ -1223,6 +1223,7 @@ async def _apply_settlement_match_gate(
     verdict: Optional[Verdict] = None
     key = store_path = None
     rolled = agree = 0
+    carried = False
     # Fingerprint of the exact text the verifier is asked, logged on every decision (retro#835):
     # two rolls of "the same" question that disagree can be compared by this value instead of
     # guessing whether their inputs (fact order, re-extracted claims_detail, ...) differed.
@@ -1236,6 +1237,23 @@ async def _apply_settlement_match_gate(
             config_fingerprint=_settlement_config_fingerprint(),
         )
         cached = await get_verdict(store_path, key)
+        carry_from = settings.settlement_verdict_carryover_model
+        if cached is None and carry_from and carry_from != model:
+            # retro#1225: the verdict the previous verifier model remembered for this exact
+            # prompt stands; copied under the current model's key so it outlives the setting.
+            cached = await get_verdict(store_path, verdict_key(
+                prompt_text,
+                model=carry_from, samples=samples,
+                config_fingerprint=_settlement_config_fingerprint(),
+            ))
+            if cached is not None:
+                carried = True
+                await put_verdict(
+                    store_path, key,
+                    settles=bool(cached.get("settles")), reason=str(cached.get("reason") or ""),
+                    model=str(cached.get("model") or carry_from),
+                    agree=int(cached.get("agree") or 0), samples=int(cached.get("samples") or samples),
+                )
         if cached is not None:
             verdict = Verdict(
                 settles=bool(cached.get("settles")),
@@ -1247,6 +1265,8 @@ async def _apply_settlement_match_gate(
                 question, votes, model=model,
                 timeout_s=settings.settlement_verifier_timeout_seconds,
                 answer=answer,
+                max_tokens=settings.settlement_verifier_max_tokens,
+                reasoning_effort=settings.settlement_verifier_reasoning_effort or None,
             )
             for _ in range(samples)
         ))
@@ -1292,10 +1312,10 @@ async def _apply_settlement_match_gate(
                 )
     logger.warning(
         "event=settlement_verifier settles=%s errored=%s enforced=%s votes=%d "
-        "cached=%s samples=%d agree=%d question=%s prompt=%s reason=%r",
+        "cached=%s samples=%d agree=%d question=%s prompt=%s carried=%s reason=%r",
         verdict.settles, verdict.errored,
         settings.settlement_verifier_enforce and not verdict.settles and not verdict.errored,
-        len(votes), rolled == 0, rolled, agree, _question_hash(question), prompt_fp,
+        len(votes), rolled == 0, rolled, agree, _question_hash(question), prompt_fp, carried,
         verdict.reason[:200],
     )
     if verdict.settles or verdict.errored or not settings.settlement_verifier_enforce:
@@ -2768,6 +2788,8 @@ async def _run_forecast_inner(
             model=settings.premise_verifier_model or req.model or settings.judge_model,
             timeout_s=settings.premise_verifier_timeout_seconds,
             today=req.as_of,
+            max_tokens=settings.premise_verifier_max_tokens,
+            reasoning_effort=settings.premise_verifier_reasoning_effort or None,
         ))
         if settings.premise_verifier_enabled
         and premise_check_triggered(req.claim_deadline, req.claim_archetype, today=req.as_of)

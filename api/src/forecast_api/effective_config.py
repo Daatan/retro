@@ -51,6 +51,8 @@ _SECRET_NAME = re.compile(
 NOT_SECRET: frozenset[str] = frozenset({
     "event_key_dependence_collapse",  # a bool flag; "key" is the event key
     "extractor_max_tokens",  # a token count
+    "premise_verifier_max_tokens",  # a token count
+    "settlement_verifier_max_tokens",  # a token count
 })
 
 _URL_USERINFO = re.compile(r"(?i)\b([a-z][a-z0-9+.\-]*://)[^/@\s\"]+@")

@@ -33,7 +33,7 @@ from datetime import date, datetime
 from typing import Optional, Sequence
 
 from tm.llm import complete_text_once
-from tm.model_roles import role_params
+from tm.model_roles import stage_call_params
 
 logger = logging.getLogger(__name__)
 
@@ -238,6 +238,8 @@ async def verify_premise(
     model: str,
     timeout_s: int,
     today: Optional[str] = None,
+    max_tokens: Optional[int] = None,
+    reasoning_effort: Optional[str] = None,
 ) -> Verdict:
     """Ask whether ``question``'s premise is already dead. Never raises.
 
@@ -266,7 +268,9 @@ async def verify_premise(
             model,
             build_prompt(question, claim_deadline, fresh_results, today=today),
             timeout=timeout_s,
-            **role_params("premise_verifier"),  # pipeline/models.yaml
+            **stage_call_params(
+                "premise_verifier", max_tokens=max_tokens, reasoning_effort=reasoning_effort,
+            ),
         )
     except Exception as exc:  # noqa: BLE001 - fail-open is the point
         logger.warning("event=premise_verifier_error err=%r", exc)

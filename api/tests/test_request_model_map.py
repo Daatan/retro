@@ -145,3 +145,18 @@ class TestLlmRoute:
         monkeypatch.setattr(api_settings, "request_model_map", MAP)
         r, llm = self._post({"messages": [{"role": "user", "content": "hi"}]})
         assert llm.await_args.args[0] == api_settings.judge_model
+
+
+def test_article_timeout_is_longer_only_for_a_body_model_and_only_when_set(monkeypatch):
+    """Daatan/daatan#2542: the second opinion's slower model gets its own per-article ceiling;
+    every other request, and every request while the setting is unset, keeps the usual one."""
+    from forecast_api import forecaster
+
+    monkeypatch.setattr(forecaster.settings, "per_article_timeout_seconds", 35)
+    monkeypatch.setattr(forecaster.settings, "request_model_article_timeout_seconds", None)
+    assert forecaster._article_timeout_s(None) == 35
+    assert forecaster._article_timeout_s(VERTEX_SONNET) == 35
+
+    monkeypatch.setattr(forecaster.settings, "request_model_article_timeout_seconds", 75)
+    assert forecaster._article_timeout_s(None) == 35
+    assert forecaster._article_timeout_s(VERTEX_SONNET) == 75

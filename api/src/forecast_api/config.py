@@ -845,6 +845,16 @@ class ApiSettings(BaseSettings):
     # in flight at once. The rest stay unchecked until a later recompute. Bounds the latency daatan
     # waits on (/pool/aggregate has a 30 s client budget) when a cold store meets a big pool.
     settlement_row_verifier_max_new: int = 10
+    # retro#1197, Mark's choice B (2026-12-15): with `settlement_row_verifier_enforce`, a disputed
+    # row's stance is also clamped to ±`settlement_row_verifier_disputed_cap` before pooling, the
+    # cap a precursor's fact gets (`fact_signal_precursor_cap`, retro#367): a fact that is not
+    # the outcome may point the way, not decide it. Without it a disputed row loses only its
+    # vote and still moves an unpinned pool at full strength (the Spurs pool, 60 -> 13 from one
+    # NBA Cup row; on the frozen 12-13 pool this cap gives 48). Off by default, and turned on
+    # only after the shadow day has shown how often the reader disputes a correct row. The live
+    # state is `cap=` on each `event=settlement_row_readings` line.
+    settlement_row_verifier_cap_disputed: bool = False
+    settlement_row_verifier_disputed_cap: float = 0.3
 
     # WHO/WHAT/SCOPE decomposition injected into the extractor's event_description
     # input (retro#758). Measured on the deadline/denial sentinel: Nova Lite

@@ -859,13 +859,23 @@ again, on its own. `settlement_row_verifier_enabled` / `_enforce` (both default 
   The maariv row was caught by a full re-read of the article; whether claim and quote are
   enough is what the shadow day must show (the maariv and Brent rows have to come back
   disputed).
-- **Not covered:** a disputed row keeps its pooled weight. The decision lists four effects
-  (neutral dot, out of scoring, no settlement vote, both readings kept), not a weight cap, so a
-  row that moves the mean through stance alone (the Spurs case, 60 → 13) is unchanged by this.
+- **Disputed stance cap (Mark's choice B, 2026-12-15).** Dropping the vote does not stop a
+  disputed row from moving an unpinned pool through its stance: the Spurs pool went 60 → 13
+  on one NBA Cup row, and with the vote dropped it stays at 13. `settlement_row_verifier_cap_
+  disputed` (default **off**) also clamps a disputed row's stance to
+  ±`settlement_row_verifier_disputed_cap` (0.3, the precursor cap of retro#367) before pooling,
+  under `enforce` only. The row keeps its direction and weight. Replayed on the frozen 12-13
+  pool (`api/tests/fixtures/pool_corpus/pools.jsonl.gz`): Spurs 12.7 → 48.3 (stance 0 would
+  give 55.5, the row excluded 60.2); Netanyahu-forms-gov reaches its NO pin at 3 either way,
+  because there dropping the vote is enough. It is a separate switch because a false dispute
+  now also weakens a correct row, and how often the reader disputes a correct row is what the
+  shadow day measures. The response keeps the row's own stance; the live state is `cap=` on
+  the `event=settlement_row_readings` line.
 - **Turning it on:** after the full-day read of the Gemini verifier (retro#1225). Shadow first
   (`SETTLEMENT_ROW_VERIFIER_ENABLED=true` only) for one full daily requote, which also fills the
-  store; then `SETTLEMENT_ROW_VERIFIER_ENFORCE=true`; then a republish sweep of open forecasts,
-  since a dispute changes already-published numbers. Fixtures:
+  store; then `SETTLEMENT_ROW_VERIFIER_ENFORCE=true`; then, if the shadow day showed few
+  disputes of correct rows, `SETTLEMENT_ROW_VERIFIER_CAP_DISPUTED=true`; then a republish sweep
+  of open forecasts, since a dispute changes already-published numbers. Fixtures:
   `api/tests/test_settlement_row_verifier.py`.
 
 ### 2.2 Per-article (gatekeeper LLM — `pipeline/src/tm/gatekeeper.py`)

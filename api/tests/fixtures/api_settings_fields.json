@@ -139,6 +139,8 @@
 "settlement_post_deadline_grace_days",
 "settlement_quality_floor",
 "settlement_revalidate",
+"settlement_row_verifier_cap_disputed",
+"settlement_row_verifier_disputed_cap",
 "settlement_row_verifier_enabled",
 "settlement_row_verifier_enforce",
 "settlement_row_verifier_max_new",

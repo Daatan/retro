@@ -74,16 +74,17 @@ _STRAY_MARK = "festival"
 
 def _row(
     i: int, claim: str, quote: str, *, stance: float, published: str = _FRESH,
-    detail: bool = True, event: Optional[str] = _EVENT,
+    detail: bool = True, event: Optional[str] = _EVENT, settled: bool = True,
 ) -> PoolSourceInput:
     return PoolSourceInput(
         url=f"https://row-{i}.example.test/story",
         stance=stance, certainty=0.95, credibility_weight=1.0,
         relevance_score=1.0, evidence_weight=1.0, published_date=published,
-        settled=True, settlement_event_date=event,
+        settled=settled, settlement_event_date=event if settled else None,
         claims_detail=[ClaimDetail(
             claim=f"{claim}.", quote=f"{quote}.",
-            stance=1.0 if stance >= 0 else -1.0, certainty=0.95, settled=True, event_date=event,
+            stance=1.0 if stance >= 0 else -1.0, certainty=0.95, settled=settled,
+            event_date=event if settled else None,
         )] if detail else None,
     )
 
@@ -175,6 +176,8 @@ class TestShippedDefaults:
         assert fields["settlement_row_verifier_enabled"].default is False
         assert fields["settlement_row_verifier_enforce"].default is False
         assert fields["settlement_row_verifier_max_new"].default == 10
+        assert fields["settlement_row_verifier_cap_disputed"].default is False
+        assert fields["settlement_row_verifier_disputed_cap"].default == 0.3
 
 
 class TestOffAndShadow:
@@ -421,6 +424,76 @@ class TestUnchecked:
         assert any("event=settlement_row_readings outcome=error" in r.getMessage() for r in caplog.records)
 
 
+def _spurs_pool(question: str, *, stray_stance: float = -0.95, stray_settled: bool = True):
+    """The Spurs shape (retro#1223 case 3): an unpinned pool leaning YES, and one settled row
+    at full NO confidence that reports a different event. One vote cannot pin, so dropping the
+    vote alone changes nothing; only the stance decides how far that row drags the pool."""
+    rows = [
+        _row(i, c, q, stance=0.4, settled=False)
+        for i, (c, q) in enumerate(_YES_ROWS)
+    ]
+    rows.append(_row(9, *_STRAY, stance=stray_stance, settled=stray_settled))
+    return _request(question, rows)
+
+
+class TestDisputedStanceCap:
+    """Mark's choice B on retro#1197 (2026-12-15): a disputed row also has its stance clamped
+    to ±0.3, a precursor's cap. Off by default, and acts only under enforce."""
+
+    @pytest.fixture(autouse=True)
+    def _cap_on(self, monkeypatch):
+        monkeypatch.setattr(api_settings, "settlement_row_verifier_cap_disputed", True)
+
+    async def _reference(self, monkeypatch, question: str, stance: float):
+        """The same pool with the stray row already at ``stance`` and not settled, read by
+        nobody: what the cap is supposed to reproduce."""
+        monkeypatch.setattr(api_settings, "settlement_row_verifier_enabled", False)
+        resp = await forecaster.run_pool_aggregate(
+            _spurs_pool(question, stray_stance=stance, stray_settled=False),
+        )
+        monkeypatch.setattr(api_settings, "settlement_row_verifier_enabled", True)
+        return resp
+
+    async def test_a_disputed_row_pulls_like_a_precursor(self, monkeypatch, caplog):
+        question = "[row-cap] Will the accord pass?"
+        _reader(monkeypatch)
+        uncapped = await self._reference(monkeypatch, question, -0.95)
+        capped_ref = await self._reference(monkeypatch, question, -0.3)
+        with caplog.at_level(logging.WARNING, logger=forecaster.logger.name):
+            resp = await forecaster.run_pool_aggregate(_spurs_pool(question))
+        assert _readings(resp)["https://row-9.example.test/story"][0] == "disputed"
+        assert resp.mean == pytest.approx(capped_ref.mean)
+        assert resp.mean > uncapped.mean, "the disputed NO row drags the pool less"
+        assert any("cap=0.3" in r.getMessage() for r in caplog.records
+                   if "event=settlement_row_readings" in r.getMessage())
+
+    async def test_without_the_cap_a_disputed_row_keeps_its_full_pull(self, monkeypatch):
+        """The decision as first written: the vote goes, the stance stays (Spurs stays at 13)."""
+        monkeypatch.setattr(api_settings, "settlement_row_verifier_cap_disputed", False)
+        question = "[row-nocap] Will the accord pass?"
+        _reader(monkeypatch)
+        uncapped = await self._reference(monkeypatch, question, -0.95)
+        resp = await forecaster.run_pool_aggregate(_spurs_pool(question))
+        assert _readings(resp)["https://row-9.example.test/story"][0] == "disputed"
+        assert resp.mean == pytest.approx(uncapped.mean)
+
+    async def test_shadow_does_not_cap(self, monkeypatch):
+        monkeypatch.setattr(api_settings, "settlement_row_verifier_enforce", False)
+        question = "[row-cap-shadow] Will the accord pass?"
+        _reader(monkeypatch)
+        uncapped = await self._reference(monkeypatch, question, -0.95)
+        resp = await forecaster.run_pool_aggregate(_spurs_pool(question))
+        assert resp.mean == pytest.approx(uncapped.mean)
+
+    async def test_an_accepted_row_is_not_capped(self, monkeypatch):
+        question = "[row-cap-accepted] Will the accord pass?"
+        _reader(monkeypatch, lambda votes, n: Verdict(settles=True, reason="reported as done"))
+        uncapped = await self._reference(monkeypatch, question, -0.95)
+        resp = await forecaster.run_pool_aggregate(_spurs_pool(question))
+        assert _readings(resp)["https://row-9.example.test/story"][0] == "accepted"
+        assert resp.mean == pytest.approx(uncapped.mean)
+
+
 class TestLivePath:
     async def _forecast(self, monkeypatch, question: str):
         _patch(monkeypatch, [_settling_claim(1)])
@@ -445,6 +518,15 @@ class TestLivePath:
             f"https://source-{i}.example.test/story": ("disputed", "announced only") for i in (1, 2)
         }
         assert len(reader.row_calls) == 2 and reader.set_calls == []
+
+    async def test_forecast_caps_disputed_rows(self, monkeypatch):
+        disputed = lambda votes, n: Verdict(settles=False, reason="announced only")  # noqa: E731
+        _reader(monkeypatch, disputed)
+        full = await self._forecast(monkeypatch, "[row-live-nocap] Will the step be taken?")
+        monkeypatch.setattr(api_settings, "settlement_row_verifier_cap_disputed", True)
+        capped = await self._forecast(monkeypatch, "[row-live-cap] Will the step be taken?")
+        assert {s for s, _ in _readings(capped).values()} == {"disputed"}
+        assert 0 < capped.mean <= 0.3 + 1e-9 < full.mean
 
     async def test_forecast_shadow_lists_nothing_and_still_pins(self, monkeypatch):
         monkeypatch.setattr(api_settings, "settlement_row_verifier_enforce", False)

@@ -1399,17 +1399,40 @@ async def _second_read_settled_rows_unguarded(
         )
 
     states = Counter(r.state for r in readings.values())
+    cap = (
+        f"{abs(st.settlement_row_verifier_disputed_cap):g}"
+        if enforce and st.settlement_row_verifier_cap_disputed else "off"
+    )
     logger.warning(
         "event=settlement_row_readings rows=%d accepted=%d disputed=%d unchecked=%d new=%d "
-        "enforce=%s question=%s",
+        "enforce=%s cap=%s question=%s",
         len(readings), states[ROW_ACCEPTED], states[ROW_DISPUTED], states[ROW_UNCHECKED],
-        len(new), enforce, _question_hash(question),
+        len(new), enforce, cap, _question_hash(question),
     )
     if enforce:
         for i, reading in readings.items():
             if reading.state == ROW_DISPUTED:
                 flags[i] = False
     return flags, readings
+
+
+def _cap_disputed_stances(
+    stances: Sequence[float], readings: dict[int, RowReading],
+) -> list[float]:
+    """Mark's choice B on retro#1197 (2026-12-15): under ``enforce`` with
+    ``settlement_row_verifier_cap_disputed``, a disputed row's stance is clamped to
+    ±``settlement_row_verifier_disputed_cap`` (0.3, a precursor's cap) before pooling. It keeps
+    its direction and its weight; it no longer decides an unpinned pool on its own. Rows that are
+    accepted or unchecked are untouched, and so is the stance the row carries in the response."""
+    out = list(stances)
+    st = grouped(settings).settlement
+    if not (st.settlement_row_verifier_enforce and st.settlement_row_verifier_cap_disputed):
+        return out
+    cap = abs(st.settlement_row_verifier_disputed_cap)
+    for i, reading in readings.items():
+        if reading.state == ROW_DISPUTED and i < len(out):
+            out[i] = max(-cap, min(cap, out[i]))
+    return out
 
 
 def _accepted_rows(readings: dict[int, RowReading]) -> frozenset[int]:
@@ -3396,6 +3419,7 @@ async def _run_forecast_inner(
         votes_for_index=_live_votes, pool_kwargs=_pool_kwargs,
         urls=[s.url for s in source_signals],
     )
+    all_stances = _cap_disputed_stances(all_stances, settlement_readings)
     # F12 residual instrumentation (retro#449 Stage A): every settlement-voting
     # row, unconditionally — mirroring event=evidence_clusters (retro#412),
     # which logs every request regardless of outcome so a later measurement
@@ -3991,6 +4015,7 @@ async def run_pool_aggregate(req: PoolAggregateRequest) -> PoolAggregateResponse
         question=req.question, stances=stances, settled_flags=settled_flags,
         votes_for_index=_pool_votes, pool_kwargs=_pool_kwargs, urls=source_urls,
     )
+    stances = _cap_disputed_stances(stances, settlement_readings)
     readings_out = _settlement_readings_out(settlement_readings, source_urls)
     # F12 residual instrumentation (retro#449 Stage A) — same event as the
     # live path above, recompute-path twin.

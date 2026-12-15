@@ -180,6 +180,7 @@ def test_shipped_defaults_are_unchanged_by_this_refactor():
         "conditional_attenuation": "shadow",
         "settlement_semantic_gates": "shadow",
         "settlement_verifier": "enforce",
+        "settlement_row_verifier": "off",
         "subject_gate": "shadow",
         "premise_verifier": "off",
         "precursor_match": "off",
@@ -249,4 +250,6 @@ def test_telemetry_coverage_is_the_stages_that_log_per_request():
         "pool_digest_shadow",
         "settlement_semantic_gates",
         "settlement_verifier",
+        # retro#1197: fires only when a pool holds a settlement-voting row
+        "settlement_row_verifier",
     }

@@ -62,6 +62,14 @@ class SearchHealthResponse(BaseModel):
 
 # ── Forecast ──────────────────────────────────────────────────────────────────
 
+class SettlementReading(BaseModel):
+    """The second reading of one settlement-voting row (retro#1197). Listed only while
+    ``settlement_row_verifier_enforce`` is on; a shadow run lists nothing."""
+    url: Optional[str] = Field(default=None, description="The row's URL as the request sent it (PoolSourceInput.url / SourceSignal.url): the join key back to the caller's row. Rows are not identified by position, because syndication dedup can drop rows before aggregation.")
+    state: Literal["accepted", "disputed", "unchecked"] = Field(description="accepted: the second reader agrees the row's facts settle the question in the row's own direction; its vote stands. disputed: it does not; the vote was not counted, and a caller should show the row as neutral and leave it out of source and author scoring. unchecked: no reading this time (no claim detail, an errored or undecided reader, or this request's budget spent); the vote stands as before and is read again on a later recompute.")
+    reason: str = Field(default="", description="The second reader's one-sentence reason, or why the row is unchecked.")
+
+
 class ArticleInput(BaseModel):
     url: str
     title: str = ""
@@ -793,6 +801,7 @@ class ForecastResponse(BaseModel):
     distilled_query: Optional[str] = Field(default=None, description="Keywords the question was distilled to before searching; null when no distillation was applied")
     settled: bool = Field(default=False, description="True when enough independent sources report the event's outcome as an accomplished fact (see settlement_min_sources). mean/ci are pinned near the boundary; the forecast is a candidate for resolution, not further updates.")
     relevance_bar: float = Field(default=0.0, description="The per-article relevance bar in force for THIS run (`forecast_relevance_bar`); 0.0 means no bar was applied, which is /forecast's historical behaviour. Recorded per response so a caller persisting these sources can tell which admission regime produced each row — news-indexer's rescue path enforces 0.7 while this path enforced nothing, so the same article could be retired on one entry path and vote on another (retro#393). Persist it alongside the sources if you intend to filter the pool retroactively.")
+    settlement_readings: list[SettlementReading] = Field(default_factory=list, description="retro#1197: the second reading of each settlement-voting source, by URL. Empty unless settlement_row_verifier_enforce is on. /pool/aggregate carries the same list over the whole pool, and is the one a caller persisting a pool should store from.")
     token_usage: Optional[TokenUsage] = Field(default=None, description="Total LLM token spend of this run — keyword distillation + gatekeeper + extractor across all articles, including rejected ones (their calls were still paid for). Always populated when any call reported usage, NOT gated on debug=true; null when no LLM call ran (e.g. cache/no-search paths). A forecast-cache hit returns the cached response verbatim, i.e. the usage of the run that produced it — no new tokens were spent.")
     debug: Optional[DebugInfo] = Field(default=None, description="Debug telemetry — only present when request includes debug=true")
     evidence_mass: float = Field(default=0.0, description="Floored, credibility/evidence-class/recency/relevance-weighted voting mass this pool carried (aggregation.PoolAggregateResult.evidence_mass, retro#458 Phase 2). 0.0 on an insufficient-data response.")
@@ -923,6 +932,7 @@ class PoolAggregateResponse(BaseModel):
     settlement_suppressed: bool = Field(default=False, description="True when a would-be settlement pin was suppressed — 'settlement_conflict' (valid settled votes in both directions, revalidation path) or 'settlement_direction' (temporal guard, legacy path). Diagnostics only; the pooled mean stands.")
     settlement_suppression_reason: Optional[str] = Field(default=None, description="Why the pin was suppressed, when settlement_suppressed")
     settlement_votes_demoted: int = Field(default=0, description="How many of the request's settled votes failed aggregation-time revalidation (settlement_vote_validity) and were counted as ordinary evidence instead. Per-vote reasons are logged server-side (event=settlement_vote_demoted).")
+    settlement_readings: list[SettlementReading] = Field(default_factory=list, description="retro#1197: the second reading of each settlement-voting row, by URL: accepted, disputed (vote not counted; show the row as neutral and leave it out of source and author scoring) or unchecked. Empty unless settlement_row_verifier_enforce is on. A disputed verdict is remembered, so every later recompute of an unchanged row lists it again.")
     evidence_mass: float = Field(default=0.0, description="Floored, credibility/evidence-class/recency/relevance-weighted voting mass this pool carried (aggregation.PoolAggregateResult.evidence_mass, retro#458 Phase 2). 0.0 when insufficient_data (or no_sources, where no pool was ever built).")
     n_eff: float = Field(default=0.0, description="Kish's effective sample size of the voting weights (aggregation.effective_sample_size) — exactly articles_used for equal weights, shrinking toward 1 as one row dominates the pool (retro#458 Phase 2). 0.0 when insufficient_data (or no_sources).")
     age_adjusted_mass: float = Field(default=0.0, description="evidence_mass recomputed with recency decay switched off — how much this pool would weigh if nothing had aged (retro#458 Phase 2). Equal to evidence_mass on a pool with no time decay in play; always >= evidence_mass. 0.0 when insufficient_data (or no_sources).")

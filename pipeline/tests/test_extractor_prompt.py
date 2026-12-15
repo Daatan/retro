@@ -22,6 +22,8 @@ test_capability_companion_clauses_present) that retro#279/A-date-is-not-a-match
 were built to protect.
 """
 
+import re
+
 from tm.extractor import PROMPT_PREFIX, PROMPT_SUFFIX
 
 # PROMPT was split into PROMPT_PREFIX (fixed instructions, cacheable, no .format()
@@ -640,3 +642,27 @@ def test_the_quantity_examples_do_not_quote_the_ab_corpus():
                    "2.4 percent", "4.1 percent", "policy rate", "inflation"):
         assert needle not in quantity_block, f"the QUANTITY block quotes {needle!r} from the case corpus"
         assert needle not in example, f"the worked quantity example quotes {needle!r} from the case corpus"
+
+
+def test_claim_section_keeps_the_conclusion_out_of_the_claim():
+    """retro#1245: a claim restates the source; the model's own inference goes in stance."""
+    assert "## CLAIM — restate the source; your inference goes in `stance`" in PROMPT_PREFIX
+    assert "never add a conclusion of your own to the claim" in PROMPT_PREFIX
+    # A conclusion the SOURCE draws is content and stays, with the speaker named.
+    assert "If the SOURCE draws the conclusion" in PROMPT_PREFIX
+    # Wording only: the rule must not read as permission to extract less.
+    assert "Extract the same signals, as many of them" in PROMPT_PREFIX
+    # Found while tuning: without these two, the sign flips on "will NOT..." questions, and a
+    # belligerent's "we shot it down" came back verified and settled once the speaker was named.
+    assert "then set the sign of `stance` from the comparison" in PROMPT_PREFIX
+    assert "Naming the speaker does not make the statement true" in PROMPT_PREFIX
+
+
+def test_no_worked_claim_carries_the_models_conclusion():
+    """The old first example taught "Rebel advances toward Hama make Assad's fall increasingly
+    likely" for a quote that only reports the advance (retro#1245)."""
+    claims = re.findall(r'"claim": "([^"]+)"', PROMPT_SUFFIX)
+    assert len(claims) >= 4
+    for claim in claims:
+        assert not re.search(r"likely|indicat|confirm|suggest|signal|deadline", claim, re.I), claim
+    assert "after the July 15 deadline" not in PROMPT_PREFIX

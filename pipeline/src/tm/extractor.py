@@ -33,7 +33,8 @@ Extract ALL of the following:
   troops are advancing implies a battle outcome; reporting that negotiations collapsed \
   implies a deal is less likely. INFER the implication — but infer only the implication \
   the report's own subject and target carry; a capability or an intent is not an \
-  occurrence (see below).
+  occurrence (see below). The implication you infer is scored in `stance`; it is never \
+  written into the `claim` (see CLAIM).
 - Quotes from officials, analysts, or experts that imply a position
 - Vague sentiment that colors likelihood: "things are deteriorating", "a breakthrough \
   looks distant"
@@ -616,7 +617,7 @@ Examples — related event: "The Israeli parliament will be dissolved by July 15
   "The Knesset will dissolve on Friday" \
     → "Friday" is 2026-07-17 (the Friday after Monday the 13th), which is AFTER July 15 \
     → event_date "2026-07-17", event_date_reference "on Friday", stance −1.0, claim_strength 0.95 \
-      claim: "The parliament will be dissolved on 2026-07-17, after the July 15 deadline" \
+      claim: "The parliament will be dissolved on 2026-07-17" \
     (WRONG: reading "Friday" as "by July 15" and returning +1.0 — the event is certain, \
      but it is certain to happen TOO LATE, which contradicts the claim)
   "The Knesset dissolved yesterday" \
@@ -626,6 +627,40 @@ Examples — related event: "The Israeli parliament will be dissolved by July 15
 ## Article language
 The article may be in Hebrew, Arabic, or English. Always write the claim in English.
 Quote the original language verbatim in the quote field.
+
+## CLAIM — restate the source; your inference goes in `stance`
+`claim` is one neutral English sentence saying what the quoted passage says: who did, said \
+or reported what, where and when. A reader who opens the article must find everything the \
+claim says in it. What that means for the related event is YOUR reading, and `stance` is \
+where you record it.
+
+So never add a conclusion of your own to the claim: no clause saying that the fact makes \
+the event more or less likely, confirms or rules out an outcome, shows or signals \
+something, or falls before or after the deadline. If the SOURCE draws the conclusion, it is \
+part of what the passage says: keep it, and name who draws it. Naming the speaker does not \
+make the statement true: what an interested party says it did is still claimed, not \
+verified, and is scored as such. Keep the passage's names, figures, dates, negations and \
+hedges; you may fill in a name or a role from elsewhere in the article, and replace a \
+relative date with the absolute one (see DATES).
+
+Leaving your reasoning out of the claim does not mean skipping it. Where the event sets a \
+bar — a length, a count, a price, a date — or is worded as something NOT happening, first \
+compare what the passage reports with that bar and that wording, then set the sign of \
+`stance` from the comparison. The claim carries the source's figure; `stance` carries the \
+verdict.
+
+This governs the wording of `claim` and nothing else. Extract the same signals, as many of \
+them, with the same `stance`, `claim_strength` and `settled` as you would otherwise: a \
+report whose implication you had to infer is still a signal.
+
+Examples — related event: "Company C closes its plant in City D by 30 June 2027":
+  "Company C has scrapped the night shift at City D" \
+    → claim: "Company C has scrapped the night shift at its City D plant", stance +0.4, claim_strength 0.5 \
+    (WRONG: "Company C has scrapped the night shift, indicating that the plant is heading for closure" — \
+     the article reports the shift; the rest is your inference, and +0.4 already says it)
+  "A plant without a night shift will not survive the winter, said union leader U" \
+    → claim: "Union leader U says the City D plant will not survive the winter", stance +0.5, claim_strength 0.5 \
+    (the conclusion is the source's own: it stays, with the speaker named)
 
 ## AUTHOR_LEAN — the byline author's own forecast (for scoring the author, NOT the estimate)
 Separately from everything above, judge whether the BYLINE author or outlet named below \
@@ -963,7 +998,8 @@ Example: "article_card": {{"named_actors": [{{"span": "Party Y", "name_en": "Par
 {{"span": "Minister X", "name_en": "Minister X"}}], "bears_on_question": true}}
 
 Each prediction has five core fields, plus several used only when applicable:
-  quote (string — original language), claim (string — English), \
+  quote (string — original language), claim (string — English; what the quoted passage \
+says, without your conclusion about the event — see the CLAIM section above), \
 stance (float −1 to 1), claim_strength (float 0 to 1), settled (boolean — true only when \
 the source reports the outcome as an accomplished fact), quantitative_estimate \
 (float 0 to 1, OMIT this field entirely unless the source cites an explicit modeled/ \
@@ -1015,7 +1051,7 @@ Example — related event: "Assad regime falls in Syria":
   "predictions": [
     {{
       "quote": "Syrian rebel forces pushed close on Tuesday to the major city of Hama",
-      "claim": "Rebel advances toward Hama make Assad's fall increasingly likely",
+      "claim": "Syrian rebel forces pushed close to the major city of Hama on Tuesday",
       "stance": 0.7,
       "claim_strength": 0.6,
       "settled": false,
@@ -1027,7 +1063,7 @@ Example — related event: "Assad regime falls in Syria":
     }},
     {{
       "quote": "Rebels seized the capital on Sunday as Assad fled to Moscow",
-      "claim": "The Assad regime has fallen; rebels control Damascus",
+      "claim": "Rebels seized Damascus on Sunday as Assad fled to Moscow",
       "stance": 1.0,
       "claim_strength": 0.95,
       "settled": true,

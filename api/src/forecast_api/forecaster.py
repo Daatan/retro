@@ -1166,14 +1166,15 @@ async def _stored_verdict(
     """The verdict the store remembers for this exact prompt (retro#532), and whether it was
     carried over from ``settlement_verdict_carryover_model`` (retro#1225). ``(None, False)``
     on a miss or with the store off."""
-    if not settings.settlement_verdict_cache_enabled:
+    st = grouped(settings).settlement
+    if not st.settlement_verdict_cache_enabled:
         return None, False
     store_path = settings.resolved_settlement_verdict_cache_path
     fingerprint = _settlement_config_fingerprint()
     key = verdict_key(prompt_text, model=model, samples=samples, config_fingerprint=fingerprint)
     cached = await get_verdict(store_path, key)
     carried = False
-    carry_from = settings.settlement_verdict_carryover_model
+    carry_from = st.settlement_verdict_carryover_model
     if cached is None and carry_from and carry_from != model:
         # retro#1225: the verdict the previous verifier model remembered for this exact
         # prompt stands; copied under the current model's key so it outlives the setting.
@@ -1219,13 +1220,14 @@ async def _roll_verdict(
     remembered. A strict majority is remembered only when every sample answered: a roll
     degraded by timeouts is a worse decision procedure than the one configured, and caching
     it would make its verdict permanent."""
+    st = grouped(settings).settlement
     results = await asyncio.gather(*(
         verify_settlement(
             question, votes, model=model,
-            timeout_s=settings.settlement_verifier_timeout_seconds,
+            timeout_s=st.settlement_verifier_timeout_seconds,
             answer=answer,
-            max_tokens=settings.settlement_verifier_max_tokens,
-            reasoning_effort=settings.settlement_verifier_reasoning_effort or None,
+            max_tokens=st.settlement_verifier_max_tokens,
+            reasoning_effort=st.settlement_verifier_reasoning_effort or None,
         )
         for _ in range(samples)
     ))
@@ -1244,7 +1246,7 @@ async def _roll_verdict(
     winner = yes if len(yes) > len(no) else no
     verdict = winner[0]
     complete = len(decided) == rolled
-    if complete and settings.settlement_verdict_cache_enabled:
+    if complete and st.settlement_verdict_cache_enabled:
         await put_verdict(
             settings.resolved_settlement_verdict_cache_path,
             verdict_key(
@@ -1490,16 +1492,6 @@ async def _apply_settlement_match_gate(
     if not settings.settlement_verifier_enabled:
         return agg
 
-    # retro#1197: with the row verifier enforcing, every vote it accepted was already asked about
-    # on its own, in its own direction. Asking again about the set would be a second gate on the
-    # same votes; a pin that rests on any unchecked vote still goes through this one.
-    if accepted_rows and set(agg.settlement_vote_indices) <= accepted_rows:
-        logger.info(
-            "event=settlement_verifier outcome=skipped reason=rows_verified votes=%d question=%s",
-            len(agg.settlement_vote_indices), _question_hash(question),
-        )
-        return agg
-
     # The direction matters as much as the match: facts that decide the question
     # the OTHER way are not proof of the answer about to be published (the
     # France-World-Cup pin, found by replaying this gate over past pins).
@@ -1514,6 +1506,17 @@ async def _apply_settlement_match_gate(
     prompt_text = build_prompt(question, votes, answer=answer)
     prompt_fp = _prompt_fingerprint(prompt_text)
     verdict, carried = await _stored_verdict(prompt_text, model=model, samples=samples)
+    if verdict is None and accepted_rows and set(agg.settlement_vote_indices) <= accepted_rows:
+        # retro#1197: with the row verifier enforcing, every vote it accepted was already asked
+        # about on its own, in its own direction, so no new roll is taken about the set. A
+        # verdict already remembered for this exact vote-set still stands (above): a sticky veto,
+        # including one carried over from the previous verifier model, is never bypassed. A pin
+        # that rests on any unchecked vote still goes through this gate in full.
+        logger.info(
+            "event=settlement_verifier outcome=skipped reason=rows_verified votes=%d question=%s prompt=%s",
+            len(agg.settlement_vote_indices), _question_hash(question), prompt_fp,
+        )
+        return agg
     if verdict is None:
         # Every sample errored. Ordinarily fail-open (retro#691: this is the
         # one case the shadow read can't measure, since it only ever samples

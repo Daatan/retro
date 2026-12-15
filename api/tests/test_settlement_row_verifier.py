@@ -270,6 +270,56 @@ class TestEnforce:
         assert _readings(resp)[stray.url][0] == "disputed"
 
 
+class TestStoreAcrossFlags:
+    def test_the_row_flags_are_not_in_the_verdict_key(self, monkeypatch):
+        """Merging this (flags off) and later flipping them must not orphan a single remembered
+        verdict: the set-level vetoes daatan's one-way latch depends on, or the store the shadow
+        day warmed."""
+        before = forecaster._settlement_config_fingerprint()
+        monkeypatch.setattr(api_settings, "settlement_row_verifier_enabled", False)
+        monkeypatch.setattr(api_settings, "settlement_row_verifier_enforce", False)
+        monkeypatch.setattr(api_settings, "settlement_row_verifier_max_new", 3)
+        assert forecaster._settlement_config_fingerprint() == before
+
+    async def test_enforce_after_a_shadow_day_asks_nothing_new(self, monkeypatch):
+        """The rollout as the runbook describes it: shadow fills the store, enforce acts on it."""
+        question = "[row-warm] Will the accord pass?"
+        monkeypatch.setattr(api_settings, "settlement_row_verifier_enforce", False)
+        reader = _reader(monkeypatch)
+        shadow = await forecaster.run_pool_aggregate(_conflict_pool(question))
+        assert shadow.settled is False and len(reader.row_calls) == 3
+
+        monkeypatch.setattr(api_settings, "settlement_row_verifier_enforce", True)
+        enforced = await forecaster.run_pool_aggregate(_conflict_pool(question))
+        assert len(reader.row_calls) == 3, "every row verdict came from the store"
+        assert enforced.settled is True and enforced.mean < 0
+        assert _readings(enforced)["https://row-9.example.test/story"][0] == "disputed"
+
+    async def test_a_remembered_set_veto_still_stands_when_every_row_is_accepted(self, monkeypatch):
+        """Accepting each row skips a NEW roll about the set, never a remembered one: a veto the
+        set-level gate already stored for this exact vote-set (retro#532, and the retro#1225
+        carry-over) keeps the pin off."""
+        question = "[row-set-veto] Will the accord be ratified?"
+        rows = [_row(i, c, q, stance=0.95) for i, (c, q) in enumerate(_YES_ROWS[:2])]
+
+        def set_says_no(votes, n):
+            if len(votes) > 1:
+                return Verdict(settles=False, reason="announced, not carried out")
+            return Verdict(settles=True, reason="reported as done")
+
+        _off(monkeypatch)
+        reader = _reader(monkeypatch, set_says_no)
+        before = await forecaster.run_pool_aggregate(_request(question, rows))
+        assert before.settled is False and len(reader.set_calls) == 1
+
+        monkeypatch.setattr(api_settings, "settlement_row_verifier_enabled", True)
+        monkeypatch.setattr(api_settings, "settlement_row_verifier_enforce", True)
+        after = await forecaster.run_pool_aggregate(_request(question, rows))
+        assert {s for s, _ in _readings(after).values()} == {"accepted"}
+        assert after.settled is False
+        assert len(reader.set_calls) == 1, "the stored veto is read, not re-rolled"
+
+
 class TestUnchecked:
     async def test_an_errored_reader_leaves_the_vote_and_the_set_gate_decides(self, monkeypatch):
         def decide(votes, n):

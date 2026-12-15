@@ -832,9 +832,11 @@ again, on its own. `settlement_row_verifier_enabled` / `_enforce` (both default 
   `claims_detail`, an errored, tied or timeout-degraded roll, or this request's budget spent.
   Only a complete decision (every sample answered, strict majority) is stored and acted on;
   unchecked rows keep their vote, nothing is stored, and the next recompute reads them again.
-- **No double gate.** With `enforce`, a pin whose every vote was accepted skips the set-level
-  call (`event=settlement_verifier outcome=skipped reason=rows_verified`). A pin resting on any
-  unchecked vote goes through the set-level gate exactly as before, fail-open included.
+- **No double gate.** With `enforce`, a pin whose every vote was accepted takes no new
+  set-level roll (`event=settlement_verifier outcome=skipped reason=rows_verified`). A verdict the
+  store already holds for that exact vote-set still stands, so a remembered set-level veto
+  (including one carried over from the previous verifier model) is never bypassed. A pin resting
+  on any unchecked vote goes through the set-level gate exactly as before, fail-open included.
 - **Budget:** `settlement_row_verifier_max_new` (default 10) new row verdicts per request, all
   in flight at once, newest rows first. Remembered verdicts are free, so a row costs its
   samples once, when it first reaches a pool. Expected volume: about 5 new rows on a normal
@@ -844,13 +846,19 @@ again, on its own. `settlement_row_verifier_enabled` / `_enforce` (both default 
   retro#1225). Without it the code default falls back to `judge_model`, which is Claude.
 - **Response:** `settlement_readings` (`url`, `state`, `reason`) on `/pool/aggregate` and
   `/forecast`, listed only under `enforce`, so a shadow run reaches no caller. Rows are keyed by
-  URL because syndication dedup can drop rows before aggregation. The daatan side (store the
+  URL because syndication dedup can drop rows before aggregation. The list is the whole current
+  state: a row it does not name has no reading in force, so turning `enforce` off clears every
+  dispute on the caller's next recompute. The daatan side (store the
   readings, show a disputed row as a neutral dot, leave it out of source and author scoring) is
   separate work.
 - **Logs:** one `event=settlement_row_reading state= enforced= samples= agree= answer= stance=
   question= prompt= url= reason=` line per new decision (remembered verdicts are not re-logged),
   plus one `event=settlement_row_readings rows= accepted= disputed= unchecked= new= enforce=`
   summary per request that read anything.
+- **What the reader sees:** the row's settled claims and their quotes, not the article body.
+  The maariv row was caught by a full re-read of the article; whether claim and quote are
+  enough is what the shadow day must show (the maariv and Brent rows have to come back
+  disputed).
 - **Not covered:** a disputed row keeps its pooled weight. The decision lists four effects
   (neutral dot, out of scoring, no settlement vote, both readings kept), not a weight cap, so a
   row that moves the mean through stance alone (the Spurs case, 60 → 13) is unchanged by this.

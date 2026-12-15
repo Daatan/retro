@@ -830,6 +830,31 @@ class ApiSettings(BaseSettings):
     settlement_verifier_votes: int = 3
     settlement_verdict_cache_enabled: bool = True
     settlement_verdict_cache_path: Path = Path("")  # empty = data_dir/settlement_verdict_cache
+    # retro#1197 / retro#1223 fixes B and D (Mark, 2026-12-14): a second reading of every row
+    # that casts a settlement vote, ONE row per question, before the pool is aggregated. Same
+    # verifier prompt, model, samples and verdict store as the set-level gate above; `answer` is
+    # the row's own direction. A decided NO makes the row "disputed": with `enforce` its vote is
+    # cleared and the response lists it in `settlement_readings`, so daatan can show a neutral
+    # dot and leave it out of source scoring. An error, a tie or an exhausted budget leaves the
+    # row "unchecked": it keeps its vote, and a pin resting on it still goes through the
+    # set-level gate. Both off by default; `enabled` alone logs `event=settlement_row_reading`
+    # and fills the store (the shadow day before `enforce`, see ORACLE_VARIABLES.md §2.1).
+    settlement_row_verifier_enabled: bool = False
+    settlement_row_verifier_enforce: bool = False
+    # New (not remembered) row verdicts per request, each `settlement_verifier_votes` calls, all
+    # in flight at once. The rest stay unchecked until a later recompute. Bounds the latency daatan
+    # waits on (/pool/aggregate has a 30 s client budget) when a cold store meets a big pool.
+    settlement_row_verifier_max_new: int = 10
+    # retro#1197, Mark's choice B (2026-12-15): with `settlement_row_verifier_enforce`, a disputed
+    # row's stance is also clamped to ±`settlement_row_verifier_disputed_cap` before pooling, the
+    # cap a precursor's fact gets (`fact_signal_precursor_cap`, retro#367): a fact that is not
+    # the outcome may point the way, not decide it. Without it a disputed row loses only its
+    # vote and still moves an unpinned pool at full strength (the Spurs pool, 60 -> 13 from one
+    # NBA Cup row; on the frozen 12-13 pool this cap gives 48). Off by default, and turned on
+    # only after the shadow day has shown how often the reader disputes a correct row. The live
+    # state is `cap=` on each `event=settlement_row_readings` line.
+    settlement_row_verifier_cap_disputed: bool = False
+    settlement_row_verifier_disputed_cap: float = 0.3
 
     # WHO/WHAT/SCOPE decomposition injected into the extractor's event_description
     # input (retro#758). Measured on the deadline/denial sentinel: Nova Lite

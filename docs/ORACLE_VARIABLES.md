@@ -777,16 +777,16 @@ behaviour without a deploy; deleting the store directory on the box is the manua
 lever. The `event=settlement_verifier` log line carries `cached=`, `samples=` and `agree=` so a
 hit, a fresh majority roll and a degraded roll are all distinguishable in the log.
 
-**Coverage caveat.** The gate needs the claim text and per-claim `claims_detail`. On `/forecast`
-it has both (`question` is required; `claims_detail` comes from the in-process elicitation), and
-that is the path that publishes pins. On `/pool/aggregate` both fields are optional and daatan
-sends **neither**, so the gate skips explicitly (`outcome=skipped reason=no_question`) rather
-than guessing from the rows — every live firing since deploy has been such a skip. That path is
-shadow-compare and publishes nothing today, so enforcement is unaffected; it must be closed
-before the recompute-over-pool cutover in §6/§8, or enforcement will be silently half-covered
-exactly when the recompute becomes a writer. Fixtures: `api/tests/test_settlement_verifier.py`
-(prompt payload, parsing, shadow, enforcement, the three skip paths). Note the suite sets
-`SETTLEMENT_VERIFIER_ENABLED=false` in `conftest.py` so no test run depends on Bedrock.
+**Coverage.** The gate needs the claim text and per-claim `claims_detail`. On `/forecast` it has
+both (`question` is required; `claims_detail` comes from the in-process elicitation). On
+`/pool/aggregate`, the path daatan publishes from (`recomputeFromPool` in daatan's
+`evidence-pool.ts`), both fields are optional in the API and daatan now sends both: `question`
+from the forecast's claim text and `claims_detail` per row. A request without them is skipped
+explicitly (`outcome=skipped reason=no_question` or `reason=no_claim_detail`) rather than guessed
+from the rows; before daatan sent them, every firing on this path was such a skip. Fixtures:
+`api/tests/test_settlement_verifier.py` (prompt payload, parsing, shadow, enforcement, the skip
+paths). Note the suite sets `SETTLEMENT_VERIFIER_ENABLED=false` in `conftest.py` so no test run
+depends on a model provider.
 
 **Deterministic semantic gates and the fail-open backstop (retro#691).** §2.1's gate is one LLM
 call, and it is the *only* check asking whether a settling fact is the claim's own event — every
@@ -808,6 +808,75 @@ by the gates, regardless of this flag. Same shadow-then-promote shape as `settle
 enforce` itself: flipping it is a live decision, not a config default, and is not part of this
 change. Fixtures: `api/tests/test_settlement_verifier.py::TestFallbackToGatesOnVerifierError`,
 `api/tests/test_settlement_semantic_shadow.py`.
+
+**Second reading of each settlement-voting row (retro#1197, 2026-12-15; code shipped off).** The
+gate above asks one question about the whole vote-set, and only when a pin is about to fire.
+That let one convincing vote carry a meaningless one past `settlement_min_sources` (the Brent
+pin, retro#1223 case 4), and it never looked at a stray vote that blocked a correct pin as a
+conflict (maariv 1397510, meduza: cases 1 and 2). Mark decided on 2026-12-14 (retro#1197, which
+is retro#1223's fixes B and D as one mechanism): read every row that casts a settlement vote
+again, on its own. `settlement_row_verifier_enabled` / `_enforce` (both default **off**;
+`stages.py` stage `settlement_row_verifier`):
+
+- **Who is read:** every row with `settled=true` whose vote revalidation would not demote anyway,
+  on both `/forecast` and `/pool/aggregate`, before the pool is aggregated. One row per call.
+- **What is asked:** the §2.1 verifier itself: same prompt, model
+  (`settlement_verifier_model`, else `judge_model`), samples (`settlement_verifier_votes`) and
+  verdict store. The facts are that row's settled claims (claim and quote, not the article
+  body); the answer is the row's own direction (`YES` for stance ≥ 0). So a row is disputed
+  when its facts do not settle the question its way, even if nobody disputes its stance (the
+  maariv addendum: compare the settled bit, not only the sign).
+- **Three outcomes.** *accepted*: a decided YES. *disputed*: a decided NO; with `enforce` its
+  `settled` flag is cleared before aggregation, so it casts no settlement vote, while its stance
+  still counts as ordinary evidence (a demotion, like a set-level veto). *unchecked*: no
+  `claims_detail`, an errored, tied or timeout-degraded roll, or this request's budget spent.
+  Only a complete decision (every sample answered, strict majority) is stored and acted on;
+  unchecked rows keep their vote, nothing is stored, and the next recompute reads them again.
+- **No double gate.** With `enforce`, a pin whose every vote was accepted takes no new
+  set-level roll (`event=settlement_verifier outcome=skipped reason=rows_verified`). A verdict the
+  store already holds for that exact vote-set still stands, so a remembered set-level veto
+  (including one carried over from the previous verifier model) is never bypassed. A pin resting
+  on any unchecked vote goes through the set-level gate exactly as before, fail-open included.
+- **Budget:** `settlement_row_verifier_max_new` (default 10) new row verdicts per request, all
+  in flight at once, newest rows first. Remembered verdicts are free, so a row costs its
+  samples once, when it first reaches a pool. Expected volume: about 5 new rows on a normal
+  day, up to about 150 on a burst day (Mark's estimate in retro#1197).
+- **Wallet:** whatever the verifier runs on. In prod that is the hand-synced drop-in
+  `infra/oracle-api.service.d/verifiers-gemini.conf` (Gemini 3.8 Flash on Vertex, GCP credit,
+  retro#1225). Without it the code default falls back to `judge_model`, which is Claude.
+- **Response:** `settlement_readings` (`url`, `state`, `reason`) on `/pool/aggregate` and
+  `/forecast`, listed only under `enforce`, so a shadow run reaches no caller. Rows are keyed by
+  URL because syndication dedup can drop rows before aggregation. The list is the whole current
+  state: a row it does not name has no reading in force, so turning `enforce` off clears every
+  dispute on the caller's next recompute. The daatan side (store the
+  readings, show a disputed row as a neutral dot, leave it out of source and author scoring) is
+  separate work.
+- **Logs:** one `event=settlement_row_reading state= enforced= samples= agree= answer= stance=
+  question= prompt= url= reason=` line per new decision (remembered verdicts are not re-logged),
+  plus one `event=settlement_row_readings rows= accepted= disputed= unchecked= new= enforce=`
+  summary per request that read anything.
+- **What the reader sees:** the row's settled claims and their quotes, not the article body.
+  The maariv row was caught by a full re-read of the article; whether claim and quote are
+  enough is what the shadow day must show (the maariv and Brent rows have to come back
+  disputed).
+- **Disputed stance cap (Mark's choice B, 2026-12-15).** Dropping the vote does not stop a
+  disputed row from moving an unpinned pool through its stance: the Spurs pool went 60 → 13
+  on one NBA Cup row, and with the vote dropped it stays at 13. `settlement_row_verifier_cap_
+  disputed` (default **off**) also clamps a disputed row's stance to
+  ±`settlement_row_verifier_disputed_cap` (0.3, the precursor cap of retro#367) before pooling,
+  under `enforce` only. The row keeps its direction and weight. Replayed on the frozen 12-13
+  pool (`api/tests/fixtures/pool_corpus/pools.jsonl.gz`): Spurs 12.7 → 48.3 (stance 0 would
+  give 55.5, the row excluded 60.2); Netanyahu-forms-gov reaches its NO pin at 3 either way,
+  because there dropping the vote is enough. It is a separate switch because a false dispute
+  now also weakens a correct row, and how often the reader disputes a correct row is what the
+  shadow day measures. The response keeps the row's own stance; the live state is `cap=` on
+  the `event=settlement_row_readings` line.
+- **Turning it on:** after the full-day read of the Gemini verifier (retro#1225). Shadow first
+  (`SETTLEMENT_ROW_VERIFIER_ENABLED=true` only) for one full daily requote, which also fills the
+  store; then `SETTLEMENT_ROW_VERIFIER_ENFORCE=true`; then, if the shadow day showed few
+  disputes of correct rows, `SETTLEMENT_ROW_VERIFIER_CAP_DISPUTED=true`; then a republish sweep
+  of open forecasts, since a dispute changes already-published numbers. Fixtures:
+  `api/tests/test_settlement_row_verifier.py`.
 
 ### 2.2 Per-article (gatekeeper LLM — `pipeline/src/tm/gatekeeper.py`)
 

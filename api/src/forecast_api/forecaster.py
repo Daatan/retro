@@ -180,6 +180,7 @@ from .aggregation import (
     relevance_weight,
     resolve_stance_certainty,
     settlement_grade,
+    settlement_vote_validity,
 )
 from .cache import forecast_cache, search_cache
 from .antecedent import antecedent_keep_mask, filter_pool_by_antecedent
@@ -201,6 +202,7 @@ from .models import (
     PoolAggregateRequest,
     PoolAggregateResponse,
     Grounds,
+    SettlementReading,
     READER_CONFIDENCE_LEVELS,
     SourceSignal,
     TokenUsage,
@@ -1154,6 +1156,305 @@ def _log_semantic_gate_shadow(
         return None
 
 
+def _prompt_fingerprint(prompt_text: str) -> str:
+    return hashlib.sha256(prompt_text.encode("utf-8")).hexdigest()[:12]
+
+
+async def _stored_verdict(
+    prompt_text: str, *, model: str, samples: int,
+) -> tuple[Optional[Verdict], bool]:
+    """The verdict the store remembers for this exact prompt (retro#532), and whether it was
+    carried over from ``settlement_verdict_carryover_model`` (retro#1225). ``(None, False)``
+    on a miss or with the store off."""
+    st = grouped(settings).settlement
+    if not st.settlement_verdict_cache_enabled:
+        return None, False
+    store_path = settings.resolved_settlement_verdict_cache_path
+    fingerprint = _settlement_config_fingerprint()
+    key = verdict_key(prompt_text, model=model, samples=samples, config_fingerprint=fingerprint)
+    cached = await get_verdict(store_path, key)
+    carried = False
+    carry_from = st.settlement_verdict_carryover_model
+    if cached is None and carry_from and carry_from != model:
+        # retro#1225: the verdict the previous verifier model remembered for this exact
+        # prompt stands; copied under the current model's key so it outlives the setting.
+        cached = await get_verdict(store_path, verdict_key(
+            prompt_text, model=carry_from, samples=samples, config_fingerprint=fingerprint,
+        ))
+        if cached is not None:
+            carried = True
+            await put_verdict(
+                store_path, key,
+                settles=bool(cached.get("settles")), reason=str(cached.get("reason") or ""),
+                model=str(cached.get("model") or carry_from),
+                agree=int(cached.get("agree") or 0), samples=int(cached.get("samples") or samples),
+            )
+    if cached is None:
+        return None, False
+    return Verdict(settles=bool(cached.get("settles")), reason=str(cached.get("reason") or "")), carried
+
+
+class _Roll(NamedTuple):
+    verdict: Verdict
+    rolled: int
+    agree: int
+    #: Every sample answered and a strict majority exists: the only kind of decision the
+    #: store remembers, and the only kind the row verifier acts on.
+    complete: bool
+
+
+async def _roll_verdict(
+    question: str,
+    votes: Sequence[SettlementVote],
+    *,
+    prompt_text: str,
+    answer: str,
+    model: str,
+    samples: int,
+    all_errored: Optional[Verdict] = None,
+) -> _Roll:
+    """Ask the verifier ``samples`` times and take the majority (retro#532).
+
+    Every sample errored: ``all_errored`` if given, else the first errored sample (fail-open).
+    An even split of the samples that answered is undecided, and fails open too. Neither is
+    remembered. A strict majority is remembered only when every sample answered: a roll
+    degraded by timeouts is a worse decision procedure than the one configured, and caching
+    it would make its verdict permanent."""
+    st = grouped(settings).settlement
+    results = await asyncio.gather(*(
+        verify_settlement(
+            question, votes, model=model,
+            timeout_s=st.settlement_verifier_timeout_seconds,
+            answer=answer,
+            max_tokens=st.settlement_verifier_max_tokens,
+            reasoning_effort=st.settlement_verifier_reasoning_effort or None,
+        )
+        for _ in range(samples)
+    ))
+    rolled = len(results)
+    decided = [r for r in results if not r.errored]
+    yes = [r for r in decided if r.settles]
+    no = [r for r in decided if not r.settles]
+    if not decided:
+        return _Roll(all_errored or results[0], rolled, 0, False)
+    if len(yes) == len(no):
+        # Only reachable when errored samples thinned an odd roll. A tie must not veto.
+        return _Roll(
+            Verdict(settles=True, reason="verifier samples split evenly", errored=True),
+            rolled, 0, False,
+        )
+    winner = yes if len(yes) > len(no) else no
+    verdict = winner[0]
+    complete = len(decided) == rolled
+    if complete and st.settlement_verdict_cache_enabled:
+        await put_verdict(
+            settings.resolved_settlement_verdict_cache_path,
+            verdict_key(
+                prompt_text, model=model, samples=samples,
+                config_fingerprint=_settlement_config_fingerprint(),
+            ),
+            settles=verdict.settles, reason=verdict.reason,
+            model=model, agree=len(winner), samples=rolled,
+        )
+    return _Roll(verdict, rolled, len(winner), complete)
+
+
+#: The three outcomes of a row's second reading (retro#1197).
+ROW_ACCEPTED: Literal["accepted"] = "accepted"
+ROW_DISPUTED: Literal["disputed"] = "disputed"
+ROW_UNCHECKED: Literal["unchecked"] = "unchecked"
+
+
+class RowReading(NamedTuple):
+    state: Literal["accepted", "disputed", "unchecked"]
+    reason: str
+
+
+def _row_vote_stands(i: int, stance: float, pool_kwargs: dict[str, Any]) -> bool:
+    """False when aggregation-time revalidation will demote row ``i``'s vote anyway
+    (``settlement_vote_validity``), so asking the verifier about it would be a wasted call."""
+    if not pool_kwargs.get("settlement_revalidate") or pool_kwargs.get("settlement_min_sources", 0) <= 0:
+        return True
+    event_dates = pool_kwargs.get("settlement_event_dates") or ()
+    published = pool_kwargs.get("published_dates") or ()
+    return settlement_vote_validity(
+        stance,
+        event_dates[i] if i < len(event_dates) else None,
+        published[i] if i < len(published) else None,
+        pool_kwargs.get("claim_direction"), pool_kwargs.get("claim_deadline"),
+        pool_kwargs.get("claim_created_at"), pool_kwargs.get("claim_archetype"),
+        today=pool_kwargs.get("today"),
+        post_deadline_grace_days=pool_kwargs.get("settlement_post_deadline_grace_days", 14),
+    ) is None
+
+
+async def _second_read_settled_rows(
+    *,
+    question: Optional[str],
+    stances: Sequence[float],
+    settled_flags: Sequence[bool],
+    votes_for_index: Callable[[int], list[SettlementVote]],
+    pool_kwargs: dict[str, Any],
+    urls: Sequence[Optional[str]],
+) -> tuple[list[bool], dict[int, RowReading]]:
+    """A second reading of each row that casts a settlement vote (retro#1197, which is
+    retro#1223's fixes B and D as one mechanism; Mark, 2026-12-14).
+
+    Runs before the pool is aggregated, on both paths, while
+    ``settlement_row_verifier_enabled`` is on. Each row is asked about on its own: the
+    set-level gate's question, prompt, model and samples, with the row's settled claims as the
+    only facts and the row's own direction as the answer. So one convincing vote can no longer
+    carry a meaningless one past ``settlement_min_sources`` (the Brent pin), and a stray vote is
+    caught when it arrives rather than only when a pin would fire (the maariv and meduza votes
+    that blocked correct pins).
+
+    The verdict store makes this a one-time cost per row: a remembered verdict is reused on
+    every later recompute, so in practice a row is read when it first reaches a pool.
+
+    Outcomes, per row:
+    - **accepted**: a decided YES. The vote stands.
+    - **disputed**: a decided NO. This includes a row whose stance the reader would not dispute
+      but which, in its reading, does not settle the question (maariv 1397510: +0.95 settled,
+      a Gemini re-read +0.71…+0.78 unsettled). With ``enforce`` the vote is cleared; the row's
+      stance still counts as ordinary evidence, like a set-level veto.
+    - **unchecked**: no claim detail (a legacy row), an errored or tied roll, a roll degraded
+      by a timeout, or no budget left this request. Nothing is remembered and nothing changes:
+      the vote stands, and a pin resting on it still goes through the set-level gate.
+
+    Rows that revalidation will demote anyway are not asked about. Returns the settled flags
+    to aggregate with (disputed votes cleared only under ``enforce``) and the readings by row
+    index. Never raises: a failure here leaves the flags as they came in.
+    """
+    flags = list(settled_flags)
+    if not grouped(settings).settlement.settlement_row_verifier_enabled or not question or not any(flags):
+        return flags, {}
+    try:
+        return await _second_read_settled_rows_unguarded(
+            question=question, stances=stances, flags=flags,
+            votes_for_index=votes_for_index, pool_kwargs=pool_kwargs, urls=urls,
+        )
+    except Exception:  # noqa: BLE001 - a second reading must never break a forecast
+        logger.exception("event=settlement_row_readings outcome=error question=%s", _question_hash(question))
+        return list(settled_flags), {}
+
+
+async def _second_read_settled_rows_unguarded(
+    *,
+    question: str,
+    stances: Sequence[float],
+    flags: list[bool],
+    votes_for_index: Callable[[int], list[SettlementVote]],
+    pool_kwargs: dict[str, Any],
+    urls: Sequence[Optional[str]],
+) -> tuple[list[bool], dict[int, RowReading]]:
+    groups = grouped(settings)
+    st = groups.settlement
+    enforce = st.settlement_row_verifier_enforce
+    model = st.settlement_verifier_model or groups.extraction.judge_model
+    samples = max(1, st.settlement_verifier_votes)
+    budget = max(0, st.settlement_row_verifier_max_new)
+    published = pool_kwargs.get("published_dates") or ()
+    # Newest first, so a row that has just arrived is never the one left without budget.
+    candidates = sorted(
+        (i for i, f in enumerate(flags) if f and _row_vote_stands(i, stances[i], pool_kwargs)),
+        key=lambda i: (published[i] if i < len(published) else None) or "",
+        reverse=True,
+    )
+
+    readings: dict[int, RowReading] = {}
+    new: list[tuple[int, list[SettlementVote], str, str]] = []
+    for i in candidates:
+        votes = votes_for_index(i)
+        if not votes:
+            readings[i] = RowReading(ROW_UNCHECKED, "no_claim_detail")
+            continue
+        answer = "YES" if stances[i] >= 0 else "NO"
+        prompt_text = build_prompt(question, votes, answer=answer)
+        stored, _carried = await _stored_verdict(prompt_text, model=model, samples=samples)
+        if stored is not None:
+            readings[i] = RowReading(ROW_ACCEPTED if stored.settles else ROW_DISPUTED, stored.reason)
+        elif len(new) < budget:
+            new.append((i, votes, answer, prompt_text))
+        else:
+            readings[i] = RowReading(ROW_UNCHECKED, "budget")
+
+    rolls = await asyncio.gather(*(
+        _roll_verdict(question, votes, prompt_text=prompt_text, answer=answer, model=model, samples=samples)
+        for _i, votes, answer, prompt_text in new
+    ))
+    for (i, _votes, answer, prompt_text), roll in zip(new, rolls):
+        if roll.complete:
+            reading = RowReading(ROW_ACCEPTED if roll.verdict.settles else ROW_DISPUTED, roll.verdict.reason)
+        else:
+            reading = RowReading(ROW_UNCHECKED, f"undecided: {roll.verdict.reason}")
+        readings[i] = reading
+        # One line per NEW decision only: a remembered verdict is not re-logged on every
+        # recompute (the semantic gates' log needed deduping for exactly that, retro#691).
+        logger.warning(
+            "event=settlement_row_reading state=%s enforced=%s samples=%d agree=%d answer=%s "
+            "stance=%+.2f question=%s prompt=%s url=%s reason=%r",
+            reading.state, enforce and reading.state == ROW_DISPUTED, roll.rolled, roll.agree,
+            answer, stances[i], _question_hash(question), _prompt_fingerprint(prompt_text),
+            urls[i] if i < len(urls) else None, reading.reason[:200],
+        )
+
+    states = Counter(r.state for r in readings.values())
+    cap = (
+        f"{abs(st.settlement_row_verifier_disputed_cap):g}"
+        if enforce and st.settlement_row_verifier_cap_disputed else "off"
+    )
+    logger.warning(
+        "event=settlement_row_readings rows=%d accepted=%d disputed=%d unchecked=%d new=%d "
+        "enforce=%s cap=%s question=%s",
+        len(readings), states[ROW_ACCEPTED], states[ROW_DISPUTED], states[ROW_UNCHECKED],
+        len(new), enforce, cap, _question_hash(question),
+    )
+    if enforce:
+        for i, reading in readings.items():
+            if reading.state == ROW_DISPUTED:
+                flags[i] = False
+    return flags, readings
+
+
+def _cap_disputed_stances(
+    stances: Sequence[float], readings: dict[int, RowReading],
+) -> list[float]:
+    """Mark's choice B on retro#1197 (2026-12-15): under ``enforce`` with
+    ``settlement_row_verifier_cap_disputed``, a disputed row's stance is clamped to
+    ±``settlement_row_verifier_disputed_cap`` (0.3, a precursor's cap) before pooling. It keeps
+    its direction and its weight; it no longer decides an unpinned pool on its own. Rows that are
+    accepted or unchecked are untouched, and so is the stance the row carries in the response."""
+    out = list(stances)
+    st = grouped(settings).settlement
+    if not (st.settlement_row_verifier_enforce and st.settlement_row_verifier_cap_disputed):
+        return out
+    cap = abs(st.settlement_row_verifier_disputed_cap)
+    for i, reading in readings.items():
+        if reading.state == ROW_DISPUTED and i < len(out):
+            out[i] = max(-cap, min(cap, out[i]))
+    return out
+
+
+def _accepted_rows(readings: dict[int, RowReading]) -> frozenset[int]:
+    """Rows the set-level gate need not ask about again: only while the row verifier enforces."""
+    if not grouped(settings).settlement.settlement_row_verifier_enforce:
+        return frozenset()
+    return frozenset(i for i, r in readings.items() if r.state == ROW_ACCEPTED)
+
+
+def _settlement_readings_out(
+    readings: dict[int, RowReading], urls: Sequence[Optional[str]],
+) -> list[SettlementReading]:
+    """The response's ``settlement_readings``: empty unless the row verifier enforces, so a
+    shadow run never reaches what daatan shows."""
+    if not grouped(settings).settlement.settlement_row_verifier_enforce:
+        return []
+    return [
+        SettlementReading(url=urls[i] if i < len(urls) else None, state=r.state, reason=r.reason[:300])
+        for i, r in sorted(readings.items())
+    ]
+
+
 async def _apply_settlement_match_gate(
     agg,
     *,
@@ -1162,6 +1463,7 @@ async def _apply_settlement_match_gate(
     rerun,
     settled_flags: Sequence[Optional[bool]],
     claim_deadline: Optional[str] = None,
+    accepted_rows: frozenset[int] = frozenset(),
 ):
     """Ask whether the settling facts ARE this claim's outcome (retro#388/#360).
 
@@ -1220,96 +1522,45 @@ async def _apply_settlement_match_gate(
     answer = "YES" if agg.mean >= 0 else "NO"
     samples = max(1, settings.settlement_verifier_votes)
 
-    verdict: Optional[Verdict] = None
-    key = store_path = None
     rolled = agree = 0
-    carried = False
     # Fingerprint of the exact text the verifier is asked, logged on every decision (retro#835):
     # two rolls of "the same" question that disagree can be compared by this value instead of
     # guessing whether their inputs (fact order, re-extracted claims_detail, ...) differed.
     prompt_text = build_prompt(question, votes, answer=answer)
-    prompt_fp = hashlib.sha256(prompt_text.encode("utf-8")).hexdigest()[:12]
-    if settings.settlement_verdict_cache_enabled:
-        store_path = settings.resolved_settlement_verdict_cache_path
-        key = verdict_key(
-            prompt_text,
-            model=model, samples=samples,
-            config_fingerprint=_settlement_config_fingerprint(),
+    prompt_fp = _prompt_fingerprint(prompt_text)
+    verdict, carried = await _stored_verdict(prompt_text, model=model, samples=samples)
+    if verdict is None and accepted_rows and set(agg.settlement_vote_indices) <= accepted_rows:
+        # retro#1197: with the row verifier enforcing, every vote it accepted was already asked
+        # about on its own, in its own direction, so no new roll is taken about the set. A
+        # verdict already remembered for this exact vote-set still stands (above): a sticky veto,
+        # including one carried over from the previous verifier model, is never bypassed. A pin
+        # that rests on any unchecked vote still goes through this gate in full.
+        logger.info(
+            "event=settlement_verifier outcome=skipped reason=rows_verified votes=%d question=%s prompt=%s",
+            len(agg.settlement_vote_indices), _question_hash(question), prompt_fp,
         )
-        cached = await get_verdict(store_path, key)
-        carry_from = settings.settlement_verdict_carryover_model
-        if cached is None and carry_from and carry_from != model:
-            # retro#1225: the verdict the previous verifier model remembered for this exact
-            # prompt stands; copied under the current model's key so it outlives the setting.
-            cached = await get_verdict(store_path, verdict_key(
-                prompt_text,
-                model=carry_from, samples=samples,
-                config_fingerprint=_settlement_config_fingerprint(),
-            ))
-            if cached is not None:
-                carried = True
-                await put_verdict(
-                    store_path, key,
-                    settles=bool(cached.get("settles")), reason=str(cached.get("reason") or ""),
-                    model=str(cached.get("model") or carry_from),
-                    agree=int(cached.get("agree") or 0), samples=int(cached.get("samples") or samples),
-                )
-        if cached is not None:
-            verdict = Verdict(
-                settles=bool(cached.get("settles")),
-                reason=str(cached.get("reason") or ""),
-            )
+        return agg
     if verdict is None:
-        results = await asyncio.gather(*(
-            verify_settlement(
-                question, votes, model=model,
-                timeout_s=settings.settlement_verifier_timeout_seconds,
-                answer=answer,
-                max_tokens=settings.settlement_verifier_max_tokens,
-                reasoning_effort=settings.settlement_verifier_reasoning_effort or None,
+        # Every sample errored. Ordinarily fail-open (retro#691: this is the
+        # one case the shadow read can't measure, since it only ever samples
+        # while the verifier is healthy). If the fallback flag is on and the
+        # deterministic gates already evaluated this vote-set as a would-block,
+        # use that instead of a blind allow — see
+        # `settlement_semantic_gates_fallback_enforce` in config for why this
+        # stays scoped to exactly this branch. Nothing is remembered either
+        # way: a fallback verdict is not the verifier's own decision.
+        all_errored = None
+        if settings.settlement_semantic_gates_fallback_enforce and gates_would_block:
+            all_errored = Verdict(
+                settles=False,
+                reason="retro#691 fallback: verifier errored on every sample; "
+                f"deterministic gates ({settings.settlement_semantic_gates}) would block",
             )
-            for _ in range(samples)
-        ))
-        rolled = len(results)
-        decided = [r for r in results if not r.errored]
-        yes = [r for r in decided if r.settles]
-        no = [r for r in decided if not r.settles]
-        if not decided:
-            # Every sample errored. Ordinarily fail-open (retro#691: this is the
-            # one case the shadow read can't measure, since it only ever samples
-            # while the verifier is healthy). If the fallback flag is on and the
-            # deterministic gates already evaluated this vote-set as a would-block,
-            # use that instead of a blind allow — see
-            # `settlement_semantic_gates_fallback_enforce` in config for why this
-            # stays scoped to exactly this branch. Nothing is remembered either
-            # way: a fallback verdict is not the verifier's own decision.
-            if settings.settlement_semantic_gates_fallback_enforce and gates_would_block:
-                verdict = Verdict(
-                    settles=False,
-                    reason="retro#691 fallback: verifier errored on every sample; "
-                    f"deterministic gates ({settings.settlement_semantic_gates}) would block",
-                )
-            else:
-                verdict = results[0]  # fail-open, nothing remembered
-        elif len(yes) == len(no):
-            # Even split (only reachable when errored samples thinned an odd
-            # roll): genuinely undecided. Fail-open like an error — a tie must
-            # not veto — and remember nothing, so the next recompute re-rolls.
-            verdict = Verdict(settles=True, reason="verifier samples split evenly", errored=True)
-        else:
-            winner = yes if len(yes) > len(no) else no
-            agree = len(winner)
-            verdict = winner[0]
-            # Remember only completed decisions: all samples answered and a
-            # strict majority exists. A roll degraded by timeouts is a worse
-            # decision procedure than the one configured, and caching it would
-            # make its verdict permanent.
-            if key is not None and store_path is not None and len(decided) == rolled:
-                await put_verdict(
-                    store_path, key,
-                    settles=verdict.settles, reason=verdict.reason,
-                    model=model, agree=agree, samples=rolled,
-                )
+        roll = await _roll_verdict(
+            question, votes, prompt_text=prompt_text, answer=answer, model=model,
+            samples=samples, all_errored=all_errored,
+        )
+        verdict, rolled, agree = roll.verdict, roll.rolled, roll.agree
     logger.warning(
         "event=settlement_verifier settles=%s errored=%s enforced=%s votes=%d "
         "cached=%s samples=%d agree=%d question=%s prompt=%s carried=%s reason=%r",
@@ -3157,6 +3408,18 @@ async def _run_forecast_inner(
         age_adjusted_weights=all_age_adjusted_weights,
         source_ids=all_source_ids,
     )
+
+    def _live_votes(i: int) -> list[SettlementVote]:
+        return _settlement_votes(source_signals[i].source_name, source_signals[i].claims_detail)
+
+    # retro#1197: the second reading of every settlement-voting row, before anything below
+    # reads the flags. Off by default; with enforce, a disputed row's vote is cleared here.
+    all_settled, settlement_readings = await _second_read_settled_rows(
+        question=req.question, stances=all_stances, settled_flags=all_settled,
+        votes_for_index=_live_votes, pool_kwargs=_pool_kwargs,
+        urls=[s.url for s in source_signals],
+    )
+    all_stances = _cap_disputed_stances(all_stances, settlement_readings)
     # F12 residual instrumentation (retro#449 Stage A): every settlement-voting
     # row, unconditionally — mirroring event=evidence_clusters (retro#412),
     # which logs every request regardless of outcome so a later measurement
@@ -3241,14 +3504,13 @@ async def _run_forecast_inner(
         agg = await _apply_settlement_match_gate(
             agg,
             question=req.question,
-            votes_for_index=lambda i: _settlement_votes(
-                source_signals[i].source_name, source_signals[i].claims_detail,
-            ),
+            votes_for_index=_live_votes,
             rerun=lambda flags: aggregate_pool(
                 all_stances, all_weights, relevances, flags, **_pool_kwargs,
             ),
             settled_flags=all_settled,
             claim_deadline=req.claim_deadline,
+            accepted_rows=_accepted_rows(settlement_readings),
         )
         # retro#449 Stage B detector. After the match gate, not before: the
         # gate can re-run aggregation and drop the pin, and an alert for a pin
@@ -3415,6 +3677,9 @@ async def _run_forecast_inner(
         # path's historical behaviour; a caller persisting the rows can record it and
         # filter the pool retroactively instead of re-deriving which path admitted what.
         relevance_bar=settings.forecast_relevance_bar,
+        settlement_readings=_settlement_readings_out(
+            settlement_readings, [s.url for s in source_signals],
+        ),
         token_usage=TokenUsage.from_usages(usage_events),
         debug=debug_info,
         evidence_mass=round(agg.evidence_mass, 4),
@@ -3739,6 +4004,19 @@ async def run_pool_aggregate(req: PoolAggregateRequest) -> PoolAggregateResponse
         age_adjusted_weights=age_adjusted_weights,
         source_ids=source_ids,
     )
+
+    def _pool_votes(i: int) -> list[SettlementVote]:
+        return _settlement_votes(sources[i].outlet or sources[i].url, sources[i].claims_detail)
+
+    # retro#1197: recompute-path twin of the live path's second reading. This is the path
+    # daatan publishes from, so it is where a newly pushed row is first read.
+    source_urls = [s.url for s in sources]
+    settled_flags, settlement_readings = await _second_read_settled_rows(
+        question=req.question, stances=stances, settled_flags=settled_flags,
+        votes_for_index=_pool_votes, pool_kwargs=_pool_kwargs, urls=source_urls,
+    )
+    stances = _cap_disputed_stances(stances, settlement_readings)
+    readings_out = _settlement_readings_out(settlement_readings, source_urls)
     # F12 residual instrumentation (retro#449 Stage A) — same event as the
     # live path above, recompute-path twin.
     for idx, is_settled in enumerate(settled_flags):
@@ -3803,12 +4081,11 @@ async def run_pool_aggregate(req: PoolAggregateRequest) -> PoolAggregateResponse
         agg = await _apply_settlement_match_gate(
             agg,
             question=req.question,
-            votes_for_index=lambda i: _settlement_votes(
-                sources[i].outlet or sources[i].url, sources[i].claims_detail,
-            ),
+            votes_for_index=_pool_votes,
             rerun=lambda flags: aggregate_pool(stances, weights, relevances, flags, **_pool_kwargs),
             settled_flags=settled_flags,
             claim_deadline=req.claim_deadline,
+            accepted_rows=_accepted_rows(settlement_readings),
         )
         # retro#449 Stage B detector — recompute-path twin of the live path's,
         # same placement rationale (after the gate). No `url` guarantee here, so
@@ -3845,6 +4122,7 @@ async def run_pool_aggregate(req: PoolAggregateRequest) -> PoolAggregateResponse
             # normal-path response below — losing the demotion count here
             # would silently hide why an abstained pool had nothing usable.
             settlement_votes_demoted=len(agg.settlement_demotions),
+            settlement_readings=readings_out,
             evidence_mass=round(agg.evidence_mass, 4),
             n_eff=round(agg.n_eff, 4),
             age_adjusted_mass=round(agg.age_adjusted_mass, 4),
@@ -3863,6 +4141,7 @@ async def run_pool_aggregate(req: PoolAggregateRequest) -> PoolAggregateResponse
         settlement_suppressed=agg.settlement_suppressed,
         settlement_suppression_reason=agg.suppression_reason,
         settlement_votes_demoted=len(agg.settlement_demotions),
+        settlement_readings=readings_out,
         evidence_mass=round(agg.evidence_mass, 4),
         n_eff=round(agg.n_eff, 4),
         age_adjusted_mass=round(agg.age_adjusted_mass, 4),

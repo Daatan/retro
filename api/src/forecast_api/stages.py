@@ -129,6 +129,15 @@ STAGES: tuple[Stage, ...] = (
         enforce_attr="settlement_verifier_enforce",
         events=("event=settlement_verifier", "event=settlement_verifier_error"),
     ),
+    # Fires only when a pool holds a row that casts a settlement vote (about 5 new rows on a
+    # normal day), so a quiet window is not a dead flag.
+    Stage(
+        name="settlement_row_verifier",
+        issue="retro#1197",
+        enabled_attr="settlement_row_verifier_enabled",
+        enforce_attr="settlement_row_verifier_enforce",
+        events=("event=settlement_row_reading", "event=settlement_row_readings"),
+    ),
     Stage(
         name="subject_gate",
         issue="retro#805",

@@ -165,7 +165,10 @@ The Cognito user pool itself is provisioned in `terraform/cognito.tf`.
 ## Provisioning runbook (first-time enablement)
 
 > **Since 2026-12-05 the Oracul runs on the GCE VM `oracul`** (Daatan/platform#72). The box steps
-> below target the fenced EC2 box. To redo them, run the same shell commands on the VM over IAP:
+> below targeted the EC2 box `i-00ac444b94c5ff9b2` over SSM; that box was destroyed on 2026-12-13
+> (Daatan/platform#76), so its instance id and the SSM commands are history. The AWS-side steps
+> (Cognito, the SSM parameter `terraform/cognito.tf` reads) still apply. To redo the box steps, run
+> the same shell commands on the VM over IAP:
 > `gcloud compute ssh oracul --project daatan --zone europe-west3-a --tunnel-through-iap`.
 > A rebuild writes the VM's `.env` from GCP Secret Manager `oracul-env` (`infra/gce_bootstrap.sh`),
 > so a lasting `.env` change belongs there too.

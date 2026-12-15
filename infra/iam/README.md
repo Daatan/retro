@@ -2,14 +2,13 @@
 
 Templates for AWS IAM policies referenced by the infra. They are not applied automatically; a human runs the setup commands (see each section) once, edits the placeholders, and wires any resulting ARN into the workflow / config as called out.
 
-> **Everything here is for the fenced EC2 box `i-00ac444b94c5ff9b2`.** Since the step-3 cutover
-> (2026-12-05, Daatan/platform#72) the live Oracul is the GCE VM `oracul`. It does not run under
-> `truthmachine-ec2-role`: it reaches AWS through its bridge role (`docs/ORACLE_DEPLOY.md`), its
-> keys come from Secret Manager `oracul-env`, and its deploy (`deploy-oracle-gce.yml`) uses no AWS.
-> The EC2 box is kept only for a rollback. **Never start `oracle-api`, `truthmachine` or a sidecar
-> timer there while the VM is live:** two writers of the same ledgers overwrite each other.
+> **Everything here is history: it was for the EC2 box `i-00ac444b94c5ff9b2`, destroyed on
+> 2026-12-13 (Daatan/platform#76).** Since the step-3 cutover (2026-12-05, Daatan/platform#72) the
+> live Oracul is the GCE VM `oracul`. It does not run under `truthmachine-ec2-role`: it reaches AWS
+> through its bridge role (`docs/ORACLE_DEPLOY.md`), its keys come from Secret Manager `oracul-env`,
+> and its deploy (`deploy-oracle-gce.yml`) uses no AWS. There is no EC2 rollback.
 
-## 1. GitHub Actions → AWS (OIDC, used by `deploy-oracle.yml`, the fenced EC2 path: dispatch-only, refused without `confirm=EC2-ROLLBACK`)
+## 1. GitHub Actions → AWS (OIDC, used by `deploy-oracle.yml`, the EC2 deploy workflow, deleted with the box)
 
 See setup in [`docs/ORACLE_DEPLOY.md`](../../docs/ORACLE_DEPLOY.md#one-time-iam-setup). Set the resulting role ARN as the `AWS_DEPLOY_ROLE_ARN` repo variable.
 
@@ -34,8 +33,9 @@ Inline policy for the existing `truthmachine-ec2-role`. Grants read-only access 
 `/retro/prod/secrets/*` in section 4 below and `docs/ARCHITECTURE.md`'s Required Secrets
 table. What's left under `daatan/*` is `openrouter-api-key` and `github-pat`.
 `daatan/oracle-api-key` was a dead reference (the live secret was `openclaw/oracle-api-key`)
-— `pipeline/src/tm/duel_report.py` now reads the unified `/daatan/shared/secrets/ORACLE_API_KEY`
-SSM parameter instead (docs#122 group 3; see section 4's SSM resource list).
+— `pipeline/src/tm/duel_report.py` then read the unified `/daatan/shared/secrets/ORACLE_API_KEY`
+SSM parameter instead (docs#122 group 3; see section 4's SSM resource list). Since
+Daatan/platform#108 (retro#1195) it reads `ORACLE_API_KEY` from the env, like every other key.
 
 | File | Purpose |
 |------|---------|
@@ -51,16 +51,16 @@ aws iam put-role-policy \
   --policy-document file:///tmp/secrets-policy.json
 ```
 
-New search-provider keys do **not** go here: `web_search.py`'s `_secret()` reads only the env and SSM `/retro/prod/secrets/*` (section 4). Run `bash infra/check_keys.sh` after adding one.
+New search-provider keys do **not** go here: `web_search.py`'s `_secret()` reads the env only
+since Daatan/platform#108 (retro#1195). On the GCE VM a new key goes into Secret Manager
+`oracul-env`, from which the VM's `.env` is written, then a restart (`CLAUDE.md`, "Secrets come
+from the env only").
 
-**After applying, reload oracle and restart the pipeline** to pick up the new keys:
-
-> **EC2 box only, and only while it is the live box (during a rollback to it).** Never run this on
-> the fenced box while the GCE VM is live: `restart truthmachine` there starts a second batch
-> writer next to the VM's.
+**After applying, reload oracle and restart the pipeline** to pick up the new keys (history: the
+EC2 box only).
 
 ```bash
-# On the EC2 box, via SSM. Never while the GCE VM is live:
+# On the EC2 box, via SSM (the box is destroyed):
 sudo systemctl reload oracle-api
 sudo systemctl restart truthmachine
 ```
@@ -68,9 +68,12 @@ sudo systemctl restart truthmachine
 ## 4. TruthMachine EC2 → Bedrock (LLM invocation, `truthmachine-pipeline-policy`)
 
 Inline policy for the existing `truthmachine-ec2-role` — the source of truth for
-which Bedrock models the EC2 box may invoke. (The GCE VM's Bedrock calls, `/forecast`'s live gate,
-go through its bridge role instead; every Claude role runs on Vertex AI since 2026-12-03,
-Daatan/platform#69.) Nova (gatekeeper)
+which Bedrock models the EC2 box could invoke. (The GCE VM's Bedrock calls go through its bridge
+role instead. No live role on the VM calls Bedrock since 2026-12-13, when `/forecast`'s live gate
+left Nova Micro for Gemini 3.5 Flash-Lite and daatan dropped its Nova Pro `/llm` leg (Daatan/docs
+`models.md`); what still names a Bedrock id is offline or off (`JEV_GATE_AB_MODEL`,
+`CALIBRATE_EDGES_MODEL`, a caller's own `/llm` model). Every Claude role runs on Vertex AI since
+2026-12-03, Daatan/platform#69.) Nova (gatekeeper)
 plus Claude Haiku 5.5 (extractor since retro#921) and Haiku 4.5 (the `aggregator_model` /
 `judge_model` stages, retro#911) — both the cross-region inference profiles and
 the underlying foundation-model ARN, which cross-region routing requires in every member
@@ -84,7 +87,7 @@ extraction_errors`, discovered 2026-07-12).
 
 | File | Purpose |
 |------|---------|
-| `truthmachine-ec2-pipeline-policy.json` | Bedrock `InvokeModel` on the allow-listed models + read of the `openclaw/*` secret namespace (legacy name — see the openclaw rename note in `CLAUDE.md`) + `ssm:GetParameter`/`ssm:GetParameters` on `/retro/prod/secrets/*` (docs#122 — the search-provider keys `web_search.py` reads) and `/daatan/shared/secrets/*` (docs#122 group 3 — `ORACLE_API_KEY`, the one parameter `duel_report.py` and daatan's app both read) + `kms:Decrypt` scoped via `kms:ViaService` to `ssm.eu-central-1.amazonaws.com`. |
+| `truthmachine-ec2-pipeline-policy.json` | Bedrock `InvokeModel` on the allow-listed models + read of the `openclaw/*` secret namespace (legacy name — see the openclaw rename note in `CLAUDE.md`) + `ssm:GetParameter`/`ssm:GetParameters` on `/retro/prod/secrets/*` (docs#122 — the search-provider keys `web_search.py` read until Daatan/platform#108) and `/daatan/shared/secrets/*` (docs#122 group 3 — `ORACLE_API_KEY`, the one parameter `duel_report.py` read until Daatan/platform#108, and daatan's app) + `kms:Decrypt` scoped via `kms:ViaService` to `ssm.eu-central-1.amazonaws.com`. |
 
 **Apply:**
 ```bash
@@ -98,7 +101,8 @@ aws iam put-role-policy \
 
 > **Since 2026-12-03 the Bedrock pin below is a no-op.** `vertex-claude-extractor.conf` sorts after
 > `extractor-model.conf` and wins on the live lane, and `infra/truthmachine.service.d/vertex-claude-batch.conf`
-> sets the batch lane's extractor (both Claude Haiku 5.5 on Vertex AI). An `EXTRACTOR_MODEL` line in
+> sets the batch lane's extractor (both Gemini 3.8 Flash on Vertex AI since 2026-12-13, retro#1180;
+> Claude Haiku 5.5 on Vertex AI before). An `EXTRACTOR_MODEL` line in
 > `~/truthmachine/.env` would override both (`docs/EXTRACTOR_MODEL_SURVEY.md`, "The knobs").
 
 **Related host config (not IAM):** the extractor model override is committed at
@@ -123,7 +127,7 @@ Before applying:
 |-------------|-------|-------------|
 | `<ACCOUNT_ID>` | all files | Your 12-digit AWS account ID (`aws sts get-caller-identity --query Account --output text`) |
 | `<REGION>` | `gha-deploy-oracle-policy.json` | The region the oracle instance lives in (currently `eu-central-1`) |
-| `<INSTANCE_ID>` | `gha-deploy-oracle-policy.json` | The EC2 oracle instance ID (`i-00ac444b94c5ff9b2`, the fenced box) |
+| `<INSTANCE_ID>` | `gha-deploy-oracle-policy.json` | The EC2 oracle instance ID (`i-00ac444b94c5ff9b2`, destroyed 2026-12-13) |
 
 ## Scope rationale
 

@@ -777,6 +777,17 @@ behaviour without a deploy; deleting the store directory on the box is the manua
 lever. The `event=settlement_verifier` log line carries `cached=`, `samples=` and `agree=` so a
 hit, a fresh majority roll and a degraded roll are all distinguishable in the log.
 
+**Model and call settings (retro#1225).** Prod sets all of these in the hand-synced drop-in
+`infra/oracle-api.service.d/verifiers-gemini.conf` (Gemini 3.8 Flash since 2026-12-14; see
+`docs/ORACLE_DEPLOY.md`):
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `settlement_verifier_model` | `None` | The verifier's model. Unset, it falls back to `judge_model` (Claude Haiku 4.5), not to `extractor_model` (retro#911). |
+| `settlement_verifier_max_tokens` | `None` | Overrides the role's `max_tokens` (200) for this call. For a Gemini model, which spends its thoughts out of the cap: at 200 tokens Gemini 3.8 Flash had its replies cut off (33 of 177 samples), and a cut-off reply is an errored verdict, which fails open. Prod: 2000. |
+| `settlement_verifier_reasoning_effort` | `""` | Gemini's thinking level (litellm `reasoning_effort`), sent to a Gemini id only. Empty sends nothing. Prod: `low`. |
+| `settlement_verdict_carryover_model` | `None` | The model whose stored verdicts a new verifier model keeps. The store keys on the model, so without it a model switch re-decides every remembered verdict, and a veto that flips pins for good (daatan's `settled` latch is one-way). When set, a miss under the current model is looked up under this one, and a hit is used and copied to the current model's key; only an unchanged prompt (same question, direction and votes) can hit. `event=settlement_verifier` logs `carried=`. Prod: `vertex_ai/claude-haiku-4-5@20251001`. |
+
 **Coverage.** The gate needs the claim text and per-claim `claims_detail`. On `/forecast` it has
 both (`question` is required; `claims_detail` comes from the in-process elicitation). On
 `/pool/aggregate`, the path daatan publishes from (`recomputeFromPool` in daatan's
@@ -3495,7 +3506,7 @@ the new model.
 |---|---|---|
 | `judge_model` (`JUDGE_MODEL`, API) | Haiku 4.5 (on Vertex AI since retro#1102 step 5) | Fallback for the settlement verifier, subject gate, premise verifier, event decomposition, v2 decompose / precursor match and `/llm`. Each stage's own `*_MODEL` still wins. |
 | `aggregator_model` (`AGGREGATOR_MODEL`, `tm`) | Haiku 4.5 (on Vertex AI since retro#1102 step 5) | Batch article aggregator (`aggregator.py`), pinned to the ID it used to inherit. |
-| `relevance_model` / `query_distill_model` (API) | unset = `GATEKEEPER_MODEL` (Nova Micro) | `/relevance` (news-indexer's judge) and `/forecast`'s search keywords. Any litellm id works, not only `bedrock/*`: `relevance-model-vertex.conf` points `/relevance` at `vertex_ai/gemini-3.5-flash-lite` (retro#1038, live since 2026-10-30). `query-distill-vertex.conf` points the search keywords at the same model (Daatan/platform#69); the batch lane's own `GATEKEEPER_MODEL` moves with `infra/truthmachine.service.d/gatekeeper-vertex-batch.conf`, while `/forecast`'s gatekeeper stays on Nova Micro. On 400 prod pairs Nova Micro passed 148 and Gemini 21, and the extra Nova passes were noise. |
+| `relevance_model` / `query_distill_model` (API) | unset = `GATEKEEPER_MODEL` (Nova Micro) | `/relevance` (news-indexer's judge) and `/forecast`'s search keywords. Any litellm id works, not only `bedrock/*`: `relevance-model-vertex.conf` points `/relevance` at `vertex_ai/gemini-3.5-flash-lite` (retro#1038, live since 2026-10-30). `query-distill-vertex.conf` points the search keywords at the same model (Daatan/platform#69); the batch lane's own `GATEKEEPER_MODEL` moves with `infra/truthmachine.service.d/gatekeeper-vertex-batch.conf`, and `/forecast`'s live gatekeeper with `infra/oracle-api.service.d/gatekeeper-vertex-forecast.conf` since 2026-12-13. The gatekeeper role's registry default is still Nova Micro, so without these drop-ins every gate falls back to it. On 400 prod pairs Nova Micro passed 148 and Gemini 21, and the extra Nova passes were noise. |
 | `relevance_flex_enabled` / `relevance_flex_timeout_seconds` (API) | off / 25 s | `/relevance` only, `short_form` requests only (the cosine lane keeps the standard tier), and only with a `vertex_ai/` `relevance_model`: sends the call to Vertex AI Flex PayGo (half the per-token price, same model and prompt, ~7–10 s instead of ~1 s) with the two `X-Vertex-AI-LLM-*` request headers. Any failure of the Flex attempt, including its own timeout, falls back to one standard call inside `complete_structured`, before the rate-limit backoff. The billed tier is read off the response (`trafficType`): `event=flex_stats` per worker every 10 min or 500 attempts and once at worker shutdown, with per-window counts (sum the lines for a day's totals; the count-only window never closed under gunicorn's `--max-requests 500`, retro#1098), `event=flex_not_honoured` when the headers were ignored. Not a stage, so not on `event=stage_modes`: the startup line `event=relevance_config` carries the flag and timeout. Turned on by `relevance-flex.conf` (retro#1098). |
 | `relevance_cache_enabled` / `relevance_cache_ttl_seconds` (API) | off / 3600 s | `/relevance` only, `short_form` requests only, and only with a `vertex_ai/` `relevance_model` (otherwise `cache=ignored`). Each worker creates a Vertex AI explicit context cache (`cachedContents`) holding instructor's MD_JSON system message and `tm.gatekeeper.RELEVANCE_SHORT_FORM_CACHED_TEXT` (prompt **v4-sf2**, ~4,277 tokens, above Vertex's 4,096 minimum), recreated 5 min before its TTL runs out (`tm/vertex_cache.py`). The call then sends only `RELEVANCE_SHORT_FORM_SUFFIX` (+ language hint) with `cached_content=`, straight through litellm, since instructor's system message cannot sit beside a cache. Fallbacks: no cache (create failed, 10-min pause) → the ordinary flag-off request; a failed cached call (rejected handle, unparseable reply, timeout) → the ordinary request on the standard tier; 5 failures in a row → 10-min pause. `/relevance` reports `v4-sf2` or `v3-r1`, whichever prompt answered. Logs: `event=relevance_cache_created`/`_create_failed`/`_call_failed`/`_breaker_open`, `event=relevance_cache_stats` per worker every 10 min or 500 calls and once at shutdown, with per-window counts, and `cache=` on `event=relevance_config`. gunicorn recycles each worker every ~500 requests, so each worker's cache is recreated about every half hour (each create ≈ $0.001; the old one is deleted on shutdown). Turned on by `relevance-cache.conf` (retro#1099). |
 | `anchor_match_model` (API) | unset = `judge_model` | v2 playground Polymarket same-question check. |
@@ -3537,6 +3548,10 @@ Why: Mark kept `/forecast`'s gate on Nova Micro until it is measured on live inp
 the title + snippet fallback), so an offline re-fetch could not reproduce them. The drop-in
 `infra/oracle-api.service.d/gatekeeper-shadow-vertex.conf` sets Gemini 3.5 Flash-Lite. It is
 hand-synced and not installed by deploy; it was installed on the box on 2026-12-04 at 10:21 UTC.
+It ran until 2026-12-13 19:12 UTC, when `/forecast`'s live gate moved to the model it shadowed
+(`gatekeeper-vertex-forecast.conf`). The drop-in was then removed from the host and is in
+`infra/gce_bootstrap.sh`'s `PARKED` list (retro#1234): installed again it would compare the live
+model with itself. The code stays, off by default, for the next candidate.
 
 ## 2026-10-16 — `quantity` corrected in code, not in the prompt (retro#935, PR#952/#953)
 

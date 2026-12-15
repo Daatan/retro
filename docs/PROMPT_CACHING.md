@@ -1,10 +1,15 @@
 # Bedrock prompt caching — gatekeeper/extractor cost reduction
 
-> **Provider note (2026-12-08):** written for AWS Bedrock. Since 2026-12-03 every Claude role,
-> the extractor on both lanes included, runs on Vertex AI (the `vertex-claude-*.conf` drop-ins,
-> Daatan/platform#69). Vertex takes the same `cache_control` block (below). The batch gatekeeper
-> runs Gemini 3.5 Flash-Lite since 2026-12-04. Only `/forecast`'s live gatekeeper is still Nova
-> Micro on Bedrock. The Bedrock measurements below are kept as the record.
+> **Provider note (updated 2026-12-15):** written for AWS Bedrock. Since 2026-12-03 every Claude
+> role runs on Vertex AI (the `vertex-claude-*.conf` drop-ins, Daatan/platform#69), which takes
+> the same `cache_control` block (below); the extractor did too, on both lanes, until it left
+> Claude. **Since
+> 2026-12-13 the extractor is Gemini 3.8 Flash (retro#1180), and this mechanism no longer applies
+> to it:** `tm/llm.py` adds `cache_control` only for ids matching `_PROMPT_CACHE_MODEL_MARKERS`
+> (`.anthropic.`, `.amazon.nova`, `vertex_ai/claude-`), so a Gemini call carries no cache block.
+> Every gatekeeper runs Gemini 3.5 Flash-Lite too (batch since 2026-12-04, `/forecast`'s live
+> gate since 2026-12-13); `/relevance`'s Vertex context cache is a different mechanism
+> (`relevance-cache.conf`, retro#1099). The Bedrock measurements below are kept as the record.
 
 ## Why
 

@@ -3,11 +3,11 @@
 Zero-downtime deploy flow for the Oracul API. Since the step-3 cutover (2026-12-05,
 Daatan/platform#72) the box is the GCE VM `oracul`. Before that it was the retro EC2 box.
 
-> **The EC2 box is being removed (Daatan/platform#76).** Its Terraform resources (instance, Elastic
-> IP, daily snapshots) and its deploy workflow `deploy-oracle.yml` are deleted from this repo. There
-> is no EC2 rollback any more. Every passage below about the fenced box, `deploy-oracle.yml`,
-> `confirm=EC2-ROLLBACK` or a rollback to EC2 is history, kept until the doc sweep in retro#1175 and
-> retro#1183.
+> **The EC2 box was destroyed on 2026-12-13 (Daatan/platform#76).** Its Terraform resources
+> (instance, Elastic IP, daily snapshots) and its deploy workflow `deploy-oracle.yml` are deleted
+> from this repo. There is no EC2 rollback any more. Every passage below about the fenced box,
+> `deploy-oracle.yml`, `confirm=EC2-ROLLBACK` or a rollback to EC2 is history, kept until the doc
+> sweep in retro#1175 and retro#1183.
 
 ## Topology
 
@@ -61,15 +61,24 @@ installed`, `… is installed but not committed`, then a count. File names only,
 deploy log is the public Actions log. It is a warning, never a sync, and it is expected while a
 drop-in is parked on purpose or not applied yet (see the table's notes).
 
-On the GCE VM every deploy prints two expected warnings (first seen at W8, 2026-12-06):
+The check warns both ways (`infra/deploy_oracle.sh`, `dropin_drift`): once for every committed
+file that is not installed, and once for every installed file that is not committed. So on the
+GCE VM every deploy prints these expected warnings:
 - `zz-gce-adc.conf is installed but not committed`. It is committed, but in
   `infra/gce/oracle-api.service.d/`, which the check does not read.
-- `jev-shadow-enabled.conf is committed but not installed`. It was not installed on the EC2 box
-  either, so the VM matches.
+- `… is committed but not installed` for each file in the `PARKED` list of
+  `infra/gce_bootstrap.sh`, which is kept equal to the VM's not-installed set. Today that is
+  `jev-shadow-enabled.conf` (parked since 2026-11-23), `jev-alt-enabled.conf` (since 2026-12-09)
+  and `gatekeeper-shadow-vertex.conf` (since 2026-12-13). See the table for each.
 
-Until 2026-12-06 a third one, `relevance-cache.conf is committed but not installed`, was expected
-too. retro#1099's drop-in was installed by hand on the VM at 09:26 UTC that day (see the table),
-so only the two above remain. Any other warning on the VM is real drift.
+The parked files are uninstalled on purpose: never "fix" their warnings by installing one. Each
+is a re-enable decision of its own, and the table says what it would do (the gatekeeper shadow,
+for one, would compare the live gate's model with itself and store third-party article text for
+nothing).
+
+Until 2026-12-06 `relevance-cache.conf is committed but not installed` was expected too:
+retro#1099's drop-in was installed by hand on the VM at 09:26 UTC that day (see the table). Any
+warning not listed above is real drift, and so is a `PARKED` list the VM does not match.
 
 Rollback: delete the file on the host, daemon-reload, restart. What is actually running is the
 `event=stage_modes` line each worker logs at startup (`docs/ORACLE_VARIABLES.md`, retro#866).
@@ -102,15 +111,16 @@ grep 'event=effective_config ' /home/ubuntu/truthmachine/oracle_log.txt | tail -
 | `jev-gate-enforce.conf` | `JEV_GATE_ENFORCE=true`, `JEV_GATE_THRESHOLD=0.15`: Gemini Decision 1's scale since retro#1188 (it was 0.07, Jev's, before the switch; a switch back to Jev sets 0.07 again) | retro#850, retro#1188 |
 | `jev-openrouter.conf` | Jev URL/model = OpenRouter for the legacy path only, so inert while `JEV_PROVIDER` is set (it is, in `oracul-env`). Since Daatan/platform#108 that path's only key is `TYPESAFE_API_KEY`: to reach OpenRouter set `JEV_PROVIDER=openrouter` instead | retro#901, platform#108 |
 | `jev-class-enabled.conf` | `JEV_CLASS_ENABLED=true`, `JEV_CLASS_ENFORCE=true` | retro#851 |
-| `jev-alt-enabled.conf` | `JEV_ALT_ENABLED=true`: the gate's pass 1 and the class corrector's requests also go to `JEV_ALT_PROVIDER` (default `gemini-decision`), log-only (`event=jev_gate_alt`, `event=jev_class_alt`). Needs `GEMINI_DECISION_API_KEY` in the environment (`oracul-env` version 4 on). **Applied 2026-12-09 07:49 UTC** on the GCE VM; the deploys of 2026-12-08 21:51 UTC to then warned `jev-alt-enabled.conf is committed but not installed`. Rollback: delete it, daemon-reload, restart, and put it back in `gce_bootstrap.sh`'s `PARKED` list. | retro#1188 |
+| `jev-alt-enabled.conf` | `JEV_ALT_ENABLED=true`: the gate's pass 1 and the class corrector's requests also go to `JEV_ALT_PROVIDER` (default `gemini-decision`), log-only (`event=jev_gate_alt`, `event=jev_class_alt`). Needs `GEMINI_DECISION_API_KEY` in the environment (`oracul-env` version 4 on). **Parked, not live:** it ran on the GCE VM from 2026-12-09 07:49 UTC until the switch to `gemini-decision` the same morning ("Switching the Jev provider" below), whose shadow it was, and it is back in `gce_bootstrap.sh`'s `PARKED` list. Installed now it sends nothing while `JEV_ALT_PROVIDER` names the live provider; to compare Jev against the live Decision 1, set `JEV_ALT_PROVIDER=openrouter` beside it (the file's header). What runs is the `event=stage_modes` line (`jev_alt=`). | retro#1188 |
 | `jev-segment-v2.conf` | `JEV_SEGMENT_V2=true` | retro#943 |
 | `pool-shadow-a.conf` | `POOL_SHADOW_A_ENABLED=true` (log-only Jev-weighted pool shadow; live since 2026-10-17) | retro#955 |
 | `relevance-model-vertex.conf` | `RELEVANCE_MODEL` = Gemini 3.5 Flash-Lite on Vertex + `VERTEXAI_PROJECT`/`VERTEXAI_LOCATION`/`GOOGLE_APPLICATION_CREDENTIALS` (WIF config, no key). `/relevance` only. **Live since 2026-10-30 11:15 UTC.** WIF config at `/home/ubuntu/.config/gcloud/oracul-wif.json` (the EC2 box). On the GCE VM, `zz-gce-adc.conf` unsets that path, so Vertex calls use the VM's own service account ("GCE standby" below). | retro#1038 |
 | `relevance-flex.conf` | `RELEVANCE_FLEX_ENABLED=true` + `RELEVANCE_FLEX_TIMEOUT_SECONDS=25`: `/relevance`'s Vertex calls on `short_form` requests go to Flex PayGo (half price, ~7–10 s), falling back to one standard call on any Flex failure; other `/relevance` requests keep the standard tier. Needs `relevance-model-vertex.conf`. **Applied 2026-12-04 11:55 UTC**, after news-indexer's lane concurrency (ni#547) went live (retro#1100). | retro#1098 |
 | `relevance-cache.conf` | `RELEVANCE_CACHE_ENABLED=true`: `/relevance`'s `short_form` calls cite a Vertex AI explicit context cache holding the fixed ~4.2k tokens of prompt **v4-sf2** (one cache per worker, billed at a tenth of the input price); only the post and claim go per call. A prompt change as well as a billing one: verdicts report `v4-sf2`. Any cache failure answers through the ordinary `v3-r1` call. Needs `relevance-model-vertex.conf`; independent of `relevance-flex.conf`. **GCE VM only, applied by hand after the platform#72 cutover** (Mark's call 2026-12-05). **Applied 2026-12-06 09:26 UTC** (retro#1099). Not in `gce_bootstrap.sh`'s `PARKED` list; the file holds the IAP one-liner, the checks and the rollback rule. | retro#1099 |
 | `vertex-claude-sonnet.conf` | `REQUEST_MODEL_MAP` = daatan's Bedrock Sonnet 5.5 id → `vertex_ai/claude-sonnet-5-5@default`, + `CLAUDE_VERTEX_LOCATION`/`VERTEXAI_PROJECT`/`GOOGLE_APPLICATION_CREDENTIALS`. Moves daatan's evidence second opinion (a `/forecast` body `model`) to Vertex AI. **Applied 2026-12-03 14:12 UTC** (Daatan/platform#69). **Since 2026-12-14 the target is `vertex_ai/gemini-3.1-pro-preview`** (Daatan/daatan#2542): re-copy the file and restart. | Daatan/platform#69, Daatan/daatan#2542 |
-| `vertex-claude-extractor.conf` | `EXTRACTOR_MODEL=vertex_ai/claude-haiku-5-5@default` + the same three Vertex variables. Sorts after `extractor-model.conf`, so it wins over the Bedrock pin. **Live since 2026-12-03 14:39 UTC** (Daatan/platform#69). | Daatan/platform#69 |
+| `vertex-claude-extractor.conf` | `EXTRACTOR_MODEL=vertex_ai/gemini-3.8-flash` + the same three Vertex variables. Sorts after `extractor-model.conf`, so it wins over the Bedrock pin. **Live since 2026-12-03 14:39 UTC** (Daatan/platform#69) with `vertex_ai/claude-haiku-5-5@default`; **Gemini 3.8 Flash since 2026-12-13** (retro#1180, plan Daatan/platform#112), at thinking level `low` (`extractor_reasoning_effort`) and `extractor_max_tokens` 32000, both from `pipeline/models.yaml`. The file name is historical. | Daatan/platform#69, retro#1180 |
 | `vertex-claude-judge.conf` | `JUDGE_MODEL=vertex_ai/claude-haiku-4-5@20251001` + the same three Vertex variables. **Applied 2026-12-03 23:46 UTC**, last (fail-open judges: see its header). The judge-keyed stores alias this id to the Bedrock one (`cache_model_id.py`), so cached verdicts carry over. | Daatan/platform#69 |
+| `verifiers-gemini.conf` | `SETTLEMENT_VERIFIER_MODEL` and `PREMISE_VERIFIER_MODEL` = `vertex_ai/gemini-3.8-flash`, each with `*_MAX_TOKENS=2000` and `*_REASONING_EFFORT=low`; `SETTLEMENT_VERDICT_CARRYOVER_MODEL` and `SUBJECT_GATE_MODEL` = `vertex_ai/claude-haiku-4-5@20251001`. Moves the settlement verifier (**enforce**) and the premise verifier (shadow) off Haiku 4.5. The carry-over keeps the verdicts Haiku 4.5 remembered (the store keys on the model, and a flipped veto pins for good); the subject card stays on Haiku 4.5, which it would otherwise leave with the verifier. Needs `relevance-model-vertex.conf` and `vertex-claude-judge.conf`. **Live since 2026-12-14 13:34 UTC** (Mark's go; Daatan/docs `models.md`). The file holds the `.env` precheck, apply, verify and rollback steps. | retro#1225, Daatan/platform#112 |
 | `query-distill-vertex.conf` | `QUERY_DISTILL_MODEL=vertex_ai/gemini-3.5-flash-lite`: `/forecast`'s search-keyword distillation moves off Nova Micro to `/relevance`'s model. The model only; needs `relevance-model-vertex.conf` for the Vertex variables. The live gatekeeper (`GATEKEEPER_MODEL`) is not touched. **Applied 2026-12-04 08:41 UTC.** | Daatan/platform#69 |
 | `gatekeeper-shadow-vertex.conf` | `GATEKEEPER_SHADOW_MODEL=vertex_ai/gemini-3.5-flash-lite`: a log-only second verdict on every article `/forecast`'s live gate judges itself (`event=gatekeeper_shadow`; disagreements stored under `data_dir/gatekeeper_shadow` for labelling). The model only; needs `relevance-model-vertex.conf`. Live 2026-12-04 10:21 UTC to 2026-12-13; **removed from the host when the live gate moved** (a shadow on the live model compares it with itself). | Daatan/platform#69 |
 | `gatekeeper-vertex-forecast.conf` | `GATEKEEPER_MODEL=vertex_ai/gemini-3.5-flash-lite`: `/forecast`'s live gatekeeper moves off Nova Micro to `/relevance`'s model. The model only; needs `relevance-model-vertex.conf`. Measured first on eight days of live shadow (4,379 pairs, 94.3% agreement) and blind labels on the 255 disagreements (mistakes: Nova 169, Flash-Lite 86). **Live since 2026-12-13** (Mark's go). Rollback: delete the file, daemon-reload, restart. | Daatan/platform#69 |
@@ -137,7 +147,8 @@ Apply them one at a time, each only after the previous one has run cleanly:
 2. `vertex-claude-extractor.conf`: the live extractor. Watch `token_usage.cache_read_tokens` and
    extraction errors on `/forecast` responses.
 3. The batch lane (`truthmachine.service`), **applied 2026-12-03 23:38 UTC**: `infra/truthmachine.service.d/vertex-claude-batch.conf`
-   sets `EXTRACTOR_MODEL=vertex_ai/claude-haiku-5-5@default`,
+   set `EXTRACTOR_MODEL=vertex_ai/claude-haiku-5-5@default` then, and `vertex_ai/gemini-3.8-flash`
+   since 2026-12-13 (retro#1180, the same switch as the live lane),
    `AGGREGATOR_MODEL=vertex_ai/claude-haiku-4-5@20251001` and the same three Vertex variables
    (a test keeps them equal to the oracle-api files). It is a drop-in on the batch unit, not lines
    in `/home/ubuntu/truthmachine/.env`. `ec2_run.sh` runs `set -a; source .env`, which overrides
@@ -191,8 +202,8 @@ no verdict) moved to Flash-Lite on 2026-12-13 (`infra/oracle-api.service.d/gatek
 after a log-only shadow judged the same inputs on both models from 2026-12-04
 (`gatekeeper-shadow-vertex.conf`, `GATEKEEPER_SHADOW_MODEL`, `event=gatekeeper_shadow`;
 `docs/ORACLE_VARIABLES.md`). Still on Nova: the Jev gate A/B
-rewrite (`JEV_GATE_AB_MODEL`). Also on Bedrock: a caller's own `/llm` model (daatan's Nova Pro leg)
-and `CALIBRATE_EDGES_MODEL` (offline, env per run).
+rewrite (`JEV_GATE_AB_MODEL`). Also on Bedrock: a caller's own `/llm` model (daatan's Nova Pro leg until daatan dropped it
+on 2026-12-13, Daatan/daatan#2550) and `CALIBRATE_EDGES_MODEL` (offline, env per run).
 
 ## Switching the Jev provider (retro#901)
 
@@ -274,7 +285,8 @@ environment (on the GCE VM, `oracul-env`; Daatan/platform#81, #108).
 Since the step-3 cutover on 2026-12-05 (AWS exit, Daatan/platform#68), the Oracul runs on the GCE
 VM `oracul` (project `daatan`, zone `europe-west3-a`). `oracle.` and `bayes.daatan.com` point at it,
 and only it runs the batch loop, the sidecar timers and the oracle-series cron. Merges deploy it
-(`deploy-oracle-gce.yml`). The EC2 box is fenced and kept only for a rollback.
+(`deploy-oracle-gce.yml`). The EC2 box was fenced at the cutover and destroyed on 2026-12-13
+(Daatan/platform#76).
 
 The rest of this section describes how the VM was brought up as a standby. The "Until the cutover"
 rules apply again to any new standby, such as a rebuilt VM.
@@ -414,7 +426,7 @@ is **active**, and the checks run with their state in `/var/lib/daatan-{jev,rele
 
 ## Deploy flow
 
-`infra/deploy_oracle.sh` runs on the box (as `ubuntu` from the workflow, as root from a by-hand SSM run) and does:
+`infra/deploy_oracle.sh` runs on the box (as `ubuntu` from the workflow; on the EC2 box a by-hand SSM run ran it as root) and does:
 
 0. **Ownership (retro#1110):** hand every entry under `/home/ubuntu/oracle-api` not owned by `ubuntu` back to it (`sudo chown -R`). A root-owned file in a venv makes `uv sync`, which runs as `ubuntu`, fail halfway, after it has already removed packages. The scan takes ~5 s (~45k entries on the box).
 1. `git fetch origin main` in `/home/ubuntu/oracle-api`
@@ -466,16 +478,16 @@ No-op fast-path: when `<ref>` is the last healthy deploy and HEAD is already the
 
 ### Invocation
 
-> **The EC2 fence (step-3 cutover, Daatan/platform#72).** At window step W1, `deploy-oracle.yml` lost its
-> push trigger, and its manual run now refuses unless the `confirm` input is exactly `EC2-ROLLBACK`.
+> **The EC2 fence (step-3 cutover, Daatan/platform#72), history.** At window step W1, `deploy-oracle.yml` lost its
+> push trigger, and its manual run refused unless the `confirm` input was exactly `EC2-ROLLBACK`.
 > A deploy ends with `systemctl restart oracle-api` and re-runs the sidecar timer installers, so any
-> deploy to the fenced EC2 box would start a second writer of the VM's ledgers. The live box is the GCE
-> VM; deploy it with `deploy-oracle-gce.yml` ("The cutover" above). Paths 1 and 2 below describe the
-> EC2 box as it ran before the fence, and are kept for a rollback.
+> deploy to the fenced EC2 box would have started a second writer of the VM's ledgers. The workflow
+> and the box are gone since 2026-12-13 (Daatan/platform#76). The live box is the GCE VM; deploy it
+> with `deploy-oracle-gce.yml` ("The cutover" above). Paths 1 and 2 below describe the EC2 box as it
+> ran before the fence, kept as the record.
 >
-> **Rollback before the DNS flip (W6):** start EC2's services, then dispatch this workflow with
-> `confirm=EC2-ROLLBACK`. Reverting the fence PR also works, but its merge deploys to EC2 by itself:
-> the restored push trigger matches its own file in the path filter.
+> **Rollback before the DNS flip (W6), while the box existed:** start EC2's services, then dispatch
+> this workflow with `confirm=EC2-ROLLBACK`.
 
 > **Normal operation since the cutover: merge to `main`; `deploy-oracle-gce.yml` deploys.** It runs on
 > every push to `main` that touches the paths path 1 lists, with its own file in place of
@@ -486,8 +498,9 @@ No-op fast-path: when `<ref>` is the last healthy deploy and HEAD is already the
 > only after a watched manual dispatch had exercised the active path.
 
 Before the fence there were two supported ways to deploy the EC2 box, and normal operation was path 1.
-**Both now target the fenced box only. Run neither while the GCE VM is live.** On GCE, normal
-operation is the note above: merge to `main`, and `deploy-oracle-gce.yml` deploys.
+**Both targeted the EC2 box only, and neither exists any more** (the workflow and the instance were
+removed in Daatan/platform#76). On GCE, normal operation is the note above: merge to `main`, and
+`deploy-oracle-gce.yml` deploys.
 
 #### 1. Automatic: merge to `main`
 
@@ -507,10 +520,11 @@ Manual trigger (for rollbacks or redeploying the same SHA): **Actions → Deploy
 
 #### 2. Ad-hoc via SSM
 
-> **EC2 box only. Never send this while the GCE VM is live.** A deploy restarts `oracle-api` and
-> re-installs the sidecar timers on the fenced box, which starts a second writer of the VM's
-> ledgers ("The EC2 fence" above). The GCE equivalent is a manual run of `deploy-oracle-gce.yml`
-> (see "Rollback" below).
+> **EC2 box only, history:** the instance was destroyed on 2026-12-13 (Daatan/platform#76). While
+> it was fenced, this was never to be sent while the GCE VM was live: a deploy restarts
+> `oracle-api` and re-installs the sidecar timers, which would have started a second writer of the
+> VM's ledgers ("The EC2 fence" above). The GCE equivalent is a manual run of
+> `deploy-oracle-gce.yml` (see "Rollback" below).
 
 When you want to deploy from a laptop with AWS creds:
 
@@ -573,20 +587,19 @@ Three options, in order of preference:
 2. **By hand on the VM, over IAP**: the same remote command the workflow's active step runs,
    `gcloud compute ssh oracul --project daatan --zone europe-west3-a --tunnel-through-iap --command 'sudo -u ubuntu bash /home/ubuntu/oracle-api/infra/deploy_oracle.sh <prev-sha>'`.
    > **Historical (AWS era):** this option used to be an `aws ssm send-command` of the same script
-   > to the EC2 box. That box is fenced. **Never send it there while the GCE VM is live:** it would
-   > restart `oracle-api` and re-install the sidecar timers there, starting a second writer ("The EC2 fence").
-3. **Hard-reset on the box** (the GCE VM, over IAP; never the fenced EC2 box): `sudo systemctl restart oracle-api` (2-5s 502 window) — the escape hatch when the service is wedged. Note the deploy script already auto-escalates to a full restart when a reload isn't durably healthy (see the health gate above), so this is rarely needed by hand.
+   > to the EC2 box, which was destroyed on 2026-12-13 (Daatan/platform#76).
+3. **Hard-reset on the box** (the GCE VM, over IAP): `sudo systemctl restart oracle-api` (2-5s 502 window) — the escape hatch when the service is wedged. Note the deploy script already auto-escalates to a full restart when a reload isn't durably healthy (see the health gate above), so this is rarely needed by hand.
 
 A deploy that fails the functional probe on every attempt rolls itself back (deploy flow, step 6); one that fails `/health` does not, it stays red for a by-hand rollback.
 
 ## GitHub Actions → AWS auth
 
-> **Fenced EC2 path only.** This section is the auth of `deploy-oracle.yml`. Since the cutover that
-> workflow is dispatch-only and refuses without `confirm=EC2-ROLLBACK`. The live deploy,
-> `deploy-oracle-gce.yml`, uses Workload Identity Federation to Google Cloud as `gha-retro` and
-> involves no AWS ("GCE standby" above).
+> **History: the EC2 path.** This section is the auth of `deploy-oracle.yml`, which was
+> dispatch-only after the cutover and was deleted with the EC2 box on 2026-12-13
+> (Daatan/platform#76). The live deploy, `deploy-oracle-gce.yml`, uses Workload Identity
+> Federation to Google Cloud as `gha-retro` and involves no AWS ("GCE standby" above).
 
-The `deploy-oracle.yml` workflow uses OIDC, not static AWS keys. It reads three repository variables (not secrets; these aren't sensitive):
+The `deploy-oracle.yml` workflow used OIDC, not static AWS keys. It read three repository variables (not secrets; these aren't sensitive):
 
 | Name | Purpose | Default |
 |------|---------|---------|

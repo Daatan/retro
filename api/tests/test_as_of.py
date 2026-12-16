@@ -3,6 +3,7 @@
 Every "today" the /forecast path reads must follow it: recency decay, the
 premise verifier (its trigger and its prompt's TODAY line), the settlement
 timing guards and the glide. Live requests (no ``as_of``) are unchanged.
+``PoolAggregateRequest.as_of`` does the same for a recompute over stored rows.
 """
 from __future__ import annotations
 
@@ -13,7 +14,7 @@ from forecast_api import forecaster
 from forecast_api.aggregation import settlement_decision
 from forecast_api.config import settings as api_settings
 from forecast_api.forecaster import build_claim_meta
-from forecast_api.models import ArticleInput, ForecastRequest
+from forecast_api.models import ArticleInput, ForecastRequest, PoolAggregateRequest, PoolSourceInput
 from tm.models import ExtractionOutput, GatekeeperOutput, PredictionExtraction
 
 _AS_OF = "2026-11-08"
@@ -112,3 +113,45 @@ async def test_run_forecast_threads_as_of(monkeypatch):
     ))
     assert premise_today == [_AS_OF]
     assert ref_dates and set(ref_dates) == {_AS_OF}
+
+
+def _row(stance: float, published: str, **over) -> PoolSourceInput:
+    return PoolSourceInput(**{
+        "stance": stance, "certainty": 0.8, "credibility_weight": 1.0, "relevance_score": 1.0,
+        "evidence_weight": 0.8, "published_date": published, "settled": False, **over,
+    })
+
+
+class TestPoolAggregate:
+    """The recompute path: same rows, pooled as of a past date."""
+
+    def test_field_is_normalised_and_rejects_garbage(self):
+        assert PoolAggregateRequest(sources=[], as_of="2026-11-08T13:00:00Z").as_of == _AS_OF
+        assert PoolAggregateRequest(sources=[]).as_of is None
+        with pytest.raises(ValidationError):
+            PoolAggregateRequest(sources=[], as_of="last tuesday")
+
+    async def test_evidence_age_is_counted_from_as_of(self):
+        rows = [_row(0.6, "2026-11-01"), _row(0.4, "2026-11-01")]
+        resp = await forecaster.run_pool_aggregate(PoolAggregateRequest(sources=rows, as_of=_AS_OF))
+        assert resp.mean_evidence_age_days == pytest.approx(7.0)
+
+    async def test_recency_decay_follows_as_of(self):
+        # The stale NO row loses weight only as the reference date moves away from it.
+        rows = [_row(0.8, "2026-11-07"), _row(-0.8, "2026-06-01")]
+        near = await forecaster.run_pool_aggregate(PoolAggregateRequest(sources=rows, as_of="2026-11-08"))
+        far = await forecaster.run_pool_aggregate(PoolAggregateRequest(sources=rows, as_of="2027-11-08"))
+        assert near.mean != far.mean
+
+    @pytest.mark.parametrize("as_of, pinned", [("2026-11-08", False), ("2026-12-05", True)])
+    async def test_settlement_timing_follows_as_of(self, monkeypatch, as_of, pinned):
+        monkeypatch.setattr(api_settings, "settlement_verifier_enabled", False)
+        rows = [
+            _row(-0.95, "2026-11-07", settled=True, source_id=f"s{i}", url=f"https://s{i}.example.test/a")
+            for i in range(4)
+        ]
+        resp = await forecaster.run_pool_aggregate(PoolAggregateRequest(
+            sources=rows, claim_direction="arrival", claim_deadline="2026-11-30",
+            claim_created_at="2026-10-01", as_of=as_of,
+        ))
+        assert bool(resp.settled) is pinned

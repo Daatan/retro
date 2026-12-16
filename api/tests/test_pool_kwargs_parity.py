@@ -114,7 +114,7 @@ class _Scenario:
     name: str
     articles: list[_Article]
     claim: dict[str, Any] = field(default_factory=dict)  # claim_* fields, both requests
-    as_of: Optional[str] = None  # live only: PoolAggregateRequest has no as_of
+    as_of: Optional[str] = None  # live only: the recompute side of as_of is tested in test_as_of.py
     antecedent: Optional[str] = None
     veto: bool = False  # settlement verifier on + enforcing + vetoing, so the gate re-runs the pool
 

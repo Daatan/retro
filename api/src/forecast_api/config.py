@@ -889,7 +889,9 @@ class ApiSettings(BaseSettings):
     # retro#1250: with `enforce` on, a fire drops the article only where the gate is still
     # needed: a pushed source (t.me) on a question about a person or a party. Anywhere else
     # it is logged. Measured 2026-12-17 on Gemini 3.8 Flash (the gate was built for Haiku
-    # 4.5): 11% of the dropped articles' votes were wrong, and 11% of the passed ones'.
+    # 4.5): 11% of the dropped articles' votes were wrong, and 11% of the passed ones' (an
+    # agent's reading, not confirmed by a person). That holds for this extractor only: set
+    # True if another model takes over the extraction, a rollback to Haiku included.
     # True = the older rule, every fire drops. No effect while `enforce` is off.
     subject_gate_enforce_all: bool = False
     subject_gate_trust_gloss: bool = False

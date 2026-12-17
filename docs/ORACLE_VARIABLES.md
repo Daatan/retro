@@ -540,6 +540,9 @@ post on a question about a person that says "the government" without saying whos
 stays there. Of the 768 articles with claims it dropped in those days, 628 fall outside the new
 scope. Method and limits: the comment of 2026-12-17 on retro#1250.
 
+Not measured: cards about a company (none among those articles), and any other extractor. If the
+extraction goes back to a Haiku, set `SUBJECT_GATE_ENFORCE_ALL=true` in the same step.
+
 **Fixture (both test files, real Walla/Kikar HaShabbat text from the A/B):** W1/W3/W4 fire,
 every control passes, a party-only mention passes a person+party card, the gloss-only case is
 reported and not trusted. Per-rater fill and token cost: PROMPT_VERSIONS.md v15 row.

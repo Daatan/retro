@@ -8,7 +8,7 @@ _Last updated: 2026-08-08. The "Current State" snapshot below ages fast — cros
 
 TruthMachine is a retroactive media prediction pipeline. It:
 1. **Ingests** news articles from 27 Israeli/international sources via GNews API (see `docs/ARCHITECTURE.md` "Ingest Sources" for the current list)
-2. **Extracts** forward-looking predictions from each article with an LLM (Claude Haiku 5.5 on Vertex AI since 2026-12-03; AWS Bedrock before)
+2. **Extracts** forward-looking predictions from each article with an LLM (Gemini 3.8 Flash on Vertex AI since 2026-12-13, retro#1180; Claude Haiku 5.5 before, on Vertex AI from 2026-12-03 and AWS Bedrock before that)
 3. **Aggregates** predictions into a cell signal per (event × source) pair
 4. **Renders** the Factum Atlas — an HTML matrix of prediction signals
 5. **Publishes** the atlas to GitHub (`factum_atlas.html` on `main`)
@@ -29,7 +29,7 @@ Snapshot as of last update:
 
 | Metric | Value |
 |--------|-------|
-| Host | GCE VM `oracul` (project `daatan`, `europe-west3-a`) since 2026-12-05 (Daatan/platform#72); the EC2 box `i-00ac444b94c5ff9b2` is fenced, kept for a rollback |
+| Host | GCE VM `oracul` (project `daatan`, `europe-west3-a`) since 2026-12-05 (Daatan/platform#72); the EC2 box `i-00ac444b94c5ff9b2` was destroyed on 2026-12-13 (Daatan/platform#76) |
 | Machine type | e2-small (x86, 2 GB; the EC2 box was a t4g.small, ARM64) |
 | Batch pipeline service | `truthmachine.service` — **running** |
 | Oracle API service | `oracle-api.service` — **running** (auto-deploys on merge to main via `.github/workflows/deploy-oracle-gce.yml`, on the GCE VM `oracul`) |
@@ -75,8 +75,8 @@ ec2_run.sh (systemd loop)
   │           → raw_ingest/{source}/{event}/article_*.json
   ├── 3. orchestrator local_file (batches of 5 events)
   │       └── for each article:
-  │           ├── Gatekeeper (Nova Micro) → is_prediction?
-  │           ├── Extractor (Haiku 5.5) → PredictionExtraction × N
+  │           ├── Gatekeeper (Gemini 3.5 Flash-Lite) → is_prediction?
+  │           ├── Extractor (Gemini 3.8 Flash) → PredictionExtraction × N
   │           ├── Article aggregator (Haiku 4.5) → 1 signal if spread > 0.4
   │           └── → vault2/extractions/{hash}_{event}_v1.json
   │               → atlas/{event}/{source}/entry_{hash[:8]}.json
@@ -85,9 +85,9 @@ ec2_run.sh (systemd loop)
 ```
 
 **Models:**
-_Models corrected 2026-12-08 (Daatan/platform#69: the batch lane's drop-ins under `infra/truthmachine.service.d/`); the rest of this snapshot is as of its date._
-- Gatekeeper: `vertex_ai/gemini-3.5-flash-lite` since 2026-12-04 (`gatekeeper-vertex-batch.conf`). The code default, `bedrock/us.amazon.nova-micro-v1:0`, is what `/forecast`'s live gate still runs.
-- Extractor: `vertex_ai/claude-haiku-5-5@default` since 2026-12-03 (`vertex-claude-batch.conf`; also the code default since retro#1102 step 5), adaptive thinking. Haiku 5.5 since retro#921; it was Haiku 4.5 from retro#778 and Nova Lite before that.
+_Models corrected 2026-12-15 (Daatan/platform#69 and #112: the batch lane's drop-ins under `infra/truthmachine.service.d/`); the rest of this snapshot is as of its date._
+- Gatekeeper: `vertex_ai/gemini-3.5-flash-lite` since 2026-12-04 (`gatekeeper-vertex-batch.conf`). The code default is still `bedrock/us.amazon.nova-micro-v1:0`; `/forecast`'s live gate left it on 2026-12-13 (`gatekeeper-vertex-forecast.conf`).
+- Extractor: `vertex_ai/gemini-3.8-flash` since 2026-12-13 (retro#1180; `vertex-claude-batch.conf`, and the code default in `pipeline/models.yaml`), thinking level `low`, `extractor_max_tokens` 32000. Before that `vertex_ai/claude-haiku-5-5@default` from 2026-12-03 with adaptive thinking; Haiku 5.5 since retro#921, Haiku 4.5 from retro#778 and Nova Lite before that.
 - Article aggregator: `vertex_ai/claude-haiku-4-5@20251001` since 2026-12-03 (`vertex-claude-batch.conf`; also the code default since retro#1102 step 5; `aggregator_model`, retro#911)
 
 ---
@@ -227,8 +227,8 @@ cd /home/mark/projects/retro && git fetch && git log --oneline -10
 > **The live host is the GCE VM `oracul`** since 2026-12-05: project `daatan`, zone
 > `europe-west3-a`, static IP `34.107.45.59`, same workdir, services and log paths as below. Reach it
 > with `gcloud compute ssh oracul --project daatan --zone europe-west3-a --tunnel-through-iap`; it has no SSM. Its identity and
-> secrets are in `docs/ORACLE_DEPLOY.md`. The table below is the **fenced EC2 box**, kept only for a
-> rollback.
+> secrets are in `docs/ORACLE_DEPLOY.md`. The table below is the **EC2 box**, fenced at the cutover
+> and destroyed on 2026-12-13 (Daatan/platform#76); it is kept as the record.
 
 | Field | Value |
 |-------|-------|

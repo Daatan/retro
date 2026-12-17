@@ -3,12 +3,15 @@ contract, and the card store. Fixture text: the Walla live-blog (W4) from the 20
 A/B — the article that voted +1.0 on "Gantz's party runs alone" without naming Gantz."""
 from __future__ import annotations
 
+import pytest
+
 from forecast_api import subject_card as sc
 from forecast_api.subject_card import (
     SubjectActor,
     SubjectCard,
     derive_subject_card,
     evaluate_subject_gate,
+    gate_enforced_here,
 )
 from forecast_api.subject_card_store import get_subject_card, put_subject_card, subject_card_key
 from tm.models import ArticleCard, ArticleCardActor
@@ -136,6 +139,28 @@ class TestFailClosedWithoutSpans:
                                      fail_closed_without_spans=True).skip_reason == "no_article_card"
         assert evaluate_subject_gate(ArticleCard(named_actors=[]), self.POST, SubjectCard(actors=[]),
                                      fail_closed_without_spans=True).skip_reason == "subject_card_empty"
+
+
+class TestEnforcedHere:
+    """retro#1250 — where a fire may drop the article."""
+
+    @staticmethod
+    def _card(*types: str) -> SubjectCard:
+        return SubjectCard(actors=[SubjectActor(name_en=f"A{i}", type=t) for i, t in enumerate(types)])
+
+    @pytest.mark.parametrize("types, pushed, expected", [
+        (("person",), True, True),
+        (("party",), True, True),
+        (("country", "person"), True, True),  # one person among the subjects is enough
+        (("country",), True, False),
+        (("institution", "other"), True, False),  # the Haredi draft-law card
+        (("person", "party"), False, False),
+        ((), True, False),
+    ])
+    def test_matrix(self, types, pushed, expected):
+        card = self._card(*types)
+        assert gate_enforced_here(card, pushed=pushed) is expected
+        assert gate_enforced_here(card, pushed=pushed, everywhere=True) is True
 
 
 class TestSubjectCardModel:

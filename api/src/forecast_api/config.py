@@ -886,6 +886,12 @@ class ApiSettings(BaseSettings):
     # settlement_verifier_model → per-request `model` → `judge_model` (retro#911).
     subject_gate_enabled: bool = True
     subject_gate_enforce: bool = False
+    # retro#1250: with `enforce` on, a fire drops the article only where the gate is still
+    # needed: a pushed source (t.me) on a question about a person or a party. Anywhere else
+    # it is logged. Measured 2026-12-17 on Gemini 3.8 Flash (the gate was built for Haiku
+    # 4.5): 11% of the dropped articles' votes were wrong, and 11% of the passed ones'.
+    # True = the older rule, every fire drops. No effect while `enforce` is off.
+    subject_gate_enforce_all: bool = False
     subject_gate_trust_gloss: bool = False
     # retro#833: for pushed sources with no article page (t.me), "zero verified spans" is
     # evaluated on the surface-form route instead of skipped — fail closed. Measured

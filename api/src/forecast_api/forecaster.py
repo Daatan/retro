@@ -235,7 +235,7 @@ from .jev_alt import fire_jev_class_alt, fire_jev_gate_alt
 from .jev_class import apply_jev_classes, fire_jev_class_shadow, jev_evidence_classes
 from .jev_shadow import (current_provider, evaluate_jev_gate, fire_jev_pass1, fire_jev_shadow, jev_pass1,
                          pass1_status, question_fingerprint, script_of, simplify_question)
-from .subject_card import SubjectCard, derive_subject_card, evaluate_subject_gate
+from .subject_card import SubjectCard, derive_subject_card, evaluate_subject_gate, gate_enforced_here
 from .subject_card_store import get_subject_card, put_subject_card, subject_card_key
 
 
@@ -2492,27 +2492,33 @@ async def _process_article(
 
     # retro#805 — the subject gate. Article-level, evaluated on the model's verified
     # article card against the once-per-question subject card; shadow-logged on every
-    # article, and a dropped article only behind `subject_gate_enforce`. Live path only,
+    # article, and a dropped article only behind `subject_gate_enforce`, where
+    # `gate_enforced_here` says so (retro#1250). Live path only,
     # like audit_scheduled_deadline_unconfirmed: runner.py's batch schema has no
     # resolution_criteria to derive a subject card from. Own try/except: a bug here must
     # read as "gate skipped", never as an extract_error on a real article.
-    subject_gate_fired = False
+    subject_gate_drops = False
     if subject_card is not None:
         try:
+            gate_settings = grouped(settings).subject
+            pushed = has_no_article_page(result.url)
             gate_result = evaluate_subject_gate(
                 extraction.article_card, text, subject_card,
-                trust_gloss=settings.subject_gate_trust_gloss,
+                trust_gloss=gate_settings.subject_gate_trust_gloss,
                 # retro#833: a t.me post naming nobody must not skip the gate.
-                fail_closed_without_spans=(
-                    settings.subject_gate_pushed_fail_closed and has_no_article_page(result.url)
-                ),
+                fail_closed_without_spans=gate_settings.subject_gate_pushed_fail_closed and pushed,
             )
-            subject_gate_fired = gate_result.fired
+            # Per article, not the raw setting: `enforce=` on the line below says whether a
+            # fire drops THIS article.
+            enforced = gate_settings.subject_gate_enforce and gate_enforced_here(
+                subject_card, pushed=pushed, everywhere=gate_settings.subject_gate_enforce_all,
+            )
+            subject_gate_drops = gate_result.fired and enforced
             logger.info(
                 "event=subject_gate fired=%s enforce=%s matched_via=%s matched_actor=%r "
                 "matched_form=%r skip=%s subjects=%r verified_spans=%r dropped_spans=%r "
                 "bears_on_question=%s n_preds=%d url=%s prediction_id=%s",
-                gate_result.fired, settings.subject_gate_enforce, gate_result.matched_via,
+                gate_result.fired, enforced, gate_result.matched_via,
                 gate_result.matched_actor, gate_result.matched_form, gate_result.skip_reason,
                 gate_result.subjects, gate_result.verified_spans, gate_result.dropped_spans,
                 gate_result.bears_on_question, len(extraction.predictions), result.url,
@@ -2520,7 +2526,7 @@ async def _process_article(
             )
         except Exception:  # noqa: BLE001 - fail open
             logger.warning("event=subject_gate_error url=%s", result.url, exc_info=True)
-    if subject_gate_fired and settings.subject_gate_enforce and extraction.predictions:
+    if subject_gate_drops and extraction.predictions:
         timings.append({
             "url": result.url, "fetch_ms": fetch_ms, "gate_ms": gate_ms,
             "extract_ms": extract_ms, "outcome": "subject_absent",

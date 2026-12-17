@@ -1,7 +1,8 @@
 """retro#805 wiring: the subject card is derived once per request, the gate is evaluated
 per article, shadow by default (logged, nothing dropped), and a fired gate drops the article
-with outcome `subject_absent` only behind `subject_gate_enforce`. Every fail-open branch
-leaves the article exactly as it was.
+with outcome `subject_absent` only behind `subject_gate_enforce`, and only where
+`gate_enforced_here` still enforces (retro#1250). Every fail-open branch leaves the article
+exactly as it was.
 
 Follows test_event_decomposition_wiring.py's fixture shape: gate/extract stubbed so no
 model is called; the subject-card derivation is stubbed too.
@@ -14,6 +15,7 @@ from datetime import date, timedelta
 import pytest
 
 from forecast_api import forecaster
+from forecast_api.config import ApiSettings
 from forecast_api.config import settings as api_settings
 from forecast_api.models import ArticleInput, ForecastRequest
 from forecast_api.subject_card import SubjectActor, SubjectCard
@@ -75,6 +77,9 @@ def _gate_settings(monkeypatch, tmp_path):
     forecaster.forecast_cache.clear()
     monkeypatch.setattr(api_settings, "subject_gate_enabled", True)
     monkeypatch.setattr(api_settings, "subject_gate_enforce", False)
+    # The drop and fail-open tests use web urls. Under the shipped scope a web article is never
+    # dropped, so they would pass without testing anything; TestEnforceScope sets it back.
+    monkeypatch.setattr(api_settings, "subject_gate_enforce_all", True)
     monkeypatch.setattr(api_settings, "subject_gate_cache_enabled", True)
     monkeypatch.setattr(api_settings, "subject_gate_cache_path", tmp_path / "subject_cards")
 
@@ -105,6 +110,7 @@ class TestShadowDefault:
         assert api_settings.subject_gate_enabled is True
         assert api_settings.subject_gate_enforce is False, "enforce is a post-shadow decision"
         assert api_settings.subject_gate_trust_gloss is False
+        assert ApiSettings.model_fields["subject_gate_enforce_all"].default is False
 
     async def test_fired_gate_is_logged_but_nothing_dropped(self, monkeypatch, caplog):
         derive_calls = _patch(monkeypatch, card=GANTZ)
@@ -242,3 +248,44 @@ class TestPushedFailClosed:
         resp = await _run(1, url=self.TME)
         assert _outcomes(resp) == ["ok"]
 
+
+
+class TestEnforceScope:
+    """retro#1250 — with enforce on, a fire drops only a t.me post on a person/party question."""
+    TME = "https://t.me/ben_caspit/20478"
+    IRAN = SubjectCard(actors=[
+        SubjectActor(name_en="Iran", type="country", surface_forms=["Iran", "איראן"]),
+    ])
+
+    @pytest.fixture(autouse=True)
+    def _shipped_scope(self, monkeypatch, _gate_settings):
+        monkeypatch.setattr(api_settings, "subject_gate_enforce", True)
+        monkeypatch.setattr(api_settings, "subject_gate_enforce_all", False)
+
+    @pytest.mark.parametrize("card, url, outcome, enforce", [
+        (GANTZ, TME, "subject_absent", True),
+        (GANTZ, None, "ok", False),
+        (IRAN, TME, "ok", False),
+        (IRAN, None, "ok", False),
+    ], ids=["person-telegram", "person-web", "country-telegram", "country-web"])
+    async def test_fired_gate(self, monkeypatch, caplog, card, url, outcome, enforce):
+        _patch(monkeypatch, card=card)
+        with caplog.at_level(logging.INFO, logger="forecast_api.forecaster"):
+            resp = await _run(1, url=url)
+        assert _outcomes(resp) == [outcome]
+        line = next(r.message for r in caplog.records if "event=subject_gate " in r.message)
+        assert f"fired=True enforce={enforce} matched_via=none" in line, "a fire is logged either way"
+
+    async def test_contentless_post_on_a_person_question_is_still_dropped(self, monkeypatch):
+        _patch(monkeypatch, card=GANTZ, article_card=ArticleCard(named_actors=[]))
+        assert _outcomes(await _run(1, url=self.TME)) == ["subject_absent"]
+
+    async def test_enforce_all_restores_the_drop_on_web(self, monkeypatch):
+        monkeypatch.setattr(api_settings, "subject_gate_enforce_all", True)
+        _patch(monkeypatch, card=self.IRAN)
+        assert _outcomes(await _run(1)) == ["subject_absent"]
+
+    async def test_enforce_off_drops_nothing(self, monkeypatch):
+        monkeypatch.setattr(api_settings, "subject_gate_enforce", False)
+        _patch(monkeypatch, card=GANTZ)
+        assert _outcomes(await _run(1, url=self.TME)) == ["ok"]

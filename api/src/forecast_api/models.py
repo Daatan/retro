@@ -1,4 +1,5 @@
 import logging
+from datetime import date
 from typing import Any, Literal, Optional
 from pydantic import BaseModel, Field, ValidationError, computed_field, field_validator, model_validator
 
@@ -163,6 +164,16 @@ _QUESTION_QUANTITY_DESCRIPTION = (
 )
 
 
+def _iso_date_or_raise(v: Optional[str]) -> Optional[str]:
+    """``as_of`` as YYYY-MM-DD, shared by ``ForecastRequest`` and ``PoolAggregateRequest``."""
+    if v is None:
+        return None
+    try:
+        return date.fromisoformat(v.strip()[:10]).isoformat()
+    except ValueError as exc:
+        raise ValueError("as_of must be an ISO date (YYYY-MM-DD)") from exc
+
+
 class ForecastRequest(BaseModel):
     question: str = Field(..., min_length=5, max_length=500, description="Binary question to forecast")
     max_articles: Optional[int] = Field(default=None, ge=1, le=30)
@@ -221,13 +232,7 @@ class ForecastRequest(BaseModel):
     @field_validator("as_of")
     @classmethod
     def _normalise_as_of(cls, v: Optional[str]) -> Optional[str]:
-        if v is None:
-            return None
-        from datetime import date
-        try:
-            return date.fromisoformat(v.strip()[:10]).isoformat()
-        except ValueError as exc:
-            raise ValueError("as_of must be an ISO date (YYYY-MM-DD)") from exc
+        return _iso_date_or_raise(v)
 
     @model_validator(mode="after")
     def _as_of_needs_articles(self) -> "ForecastRequest":
@@ -918,6 +923,18 @@ class PoolAggregateRequest(BaseModel):
                     "antecedent_polarity (None on the claim is treated as affirmative, same convention "
                     "ClaimDetail itself documents). Ignored when antecedent_query is None.",
     )
+    as_of: Optional[str] = Field(
+        default=None,
+        description="Recompute as of this past date (YYYY-MM-DD) instead of today, mirroring "
+                    "ForecastRequest.as_of (retro#1077): recency decay, the evidence window, settlement "
+                    "timing and the glide all read it. The service does not drop rows published after it: "
+                    "the caller sends only the rows that existed then. Absent = today (live behaviour).",
+    )
+
+    @field_validator("as_of")
+    @classmethod
+    def _normalise_as_of(cls, v: Optional[str]) -> Optional[str]:
+        return _iso_date_or_raise(v)
 
 
 class PoolAggregateResponse(BaseModel):

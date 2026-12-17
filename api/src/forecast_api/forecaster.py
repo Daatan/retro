@@ -944,7 +944,7 @@ def build_pool_kwargs(
     `question_hash`.
 
     The paths still differ in one argument, on purpose: live passes `today=req.as_of`
-    (retro#1077, `None` = wall clock), and recompute has no `as_of` and passes `OMIT_TODAY`,
+    (retro#1077, `None` = wall clock), and recompute without an `as_of` passes `OMIT_TODAY`,
     which leaves `today` out so `aggregate_pool` keeps its default (`None`).
     `tests/test_pool_kwargs_parity.py` pins the result for both paths.
     """
@@ -3895,7 +3895,7 @@ async def run_pool_aggregate(req: PoolAggregateRequest) -> PoolAggregateResponse
     changed, which is the whole point of recomputing over an accumulated
     pool rather than trusting a stale weight from first extraction.
     """
-    ref_date = datetime.now().strftime("%Y-%m-%d")
+    ref_date = req.as_of or datetime.now().strftime("%Y-%m-%d")
     # Collapse syndicated near-duplicates BEFORE the per-source loop below builds
     # the pooled arrays — mirrors the /forecast path's Step 1b (this file, above)
     # so a wire story re-hosted across aggregators can't triple its weight here
@@ -3995,9 +3995,9 @@ async def run_pool_aggregate(req: PoolAggregateRequest) -> PoolAggregateResponse
         claim_deadline=req.claim_deadline,
         claim_created_at=req.claim_created_at,
         claim_archetype=req.claim_archetype,
-        # PoolAggregateRequest has no as_of: this path has never passed `today`,
-        # so aggregate_pool keeps its default (None = wall clock).
-        today=OMIT_TODAY,
+        # Without as_of this path has never passed `today`, so aggregate_pool keeps
+        # its default (None = wall clock).
+        today=req.as_of if req.as_of is not None else OMIT_TODAY,
         settlement_event_dates=settlement_dates,
         published_dates=published_dates,
         valve_weights=valve_weights,

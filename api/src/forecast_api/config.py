@@ -927,6 +927,15 @@ class ApiSettings(BaseSettings):
     extraction_memo_ttl_hours: float = 24.0
     extraction_memo_path: Path = Path("")  # empty = data_dir/extraction_memo
 
+    # Pre-creation claims leave the pool (retro#1070 item 2, option C, Mark 2026-12-18). On every
+    # `/pool/aggregate`, a claim whose `event_date` is before `claim_created_at`
+    # (aggregation.claim_event_predates_creation: month precision for a day of 01) is dropped
+    # from its row and the row is re-reduced from the claims left; a row left with no claim
+    # leaves the pool. Before this such a claim was only barred from settling and still voted
+    # with its full stance. One `event=pre_creation_claims_dropped` line per pool that loses
+    # a claim. Rollback: `POOL_DROP_PRE_CREATION_CLAIMS_ENABLED=false` + restart.
+    pool_drop_pre_creation_claims_enabled: bool = True
+
     # Jev-weighted pool shadow (retro#955, from the retro#852 measurement). Pass-1 `max_noul`
     # is persisted per (url, question) in a diskcache dir whenever `event=jev_gate` is logged,
     # and `/pool/aggregate` then logs what the pooled mean WOULD be with that number as the

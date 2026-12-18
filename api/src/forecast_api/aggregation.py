@@ -411,6 +411,29 @@ def settlement_direction_allowed(
     return direction > 0 if claim_direction == "arrival" else direction < 0
 
 
+def claim_event_predates_creation(
+    event_date: Optional[str], claim_created_at: Optional[str],
+) -> bool:
+    """True when a claim's ``event_date`` is surely before the forecast was created
+    (retro#1070 item 2, option C, Mark 2026-12-18).
+
+    The extractor writes a date it knows only to the month as the 1st ("November 2026" →
+    ``2026-11-01``), so a day of 01 is compared at month precision, and 1 January at year
+    precision: an event that may have happened after creation in the same month (or year) is
+    kept. Otherwise strict ``<`` at date granularity, like ``event_before_claim_window``, so an
+    event on the creation day still counts. Absent or unparseable dates fail open (False).
+    """
+    event = _parse_date(event_date)
+    created = _parse_date(claim_created_at)
+    if event is None or created is None:
+        return False
+    if event.month == 1 and event.day == 1:
+        return event.year < created.year
+    if event.day == 1:
+        return (event.year, event.month) < (created.year, created.month)
+    return event < created
+
+
 def settlement_vote_validity(
     stance: float,
     settlement_event_date: Optional[str],

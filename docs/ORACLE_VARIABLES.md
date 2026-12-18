@@ -2603,6 +2603,40 @@ would have meant the two layers were not in fact enforcing the same rule. Verifi
 before the fix on prod as well: the six 2026 forecasts the 2022 article "settled"
 are all `settled = f` and ACTIVE.
 
+## 2026-12-18 — a claim about an event before the question no longer votes (retro#1070)
+
+retro#704 above stops a claim dated before `claim_created_at` from **settling**. It still
+**voted**: its stance went into the row's mean, and the row into the pool, at full strength.
+After the extractor moved to Gemini 3.8 Flash (2026-12-13), that leak was live again. On the
+Bitcoin forecast "$100k by end of 2026" (created 2026-02-13), rows read the October 2025
+all-time high as the outcome (+1).
+
+Option C of retro#1070 item 2, picked by Mark on 2026-12-18 after the Gemini-era measurement
+(retro#1070, comment 7835878035): on every `/pool/aggregate`, `forecaster.drop_pre_creation_claims`
+removes each such claim from its row and re-reduces the row with `reduce_article` from the
+claims left. The settlement rule is unchanged; this changes the mean.
+
+- **Precision.** The extractor stores a date it knows only to the month as the 1st ("November 2026"
+  → `2026-11-01`). So a day of 01 is compared by month, and 1 January by year. An event that may
+  fall after creation in the same month or year is kept. Otherwise strict `<`, as in
+  `event_before_claim_window`.
+- **The re-reduced row.** It gets a new stance, certainty and evidence weight. `settled` stays
+  only if it was stored settled and still is. A stored `settlement_event_date` follows the new
+  reduction, and `claims_detail` holds the kept claims. A row with no claim left leaves the
+  pool. A row the reduction rejects stays as stored.
+- **What it does not catch.** It misses undated misreads (2 of the 8 known on Gemini rows) and
+  legacy rows with no stored claims. Those still need the admin `excluded` flag. The live
+  `/forecast` path is unchanged.
+- **Measured effect** (raw evidence mean, offline replay of the PR's own code, 2026-12-18):
+  - Bitcoin 18.4 → 17.6
+  - Khamenei presented 55.1 → 52.2 (excluding that row by hand would give 54.7, because it also
+    removes the row's correct claim)
+  - Eisenkot government under a year 57.3 → 58.0 (it also drops correct background dated before
+    creation)
+  - US–Iran 37.0 → 36.9
+- **Undo:** `POOL_DROP_PRE_CREATION_CLAIMS_ENABLED=false` and restart. Forecasts already published
+  need the republish sweep (this file's rule for aggregation changes).
+
 ## 2026-08-29 — deterministic confusion flags, log-only (retro#687, Oracle 1.5 P1 item 1.9)
 
 **Reporting only. Nothing here changes a number.** No LLM call, no network call, no
@@ -3515,6 +3549,7 @@ stored. The batch lane (`tm/runner.py`) passes no memo and is unchanged.
 |---|---|---|
 | `extraction_memo_enabled` (`EXTRACTION_MEMO_ENABLED`) | `true` | Kill switch; `false` = every call goes to the model, as before. Env line + restart, no deploy. |
 | `extraction_memo_ttl_hours` (`EXTRACTION_MEMO_TTL_HOURS`) | `24` | Entry lifetime. Measured saving ~$1.9/day at 24 h, ~$2.5/day at 168 h (7 d). |
+| `pool_drop_pre_creation_claims_enabled` (`POOL_DROP_PRE_CREATION_CLAIMS_ENABLED`) | `true` | retro#1070 item 2, option C (Mark 2026-12-18). On: before dedup, `/pool/aggregate` drops every claim whose `event_date` is before `claim_created_at` (`aggregation.claim_event_predates_creation`: a day of 01 is compared by month, 1 January by year, the creation day still counts) and re-reduces the row from the claims left; a row with none left leaves the pool. One `event=pre_creation_claims_dropped` line per pool that lost a claim. `false` = the old behaviour (such a claim cannot settle but votes with its full stance). Env line + restart, no deploy. See "2026-12-18 — a claim about an event before the question no longer votes". |
 | `pool_shadow_a_enabled` (`POOL_SHADOW_A_ENABLED`) | `false` | retro#955 / retro#852. On: `_log_jev_gate` also stores pass-1 `max_noul` per `(url, q8)` (diskcache, no TTL), and `/pool/aggregate` logs `event=pool_shadow_a q8= n= n_cov= live= a= a_x=` — the pre-settlement-gate mean beside the mean with Jev's number replacing Nova's relevance on covered rows (`a`: `x²`, `a_x`: `x`). Needs `question` on the request. Log-only, no LLM call. Values accrue only from the moment it is turned on. |
 | `pool_shadow_a_path` (`POOL_SHADOW_A_PATH`) | `data_dir/jev_values` | Directory of that store; deleting it drops the history. |
 | `pool_digest_shadow_enabled` (`POOL_DIGEST_SHADOW_ENABLED`) | `false` | retro#1201. On: after a `/pool/aggregate` recompute, each model in `pool_digest_shadow_models` is asked for a probability from the claim texts of the newest 110 pool rows (date, outlet, up to two claims per article; no stance numbers), and the answer is appended to the ledger and logged as `event=pool_digest_shadow`. Background and log-only: the response and the published number do not change. At most one reading per question per UTC day; a forecast with no recompute that day gets none. Prompt and digest are the 2026-12-10 backtest's (`digest_shadow.PROMPT_VERSION`). |

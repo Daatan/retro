@@ -54,6 +54,9 @@ NON_STAGE_ENABLED_FLAGS = frozenset(
         # retro#1099: a billing/prompt switch for one endpoint, no shadow lane; its state is on
         # `event=relevance_config` (cache=on/off/ignored), like Flex.
         "relevance_cache_enabled",
+        # retro#1070 item 2, option C (Mark 2026-12-18): on by default, a rollback switch with
+        # no shadow lane; what it does is on `event=pre_creation_claims_dropped`.
+        "pool_drop_pre_creation_claims_enabled",
     }
 )
 

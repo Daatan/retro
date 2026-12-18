@@ -88,6 +88,7 @@
 "pool_digest_shadow_path",
 "pool_digest_shadow_timeout_seconds",
 "pool_dispersion_floor",
+"pool_drop_pre_creation_claims_enabled",
 "pool_shadow_a_enabled",
 "pool_shadow_a_path",
 "port",

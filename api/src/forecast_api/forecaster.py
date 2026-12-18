@@ -172,6 +172,7 @@ from .auth import ApiKeyClient
 from .aggregation import (
     PoolAggregateResult,
     aggregate_pool,
+    claim_event_predates_creation,
     claim_weighted_stance,
     conditional_attenuation_coefficient,
     event_date_state,
@@ -201,6 +202,7 @@ from .models import (
     ForecastResponse,
     PoolAggregateRequest,
     PoolAggregateResponse,
+    PoolSourceInput,
     Grounds,
     SettlementReading,
     READER_CONFIDENCE_LEVELS,
@@ -3885,6 +3887,72 @@ def pool_row_arrays(rows: Sequence[Any], ref_date: str) -> PoolRowArrays:
     )
 
 
+def drop_pre_creation_claims(
+    sources: list[PoolSourceInput], claim_created_at: Optional[str],
+) -> tuple[list[PoolSourceInput], int, int, int]:
+    """Option C of retro#1070 item 2 (Mark 2026-12-18): a claim about an event dated before
+    the forecast was created leaves its row, and the row is re-reduced from the claims left.
+
+    Before this, such a claim could not settle (``event_before_claim_window``) but still voted
+    in the pooled mean with its full stance. The 2026-12-18 measurement on Gemini-era rows
+    (retro#1070) found the "earlier event read as the outcome" class there: Bitcoin's October
+    2025 peak voting +1 on "$100k by end of 2026", created 2026-02-13. Dropping one claim keeps
+    the row's other claims, which excluding the whole row by hand does not.
+
+    The re-reduced row follows the offline replay that measured the effect
+    (``~/.claude-runs/2026-12-18-day/r1070/scripts/cf_gemini.py``): new stance, certainty and
+    evidence weight; ``settled`` only if it was stored settled and still is; a stored
+    ``settlement_event_date`` follows the new reduction; ``claims_detail`` holds the claims kept.
+    A row with no claim left leaves the pool. A row the reduction rejects is kept as stored.
+
+    Returns ``(sources, rows_changed, claims_dropped, rows_emptied)``.
+    """
+    if not claim_created_at:
+        return sources, 0, 0, 0
+    out: list[PoolSourceInput] = []
+    rows_changed = claims_dropped = rows_emptied = 0
+    for src in sources:
+        claims = src.claims_detail or []
+        kept = [c for c in claims if not claim_event_predates_creation(c.event_date, claim_created_at)]
+        if len(kept) == len(claims):
+            out.append(src)
+            continue
+        if not kept:
+            rows_changed += 1
+            claims_dropped += len(claims)
+            rows_emptied += 1
+            continue
+        try:
+            red = reduce_article(
+                kept,
+                settlement_min_stance=settings.settlement_min_claim_stance,
+                settlement_min_certainty=settings.settlement_min_claim_certainty,
+                class_weights=settings.evidence_class_weight,
+                class_weight_default=settings.evidence_class_weight_default,
+                class_weight_unclassified_cap=settings.evidence_class_weight_unclassified_cap,
+                conditional_attenuation_enabled=settings.conditional_attenuation_enabled,
+                conditional_attenuation_enforce=settings.conditional_attenuation_enforce,
+            )
+        except Exception:  # noqa: BLE001 — fail open: the row stays exactly as stored
+            logger.warning("event=pre_creation_reduce_failed url=%s", src.url, exc_info=True)
+            out.append(src)
+            continue
+        rows_changed += 1
+        claims_dropped += len(claims) - len(kept)
+        update: dict[str, Any] = {
+            "stance": max(-1.0, min(1.0, float(red.stance))),
+            "certainty": max(0.0, min(1.0, float(red.certainty))),
+            "settled": bool(src.settled) and bool(red.settled),
+            "claims_detail": kept,
+        }
+        if red.evidence_weight is not None:
+            update["evidence_weight"] = float(red.evidence_weight)
+        if src.settlement_event_date:
+            update["settlement_event_date"] = red.settlement_event_date or None
+        out.append(src.model_copy(update=update))
+    return out, rows_changed, claims_dropped, rows_emptied
+
+
 async def run_pool_aggregate(req: PoolAggregateRequest) -> PoolAggregateResponse:
     """Recompute a pooled estimate over a caller-supplied set of already-
     extracted per-source signals — no search and no extraction calls (retro
@@ -3902,6 +3970,20 @@ async def run_pool_aggregate(req: PoolAggregateRequest) -> PoolAggregateResponse
     pool rather than trusting a stale weight from first extraction.
     """
     ref_date = req.as_of or datetime.now().strftime("%Y-%m-%d")
+    pool_sources = list(req.sources)
+    if grouped(settings).evidence.pool_drop_pre_creation_claims_enabled:
+        # retro#1070 item 2, option C: first, so dedup and everything after it see the rows
+        # as they will vote (the order the 2026-12-18 measurement used).
+        pool_sources, n_rows, n_claims, n_emptied = drop_pre_creation_claims(
+            pool_sources, req.claim_created_at,
+        )
+        if n_claims:
+            logger.info(
+                "event=pre_creation_claims_dropped question_hash=%s created=%s rows=%d claims=%d "
+                "rows_emptied=%d",
+                _question_hash(req.question or ""), (req.claim_created_at or "")[:10],
+                n_rows, n_claims, n_emptied,
+            )
     # Collapse syndicated near-duplicates BEFORE the per-source loop below builds
     # the pooled arrays — mirrors the /forecast path's Step 1b (this file, above)
     # so a wire story re-hosted across aggregators can't triple its weight here
@@ -3915,8 +3997,8 @@ async def run_pool_aggregate(req: PoolAggregateRequest) -> PoolAggregateResponse
     # same-outlet stories as reprints. `priority_of` uses `credibility_weight`
     # directly (already resolved onto the row, unlike the /forecast path which
     # derives it via a URL lookup) so the highest-credibility duplicate survives.
-    n_before_dedupe = len(req.sources)
-    sources = dedupe_pool_sources(req.sources)
+    n_before_dedupe = len(pool_sources)
+    sources = dedupe_pool_sources(pool_sources)
     if len(sources) < n_before_dedupe:
         logger.info(
             "event=syndication_dedupe_pool before=%d after=%d collapsed=%d",

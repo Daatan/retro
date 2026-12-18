@@ -34,14 +34,21 @@ Three parts, two of them here:
    Both routes miss for every actor → ``fired``. Fail-open everywhere: no subject card, an
    empty one, no article card, or a card with zero verified spans → the gate is skipped and
    says so (``matched_via="skipped"``), never fired. Enforcement (drop the article with
-   outcome ``subject_absent``) is the forecaster's call behind ``subject_gate_enforce``,
-   shadow-logged first, per the issue's acceptance criteria.
+   outcome ``subject_absent``) is the forecaster's call behind ``subject_gate_enforce`` and
+   ``gate_enforced_here``, shadow-logged first, per the issue's acceptance criteria.
    One exception (retro#833): ``fail_closed_without_spans=True`` — the forecaster passes it
    for pushed sources with no article page (t.me) — turns "zero verified spans" from a skip
    into an evaluation on the deterministic route alone: a subject surface form in the text
    still clears the gate, otherwise it fires. A post that names nobody ("reports say the
    above-mentioned was eliminated") cannot be about the question's subject, and the
    extractor fills the referent in from the question when asked anyway.
+
+Where a fire drops the article (retro#1250): ``gate_enforced_here``. The gate decides by
+NAME, so it also drops articles that bear on the question and name other people, and it was
+built for Haiku 4.5. Re-measured 2026-12-17 on Gemini 3.8 Flash, the articles it dropped were
+misread no more often than the ones it let through; the rewriting above survived only in
+short pushed posts on questions about a person ("the government" without saying whose).
+Enforcement is therefore limited to those, and a fire anywhere else is logged only.
 """
 from __future__ import annotations
 
@@ -230,6 +237,17 @@ def evaluate_subject_gate(
                     matched_actor=actor.name_en, matched_form=gloss, **base,
                 )
     return SubjectGateResult(evaluated=True, fired=True, matched_via="none", **base)
+
+
+def gate_enforced_here(subject_card: SubjectCard, *, pushed: bool, everywhere: bool = False) -> bool:
+    """May a fire drop this article, given ``subject_gate_enforce`` is on (retro#1250)?
+
+    True for a pushed source (``has_no_article_page``: t.me) when the question is about a
+    person or a party; ``everywhere`` (``subject_gate_enforce_all``) restores the older rule,
+    under which every fire drops. Evidence for the split is in docs/ORACLE_VARIABLES.md."""
+    if everywhere:
+        return True
+    return pushed and any(a.type in ("person", "party") for a in subject_card.actors)
 
 
 def _gloss_matches(gloss: str, actor: SubjectActor) -> bool:

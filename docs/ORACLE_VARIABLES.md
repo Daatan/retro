@@ -496,7 +496,8 @@ is that check, and it is deterministic where it matters.
 matched_via= matched_actor= skip= subjects= verified_spans= dropped_spans=
 bears_on_question= n_preds= url= prediction_id=`), nothing dropped.
 `subject_gate_enforce=true` turns a fired gate into a dropped article — outcome
-`subject_absent` in `ArticleDebug`/timings, the article never reaches the pool — and shipped
+`subject_absent` in `ArticleDebug`/timings, the article never reaches the pool (since retro#1250
+only in the scope described below) — and shipped
 off, to be flipped only once ≥1 day of shadow showed the fires were W1/W3/W4-shaped with no
 control fires (issue acceptance criteria). `prediction_id` + `url` on the log line are what
 the retroactive pool cleanup Mark accepted will key on. **Live path only**, like
@@ -509,6 +510,38 @@ to derive a subject card from, so the batch extractor emits the card and nothing
 > still holds; only "shipped off" is no longer the live state. Read the live state rather
 > than inferring it from any default in this document — see
 > *2026-09-25 — the rollout state of every stage is one log line* below.
+
+**Where enforce still drops (retro#1250, 2026-12-17).** With `subject_gate_enforce=true` a fire
+drops the article only when both hold: the source is pushed (`has_no_article_page`: t.me) and the
+subject card lists a **person or a party**. Anywhere else the fire is logged and the article goes
+on. `enforce=` on the `event=subject_gate` line is therefore per article: `fired=True
+enforce=False` is an article the gate would have dropped and did not.
+`subject_gate_enforce_all=true` restores the older rule, every fire drops; it does nothing while
+`subject_gate_enforce` is off.
+
+Why: the gate decides by name, so it drops an article that bears on the question and names other
+people. A question about Israel loses an article that names its ministers. It was also built for
+Haiku 4.5, which rewrote the article's subject into the question's. Measured on the live extractor
+(Gemini 3.8 Flash, thinking `low`, prompt v18) over the articles it dropped from 2026-12-13 to
+12-17; 200 votes of size 0.2 or more, read by an agent and not confirmed by a person:
+
+| votes read as wrong | dropped | passed |
+|---|---|---|
+| all | 14 of 124 (11%) | 8 of 76 (11%) |
+| web, person or party | 0 of 31 | 2 of 32 |
+| web, country or institution | 5 of 41 | 5 of 39 |
+| Telegram, country or institution | 4 of 34 | 1 of 5 |
+| Telegram, person or party | **5 of 16** | none exist |
+| Telegram, other (the Haredi draft law) | 0 of 2 | none exist |
+
+On September's cases of the rewriting, 0 of 20 runs extracted a claim. What survives is a short
+post on a question about a person that says "the government" without saying whose: one of
+2026-12-01 about Eisenkot's coalition talks was credited to Netanyahu in 6 of 6 runs. The gate
+stays there. Of the 768 articles with claims it dropped in those days, 628 fall outside the new
+scope. Method and limits: the comment of 2026-12-17 on retro#1250.
+
+Not measured: cards about a company (none among those articles), and any other extractor. If the
+extraction goes back to a Haiku, set `SUBJECT_GATE_ENFORCE_ALL=true` in the same step.
 
 **Fixture (both test files, real Walla/Kikar HaShabbat text from the A/B):** W1/W3/W4 fire,
 every control passes, a party-only mention passes a person+party card, the gloss-only case is

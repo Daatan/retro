@@ -163,6 +163,7 @@
 "subject_gate_cache_path",
 "subject_gate_enabled",
 "subject_gate_enforce",
+"subject_gate_enforce_all",
 "subject_gate_languages",
 "subject_gate_model",
 "subject_gate_pushed_fail_closed",

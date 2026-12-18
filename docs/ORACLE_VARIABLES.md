@@ -2634,6 +2634,12 @@ claims left. The settlement rule is unchanged; this changes the mean.
   - Eisenkot government under a year 57.3 → 58.0 (it also drops correct background dated before
     creation)
   - US–Iran 37.0 → 36.9
+- **Scope on prod** (read-only count and replay, 2026-12-18): 60 of the 169 ACTIVE forecasts hold
+  such a claim in a live row (444 claims in 350 rows, every extractor era). The raw mean moves
+  less than 0.5 pp on 52 of them, 1 pp or more on two (Khamenei −2.9, US recognition of
+  Somaliland +1.6), and at most 2.9 pp. Most dropped claims are background or the same
+  misread: Burnham "assumes office as PM" at −1 on "Burnham will remain PM until 2028", and
+  "military operations since February" at +1 on "the US will formally declare war".
 - **Undo:** `POOL_DROP_PRE_CREATION_CLAIMS_ENABLED=false` and restart. Forecasts already published
   need the republish sweep (this file's rule for aggregation changes).
 

@@ -42,7 +42,7 @@ Round-trip test, run in CI: `infra/tests/test_state_snapshot.sh`. A fake `aws` a
 ## Wiring
 
 - **Backup** ([`infra/snapshot_atlas.sh`](../infra/snapshot_atlas.sh)) — called at the tail of `run_pipeline()` in [`infra/ec2_run.sh`](../infra/ec2_run.sh) on every cycle. Runs unconditionally after extraction; exits 0 non-fatally on any failure so a broken store never stalls the pipeline.
-- **Restore** ([`infra/restore_atlas.sh`](../infra/restore_atlas.sh)) — called between data-dir creation (step 6) and service start (step 7) in [`infra/ec2_bootstrap.sh`](../infra/ec2_bootstrap.sh). Only restores if `data/atlas/` is empty (never clobbers a populated box). Exits 0 non-fatally if no snapshot exists (an empty store starts empty). That is the EC2 path; on the GCE VM the `restore` phase of [`infra/gce_cutover.sh`](../infra/gce_cutover.sh) runs it, with `restore_state.sh` (Daatan/platform#72).
+- **Restore** ([`infra/restore_atlas.sh`](../infra/restore_atlas.sh)) — called between data-dir creation (step 6) and service start (step 7) in [`infra/ec2_bootstrap.sh`](../infra/ec2_bootstrap.sh). Only restores if `data/atlas/` is empty (never clobbers a populated box). Exits 0 non-fatally if no snapshot exists (an empty store starts empty). That is the EC2 path. On the GCE VM the `restore` phase of [`infra/gce_cutover.sh`](../infra/gce_cutover.sh) ran it in the 2026-12-05 cutover, with `restore_state.sh` (Daatan/platform#72); that phase reads S3, which gets no new snapshot since retro#1264. **A rebuild runs `restore_atlas.sh` and `restore_state.sh` directly**, as `ubuntu`, before the batch loop starts (Manual restore below).
 
 ## Setup
 

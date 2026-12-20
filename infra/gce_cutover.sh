@@ -52,8 +52,12 @@ TM_DROPIN_DIR="$UNIT_DIR/truthmachine.service.d"
 HEALTH_URL=http://127.0.0.1:8001/health
 UV=/home/ubuntu/.local/bin/uv
 # The EC2 box's snapshot store. Every snapshot step here (check, restore, batch's write probe) still
-# uses S3 through the bridge, while the batch loop writes GCS since retro#1264. Move them to
-# infra/snapshot_store.sh, or retire this script, before the S3 bucket is deleted (platform#76).
+# uses S3 through the bridge, but the batch loop writes GCS since retro#1264, so S3 gets no new
+# snapshot after that merge. Do not use `restore` for a rebuild: with a recent --after it refuses,
+# with an old one it restores stale ledgers and verdict cache that the non-clobbering restore then
+# keeps. A rebuild runs infra/restore_atlas.sh and infra/restore_state.sh directly (they read GCS).
+# Move these steps to infra/snapshot_store.sh, or retire this script, before the S3 bucket is
+# deleted (platform#76): `batch` still probes an S3 write.
 BUCKET="${ATLAS_SNAPSHOT_BUCKET:-truthmachine-atlas-snapshots-272007598366}"
 REGION=eu-central-1
 HOSTS=(oracle.daatan.com bayes.daatan.com)

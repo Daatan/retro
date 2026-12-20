@@ -48,26 +48,7 @@ resource "aws_cloudwatch_metric_alarm" "extractor_invocation_client_errors" {
   dimensions = { ModelId = var.extractor_model_id }
 }
 
-# Dead-pipeline canary: the same 2026-07-12 incident could equally have surfaced as
-# zero invocations (every call failing before it's even attempted) rather than a
-# client-error count — this catches that shape too. A long window + "breaching" on
-# missing data, since a genuinely idle pipeline (no candidate articles for hours) is
-# not expected in normal operation on either the live oracle-api or batch
-# truthmachine.service paths.
-resource "aws_cloudwatch_metric_alarm" "extractor_invocations_zero" {
-  provider            = aws.us_east_1
-  alarm_name          = "retro-extractor-invocations-zero"
-  alarm_description   = "No Bedrock invocations at all for the extractor model in 3h — pipeline may be stalled or silently failing upstream of the LLM call"
-  metric_name         = "Invocations"
-  namespace           = "AWS/Bedrock"
-  statistic           = "Sum"
-  period              = 10800
-  evaluation_periods  = 1
-  threshold           = 1
-  comparison_operator = "LessThanThreshold"
-  treat_missing_data  = "breaching"
-  alarm_actions       = [data.aws_sns_topic.infra_alerts.arn]
-  ok_actions          = [data.aws_sns_topic.infra_alerts.arn]
-
-  dimensions = { ModelId = var.extractor_model_id }
-}
+# `extractor_invocations_zero` (alarm `retro-extractor-invocations-zero`) was destroyed on
+# 2026-12-20 (Daatan/platform#76, Mark's go): no extractor call has gone to Bedrock since
+# 2026-12-03, so it sat in ALARM. The GCP alert `oracul-extractor-vertex-invocations-zero`
+# (Daatan/platform gcp/monitoring.tf) watches the extractor now.

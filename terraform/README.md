@@ -35,9 +35,9 @@
 - `cognito.tf` — the Oracul MCP Cognito user pool, domain, resource server, Google IdP and
   the `claude` / `m2m` app clients (see `docs/ORACLE_MCP.md`). Reads the Google OAuth client
   from SSM `/retro/prod/secrets/COGNITO_GOOGLE_OAUTH`; `plan` fails if that parameter is missing.
-- `monitoring.tf` — the Bedrock extractor CloudWatch alarms
-  (`extractor_invocation_client_errors`, `extractor_invocations_zero`), notifying an existing
-  SNS topic looked up by name. Both key on `var.extractor_model_id` (`variables.tf`), which
+- `monitoring.tf` — the Bedrock extractor CloudWatch alarm `extractor_invocation_client_errors`,
+  notifying an existing SNS topic looked up by name (its sibling `extractor_invocations_zero` was
+  destroyed on 2026-12-20, Daatan/platform#76). It keys on `var.extractor_model_id` (`variables.tf`), which
   names Haiku 5.5 on Bedrock (`us.anthropic.claude-haiku-5-5`) since retro#1010, applied
   2026-10-21 (retro#1008). No extractor call has gone to Bedrock since 2026-12-03, so there is no
   Bedrock model id left to follow: see the note at the top.

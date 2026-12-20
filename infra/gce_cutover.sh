@@ -51,6 +51,9 @@ UNIT_DIR=/etc/systemd/system
 TM_DROPIN_DIR="$UNIT_DIR/truthmachine.service.d"
 HEALTH_URL=http://127.0.0.1:8001/health
 UV=/home/ubuntu/.local/bin/uv
+# The EC2 box's snapshot store. Every snapshot step here (check, restore, batch's write probe) still
+# uses S3 through the bridge, while the batch loop writes GCS since retro#1264. Move them to
+# infra/snapshot_store.sh, or retire this script, before the S3 bucket is deleted (platform#76).
 BUCKET="${ATLAS_SNAPSHOT_BUCKET:-truthmachine-atlas-snapshots-272007598366}"
 REGION=eu-central-1
 HOSTS=(oracle.daatan.com bayes.daatan.com)
@@ -298,8 +301,10 @@ phase_restore() {
   done
   if [[ -e $SERIES_DIR ]]; then act mv "$SERIES_DIR" "$aside/oracle-series"; fi
 
-  act as_ubuntu env WORKDIR="$TM" DATA_DIR="$TM/data" bash "$API_DIR/infra/restore_atlas.sh"
-  act as_ubuntu env WORKDIR="$TM" DATA_DIR="$TM/data" SERIES_DIR="$SERIES_DIR" bash "$API_DIR/infra/restore_state.sh"
+  # The checks above read S3, so the restore must too: the restore scripts default to GCS since
+  # retro#1264 (infra/snapshot_store.sh).
+  act as_ubuntu env WORKDIR="$TM" DATA_DIR="$TM/data" SNAPSHOT_STORE_URL="s3://$BUCKET" bash "$API_DIR/infra/restore_atlas.sh"
+  act as_ubuntu env WORKDIR="$TM" DATA_DIR="$TM/data" SERIES_DIR="$SERIES_DIR" SNAPSHOT_STORE_URL="s3://$BUCKET" bash "$API_DIR/infra/restore_state.sh"
   if [[ $SKIP_EXTRA -eq 0 ]]; then
     act as_ubuntu bash -c "set -o pipefail; aws s3 cp --region $REGION --only-show-errors s3://$BUCKET/$EXTRA_KEY - | tar -xzf - --skip-old-files -C $TM/data"
   else

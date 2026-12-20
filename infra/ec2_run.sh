@@ -441,7 +441,7 @@ print(' '.join(empty))
     fi
   fi
 
-  # Snapshot atlas+vault2 to S3 so a replaced EC2 instance can resume with
+  # Snapshot atlas+vault2 to the snapshot store (GCS since retro#1264) so a replaced EC2 instance can resume with
   # prior state. Non-fatal — failures are logged but don't break the loop.
   # Runs unconditionally after the extraction phase because vault2/ grows on
   # every article processed, not only when a commit happens.

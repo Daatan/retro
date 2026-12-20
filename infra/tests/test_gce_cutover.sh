@@ -45,6 +45,10 @@ if body batch | grep -q -E 'systemctl\s+restart\s+truthmachine' && body batch | 
 else bad "batch does not start the loop or install the cron"; fi
 
 # 1b. Bugs the window's first real `batch` run hit (platform#72, W7).
+# restore checks S3, so both restore scripts must be told to read S3 too (retro#1264)
+if [[ $(grep -c -E 'SNAPSHOT_STORE_URL="s3://\$BUCKET" bash "\$API_DIR/infra/restore_(atlas|state)\.sh"' <<<"$code") -eq 2 ]]; then
+  pass "restore reads both archives from the S3 bucket it checked"
+else bad "a restore script is called without SNAPSHOT_STORE_URL=s3://\$BUCKET"; fi
 if grep -v -E '^\s*#' "$SCRIPT" | grep -q -E -- '--body\s+/dev/null'; then bad "an aws upload uses --body /dev/null (aws-cli v2 rejects it)"
 else pass "no aws upload reads its body from /dev/null"; fi
 if awk '/^main\(\) \{/{on=1} on' "$SCRIPT" | grep -q -E '^\s*cd /( |$)'; then pass "main() leaves the caller's working directory"

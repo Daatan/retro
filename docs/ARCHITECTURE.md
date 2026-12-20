@@ -100,7 +100,7 @@ retro/
 │   ├── snapshot_atlas.sh        # Tar data/atlas + data/vault2 → GCS (per-cycle + latest.tgz)
 │   ├── restore_atlas.sh         # Pull latest.tgz from GCS if data/atlas/ is empty (fresh boot only)
 │   ├── snapshot_store.sh        # The snapshot store: gs:// (default since retro#1264) or s3://
-│   ├── snapshot_state.sh / restore_state.sh  # Back up / restore the small non-rebuildable box state (ledgers, series) to S3 (PR#1015)
+│   ├── snapshot_state.sh / restore_state.sh  # Back up / restore the small non-rebuildable box state (ledgers, series) to the snapshot store (PR#1015)
 │   ├── install_oracle_series_cron.sh + oracle-series.crontab  # bayesoracle node-series cron (retro#577, #896)
 │   ├── deploy_oracle.sh         # Zero-downtime API deploy: fetch → reset → uv sync → reload, then a
 │   │                            # consecutive-200 health gate that escalates to a full restart if the

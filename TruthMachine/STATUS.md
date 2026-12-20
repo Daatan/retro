@@ -177,7 +177,7 @@ _Models corrected 2026-12-15 (Daatan/platform#69 and #112: the batch lane's drop
 - **Don't commit empty atlas** — `infra/ec2_run.sh:52-68` guards commit on `done > 0`.
 - **Boto3 bootstrap verify-and-install** — `infra/ec2_bootstrap.sh:95-100` reinstalls if `import boto3` fails post-`uv sync`.
 - **Unmask silent orchestrator failures** — `pipeline/src/tm/orchestrator.run_event` catches `Exception` (not just `asyncio.TimeoutError`) around `process_article`, so any infra-level failure routes a cell to `failed` instead of being hidden as `no_predictions` or killing the whole cell loop.
-- **Atlas persistence across EC2 restarts** — `data/atlas/` + `data/vault2/` are snapshotted to `s3://truthmachine-atlas-snapshots-<account>/` at the tail of each pipeline cycle (`infra/snapshot_atlas.sh`) and restored on fresh-instance bootstrap (`infra/restore_atlas.sh`). See [`docs/ATLAS_SNAPSHOTS.md`](../docs/ATLAS_SNAPSHOTS.md).
+- **Atlas persistence across EC2 restarts** — `data/atlas/` + `data/vault2/` are snapshotted to `gs://oracul-atlas-snapshots-654644841675/` (S3 until retro#1264) at the tail of each pipeline cycle (`infra/snapshot_atlas.sh`) and restored on fresh-instance bootstrap (`infra/restore_atlas.sh`). See [`docs/ATLAS_SNAPSHOTS.md`](../docs/ATLAS_SNAPSHOTS.md).
 
 ## Future Fixes (Priority Order)
 

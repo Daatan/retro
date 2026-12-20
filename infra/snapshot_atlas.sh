@@ -1,5 +1,6 @@
 #!/bin/bash
-# snapshot_atlas.sh — back up expensive-to-regenerate pipeline state to S3.
+# snapshot_atlas.sh — back up expensive-to-regenerate pipeline state to the snapshot
+# store (infra/snapshot_store.sh: Google Cloud Storage since retro#1264, S3 before).
 #
 # What's in the tarball:
 #   - data/atlas/    (per-cell entry_*.json + cell_signal.json — the LLM output,
@@ -22,14 +23,12 @@
 #   bash infra/snapshot_atlas.sh
 #
 # Env overrides:
-#   ATLAS_SNAPSHOT_BUCKET   (default: truthmachine-atlas-snapshots-272007598366)
-#   AWS_REGION              (default: eu-central-1)
+#   SNAPSHOT_STORE_URL      (default: gs://oracul-atlas-snapshots-654644841675; see snapshot_store.sh)
 #   WORKDIR                 (default: $HOME/truthmachine)
 #   DATA_DIR                (default: $WORKDIR/data)
 set -eu  # not -o pipefail — dash compat; we handle errors explicitly below
 
-BUCKET="${ATLAS_SNAPSHOT_BUCKET:-truthmachine-atlas-snapshots-272007598366}"
-REGION="${AWS_REGION:-eu-central-1}"
+. "$(dirname "${BASH_SOURCE[0]}")/snapshot_store.sh"
 WORKDIR="${WORKDIR:-$HOME/truthmachine}"
 DATA_DIR="${DATA_DIR:-$WORKDIR/data}"
 
@@ -63,16 +62,16 @@ TS=$(date -u +%Y-%m-%dT%H-%M-%SZ)
 
 # Upload per-cycle archive (30d retention via bucket lifecycle) first so even
 # if latest.tgz update fails we have a point-in-time copy.
-if ! aws s3 cp --region "$REGION" --only-show-errors "$TMPFILE" "s3://${BUCKET}/snapshots/${TS}.tgz"; then
+if ! store_put "$TMPFILE" "snapshots/${TS}.tgz"; then
   log "WARNING: snapshots/${TS}.tgz upload failed"
   exit 0
 fi
 
-# latest.tgz is the restore pointer. Bucket versioning retains prior versions
-# for 7 days in case we ever need to rollback a bad snapshot.
-if ! aws s3 cp --region "$REGION" --only-show-errors "$TMPFILE" "s3://${BUCKET}/latest.tgz"; then
+# latest.tgz is the restore pointer. To roll back a bad one, restore an earlier
+# snapshots/<ts>.tgz (docs/ATLAS_SNAPSHOTS.md).
+if ! store_put "$TMPFILE" "latest.tgz"; then
   log "WARNING: latest.tgz upload failed (point-in-time snapshots/${TS}.tgz is still ok)"
   exit 0
 fi
 
-log "ok — ${SIZE}B to s3://${BUCKET}/ (latest.tgz + snapshots/${TS}.tgz)"
+log "ok — ${SIZE}B to ${SNAPSHOT_STORE_URL}/ (latest.tgz + snapshots/${TS}.tgz)"

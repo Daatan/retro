@@ -1,8 +1,9 @@
 #!/bin/bash
-# Round-trip test for snapshot_state.sh / restore_state.sh (platform#42 item B).
+# Round-trip test for snapshot_state.sh / restore_state.sh (platform#42 item B)
+# and, on the GCS store (retro#1264), snapshot_atlas.sh / restore_atlas.sh.
 #
-# A fake `aws` on PATH maps s3://<bucket>/<key> to a local dir, so the real
-# scripts run unmodified. Checks: the skip guard, a WAL-only row surviving the
+# A fake `aws` and a fake `gcloud` on PATH map s3://<bucket>/<key> and
+# gs://<bucket>/<key> to local dirs, so the real scripts run unmodified. Checks: the skip guard, a WAL-only row surviving the
 # sqlite backup copy, no secrets in the tarball, restore onto an empty box, and
 # restore never clobbering a file that already exists.
 set -euo pipefail
@@ -29,6 +30,20 @@ case "\${args[1]}" in
 esac
 EOF
 chmod +x "$T/bin/aws"
+# fake gcloud: only 'storage cp', 'storage ls <pattern>' and 'storage objects describe', on $T/gs
+cat > "$T/bin/gcloud" <<GEOF
+#!/bin/bash
+args=(); for a in "\$@"; do case "\$a" in --no-user-output-enabled) ;; *) args+=("\$a");; esac; done
+p() { echo "$T/gs/\${1#gs://}"; }
+case "\${args[1]}" in
+  cp) src="\${args[2]}"; dst="\${args[3]}"
+      [[ \$src == gs://* ]] && src=\$(p "\$src"); [[ \$dst == gs://* ]] && { dst=\$(p "\$dst"); mkdir -p "\$(dirname "\$dst")"; }
+      cp "\$src" "\$dst";;
+  ls) rc=1; for f in \$(p "\${args[2]}"); do [ -e "\$f" ] && { echo "gs://\${f#$T/gs/}"; rc=0; }; done; exit \$rc;;
+  objects) [ -e "\$(p "\${args[3]}")" ];;
+esac
+GEOF
+chmod +x "$T/bin/gcloud"
 export PATH="$T/bin:$PATH" ATLAS_SNAPSHOT_BUCKET=b
 
 # ── source box ──────────────────────────────────────────────────────────────
@@ -93,5 +108,27 @@ check "missing item re-restored" '[ -s "$DST/data/polymarket_paper/trades.jsonl"
 # ── no snapshot at all → no-op ──────────────────────────────────────────────
 ATLAS_SNAPSHOT_BUCKET=empty DATA_DIR="$T/none" SERIES_DIR="$T/none-s" bash "$INFRA/restore_state.sh" 2>/dev/null
 check "no snapshot is a no-op" '[ ! -e "$T/none" ]'
+
+# ── the GCS store (retro#1264) ──────────────────────────────────────────────
+# shellcheck disable=SC2034  # read inside check's eval
+DEFAULT_URL=$(env -u ATLAS_SNAPSHOT_BUCKET -u SNAPSHOT_STORE_URL bash -c ". '$INFRA/snapshot_store.sh'; echo \$SNAPSHOT_STORE_URL")
+check "default store is GCS" '[ "$DEFAULT_URL" = gs://oracul-atlas-snapshots-654644841675 ]'
+
+SNAPSHOT_STORE_URL=gs://g DATA_DIR="$SRC/data" SERIES_DIR="$SRC/series" bash "$INFRA/snapshot_state.sh" 2>/dev/null
+check "state snapshot on GCS" '[ -n "$(ls "$T/gs/g/snapshots"/state-*.tgz 2>/dev/null)" ]'
+check "S3 untouched when the URL says GCS" '[ "$(ls "$T/s3/b/snapshots" | wc -l)" = 1 ]'
+DST2="$T/dst2"
+SNAPSHOT_STORE_URL=gs://g DATA_DIR="$DST2/data" SERIES_DIR="$DST2/series" bash "$INFRA/restore_state.sh" 2>/dev/null
+check "state restored from GCS" 'cmp -s "$SRC/data/polymarket_paper/trades.jsonl" "$DST2/data/polymarket_paper/trades.jsonl"'
+
+mkdir -p "$SRC/data/atlas/c1" "$SRC/data/vault2/extractions"
+echo '{"e":1}' > "$SRC/data/atlas/c1/entry_1.json"
+echo '{"x":1}' > "$SRC/data/vault2/extractions/x.json"
+SNAPSHOT_STORE_URL=gs://g DATA_DIR="$SRC/data" bash "$INFRA/snapshot_atlas.sh" 2>/dev/null
+check "atlas latest.tgz + per-cycle copy on GCS" '[ -s "$T/gs/g/latest.tgz" ] && [ -n "$(ls "$T/gs/g/snapshots"/2*.tgz 2>/dev/null)" ]'
+SNAPSHOT_STORE_URL=gs://g DATA_DIR="$T/dst-atlas/data" bash "$INFRA/restore_atlas.sh" 2>/dev/null
+check "atlas restored from GCS" '[ -s "$T/dst-atlas/data/atlas/c1/entry_1.json" ] && [ -s "$T/dst-atlas/data/vault2/extractions/x.json" ]'
+SNAPSHOT_STORE_URL=gs://empty DATA_DIR="$T/none-a/data" bash "$INFRA/restore_atlas.sh" 2>/dev/null
+check "no atlas snapshot is a no-op" '[ ! -e "$T/none-a/data/atlas" ]'
 
 exit $FAIL

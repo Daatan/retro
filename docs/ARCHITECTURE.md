@@ -97,9 +97,10 @@ retro/
 │   ├── tests/                   # shell tests run in CI: ec2_run guards (retro#557), the three sidecar timers,
 │   │                            # oracle-series cron, settlement_report, state snapshot
 │   ├── logrotate/truthmachine   # logrotate rule for pipeline_log.txt (installed by hand, see file header)
-│   ├── snapshot_atlas.sh        # Tar data/atlas + data/vault2 → S3 (per-cycle + latest.tgz)
-│   ├── restore_atlas.sh         # Pull latest.tgz from S3 if data/atlas/ is empty (fresh boot only)
-│   ├── snapshot_state.sh / restore_state.sh  # Back up / restore the small non-rebuildable box state (ledgers, series) to S3 (PR#1015)
+│   ├── snapshot_atlas.sh        # Tar data/atlas + data/vault2 → GCS (per-cycle + latest.tgz)
+│   ├── restore_atlas.sh         # Pull latest.tgz from GCS if data/atlas/ is empty (fresh boot only)
+│   ├── snapshot_store.sh        # The snapshot store: gs:// (default since retro#1264) or s3://
+│   ├── snapshot_state.sh / restore_state.sh  # Back up / restore the small non-rebuildable box state (ledgers, series) to the snapshot store (PR#1015)
 │   ├── install_oracle_series_cron.sh + oracle-series.crontab  # bayesoracle node-series cron (retro#577, #896)
 │   ├── deploy_oracle.sh         # Zero-downtime API deploy: fetch → reset → uv sync → reload, then a
 │   │                            # consecutive-200 health gate that escalates to a full restart if the
@@ -344,7 +345,7 @@ render_atlas.py
   ▼
 git push → GitHub Actions → GitHub Pages
   │
-  └─ snapshot_atlas.sh: tar data/atlas + data/vault2 → S3 (latest.tgz + per-cycle snapshot)
+  └─ snapshot_atlas.sh: tar data/atlas + data/vault2 → GCS (latest.tgz + per-cycle snapshot)
 ```
 
 ---
@@ -535,15 +536,14 @@ file is missing or unreadable). daatan's evidence-health cron reads it from ther
 a stale `last_cycle_ok_at` means dead or refusing to sync; a stale
 `oldest_unpushed_at` means running but not publishing (the retro#838 shape).
 
-### Atlas durability (S3 snapshots)
+### Atlas durability (snapshots)
 
 `data/atlas/` and `data/vault2/` (~14 MB of expensive-to-regenerate LLM output)
 are not in git. `infra/snapshot_atlas.sh` tars them to
-`s3://truthmachine-atlas-snapshots-<ACCOUNT_ID>/` at the tail of every pipeline
-cycle. `infra/restore_atlas.sh` runs from `ec2_bootstrap.sh` between data-dir
+`gs://oracul-atlas-snapshots-654644841675/` (S3 until retro#1264) at the tail of
+every pipeline cycle. `infra/restore_atlas.sh` runs from `ec2_bootstrap.sh` between data-dir
 creation and service start, restoring `latest.tgz` if `data/atlas/` is empty.
-30-day per-cycle retention + 7-day versioned `latest.tgz` give point-in-time
-recovery. Full design + IAM in [`docs/ATLAS_SNAPSHOTS.md`](ATLAS_SNAPSHOTS.md).
+30-day per-cycle retention gives point-in-time recovery. Full design in [`docs/ATLAS_SNAPSHOTS.md`](ATLAS_SNAPSHOTS.md).
 
 ### Required Secrets
 

@@ -12,8 +12,7 @@
 # Env overrides: see snapshot_state.sh
 set -eu
 
-BUCKET="${ATLAS_SNAPSHOT_BUCKET:-truthmachine-atlas-snapshots-272007598366}"
-REGION="${AWS_REGION:-eu-central-1}"
+. "$(dirname "${BASH_SOURCE[0]}")/snapshot_store.sh"
 WORKDIR="${WORKDIR:-$HOME/truthmachine}"
 DATA_DIR="${DATA_DIR:-$WORKDIR/data}"
 SERIES_DIR="${SERIES_DIR:-$HOME/oracle-series}"
@@ -21,10 +20,9 @@ SERIES_DIR="${SERIES_DIR:-$HOME/oracle-series}"
 log() { echo "[restore_state $(date -u '+%H:%M:%S')] $*" >&2; }
 
 # ISO timestamps sort lexically, so the last key is the newest.
-KEY=$(aws s3 ls --region "$REGION" "s3://${BUCKET}/snapshots/state-" 2>/dev/null \
-      | awk '{print $4}' | grep '^state-.*\.tgz$' | sort | tail -n1 || true)
+KEY=$(store_list_names "snapshots/state-" | grep '^state-.*\.tgz$' | sort | tail -n1 || true)
 if [ -z "$KEY" ]; then
-  log "no s3://${BUCKET}/snapshots/state-*.tgz found, nothing to restore"
+  log "no ${SNAPSHOT_STORE_URL}/snapshots/state-*.tgz found, nothing to restore"
   exit 0
 fi
 
@@ -33,7 +31,7 @@ TMPFILE=$(mktemp --suffix=.tgz)
 trap 'rm -rf "$STAGE" "$TMPFILE"' EXIT
 
 log "downloading snapshots/${KEY}..."
-if ! aws s3 cp --region "$REGION" --only-show-errors "s3://${BUCKET}/snapshots/${KEY}" "$TMPFILE"; then
+if ! store_get "snapshots/${KEY}" "$TMPFILE"; then
   log "WARNING: download failed, nothing restored"
   exit 0
 fi

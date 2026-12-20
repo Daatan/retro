@@ -71,8 +71,8 @@ jobs:
       - name: Run ec2_run.sh guard regression tests
         run: bash infra/tests/test_ec2_run_guards.sh
 
-      - name: shellcheck snapshot_state.sh / restore_state.sh
-        run: shellcheck -S error infra/snapshot_state.sh infra/restore_state.sh infra/tests/test_state_snapshot.sh
+      - name: shellcheck the snapshot scripts
+        run: shellcheck -S error infra/snapshot_store.sh infra/snapshot_state.sh infra/restore_state.sh infra/snapshot_atlas.sh infra/restore_atlas.sh infra/tests/test_state_snapshot.sh
 
       - name: Run state snapshot round-trip test
         run: bash infra/tests/test_state_snapshot.sh

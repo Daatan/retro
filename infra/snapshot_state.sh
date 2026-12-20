@@ -1,5 +1,6 @@
 #!/bin/bash
-# snapshot_state.sh — back up the small, irreplaceable Oracul-box state to S3.
+# snapshot_state.sh — back up the small, irreplaceable Oracul-box state to the
+# snapshot store (infra/snapshot_store.sh: Google Cloud Storage since retro#1264).
 #
 # snapshot_atlas.sh covers atlas/ + vault2/ (expensive LLM output). This covers
 # what is *not* rebuildable at any price — point-in-time ledgers and series
@@ -27,11 +28,9 @@
 #
 # Total is a few MB. NO secrets go in this bucket — never add .env* here.
 #
-# Layout: s3://<bucket>/snapshots/state-<iso-ts>.tgz only. There is deliberately
-# no latest pointer: the bucket's 30-day lifecycle covers snapshots/, while a
-# separate overwritten key would pile up noncurrent versions (the 7-day
-# noncurrent rule matches only the latest.tgz prefix). restore_state.sh picks
-# the newest snapshots/state-*.tgz.
+# Layout: <store>/snapshots/state-<iso-ts>.tgz only. There is deliberately no
+# latest pointer: the bucket's 30-day lifecycle covers snapshots/, and
+# restore_state.sh picks the newest snapshots/state-*.tgz.
 #
 # diskcache dirs are SQLite in WAL mode; a plain tar of a live cache.db can
 # miss the WAL tail, so each *.db is copied with the sqlite3 backup API and
@@ -42,8 +41,7 @@
 # Env overrides: see snapshot_atlas.sh; SERIES_DIR (default $HOME/oracle-series)
 set -eu
 
-BUCKET="${ATLAS_SNAPSHOT_BUCKET:-truthmachine-atlas-snapshots-272007598366}"
-REGION="${AWS_REGION:-eu-central-1}"
+. "$(dirname "${BASH_SOURCE[0]}")/snapshot_store.sh"
 WORKDIR="${WORKDIR:-$HOME/truthmachine}"
 DATA_DIR="${DATA_DIR:-$WORKDIR/data}"
 SERIES_DIR="${SERIES_DIR:-$HOME/oracle-series}"
@@ -102,9 +100,9 @@ fi
 SIZE=$(stat -c%s "$TMPFILE" 2>/dev/null || echo "?")
 TS=$(date -u +%Y-%m-%dT%H-%M-%SZ)
 
-if ! aws s3 cp --region "$REGION" --only-show-errors "$TMPFILE" "s3://${BUCKET}/snapshots/state-${TS}.tgz"; then
+if ! store_put "$TMPFILE" "snapshots/state-${TS}.tgz"; then
   log "WARNING: snapshots/state-${TS}.tgz upload failed"
   exit 0
 fi
 
-log "ok — ${SIZE}B to s3://${BUCKET}/snapshots/state-${TS}.tgz"
+log "ok — ${SIZE}B to ${SNAPSHOT_STORE_URL}/snapshots/state-${TS}.tgz"

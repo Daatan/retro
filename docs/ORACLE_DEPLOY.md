@@ -351,13 +351,13 @@ prints what it would do and changes nothing.
 
 | Phase | What it does |
 |---|---|
-| `check` | Read-only. Reports what the window still needs: certs, push access for the batch tree, the bridge identity, and how fresh the S3 snapshots are. |
+| `check` | Read-only. Reports what the window still needs: certs, push access for the batch tree, and how fresh the snapshots in the snapshot store are (`latest.tgz`, the newest `state-*.tgz`, `cutover/extra.tgz`). |
 | `certs` | Gets Let's Encrypt certs for `oracle.` and `bayes.` by DNS-01 through Route 53, so they exist before the names point at the VM. The bridge role may write only those two `_acme-challenge` TXT records. Done 2026-12-05; they expire 2027-03-05. |
 | `certs --webroot` | Run after the DNS flip. Switches renewal to HTTP-01 through nginx's `/var/www/certbot`, which needs no DNS provider and no cloud credential, so the certs no longer depend on Route 53 or the bridge. Refuses while a name does not resolve to the VM. Done 2026-12-06 (W9); `certbot renew --dry-run` passes for both certs. Both forms of `certs` also install the deploy hook that reloads nginx after a renewal (see below). |
 | `web` | Installs the committed nginx vhosts from the API checkout and starts nginx. Safe before the window, because nothing points at the VM yet. |
-| `restore --after <UTC>` | Resets the batch tree's tracked files to `origin/main`. Moves the VM's rehearsal state to `/home/ubuntu/cutover-aside-<ts>/` (nothing is deleted). Restores atlas/vault2, the state archive and `cutover/extra.tgz`, then checks the result. Refuses on a live box, while the API runs, and unless all three objects are newer than `<UTC>`. It reads S3, which gets no new snapshot since retro#1264 (the loop writes GCS): **for a rebuild run `infra/restore_atlas.sh` and `infra/restore_state.sh` directly instead** (`docs/ATLAS_SNAPSHOTS.md`). |
+| `restore --after <UTC>` | Resets the batch tree's tracked files to `origin/main`. Moves the VM's rehearsal state to `/home/ubuntu/cutover-aside-<ts>/` (nothing is deleted). Restores atlas/vault2, the state archive and `cutover/extra.tgz` from the snapshot store, then checks the result. Refuses on a live box, while the API runs, and unless all three objects are newer than `<UTC>`, the end of the old box's final snapshot. In a rebuild, `<UTC>` is a time just before the snapshot times `check` prints, and `--skip-extra` is needed (below). |
 | `activate --yes-cut-over` | Creates `/etc/oracul/active` and starts `oracle-api`. Checks `/health`, the process environment and the functional probe. |
-| `batch` | Refuses without the marker, without push access and without the bridge's snapshot writes (`bridge_cutover.oracul`). Resets the batch tree, syncs its venv, and installs `truthmachine.service` with the committed drop-ins plus `infra/gce/truthmachine.service.d/zz-gce-adc.conf`. Then starts it, the sidecar timers and the oracle-series cron. |
+| `batch` | Refuses without the marker, without push access, and unless the VM can write the snapshot store: it writes and deletes `snapshots/.gce-write-probe` as `ubuntu`, because the loop's snapshot scripts only log a failed upload. Resets the batch tree, syncs its venv, and installs `truthmachine.service` with the committed drop-ins plus `infra/gce/truthmachine.service.d/zz-gce-adc.conf`. Then starts it, the sidecar timers and the oracle-series cron. This is how a rebuilt VM gets the batch loop. |
 
 **Cert renewal on the VM.** `certbot.timer` renews by HTTP-01 through `/var/www/certbot`.
 - **Why a hook:** the certs came from `certbot certonly`, which has no installer, so certbot itself
@@ -377,9 +377,20 @@ prints what it would do and changes nothing.
 - **Which cert is being served:**
   `openssl s_client -connect oracle.daatan.com:443 -servername oracle.daatan.com </dev/null | openssl x509 -noout -enddate`.
 
-`cutover/extra.tgz` is a one-off upload from the EC2 box in the window. It holds `data/raw_ingest`,
-the downloaded articles. That folder is too big for the per-cycle state snapshot, and without it
-the loop fetches every cell's articles again. It also holds `data/v2_playground_jobs`.
+**The snapshot store.** `check`, `restore` and `batch`'s write probe use the store the batch loop
+writes: `infra/snapshot_store.sh`, GCS `oracul-atlas-snapshots-654644841675` since retro#1264
+(`docs/ATLAS_SNAPSHOTS.md`). The script resolves the store once per run and hands it to every store
+call and to both restore scripts, so `restore` restores from the store it checked. Every store call
+runs as `ubuntu`, the identity the loop writes with. To read another store, pass it through sudo:
+`sudo env SNAPSHOT_STORE_URL=s3://<bucket> bash /home/ubuntu/oracle-api/infra/gce_cutover.sh check`.
+Until 2026-12-21 these three steps read and wrote S3 through the AWS bridge.
+
+`cutover/extra.tgz` was a one-off upload from the EC2 box in the 2026-12-05 window, to S3. It holds
+`data/raw_ingest`, the downloaded articles. That folder is too big for the per-cycle state snapshot,
+and without it the loop fetches every cell's articles again. It also holds
+`data/v2_playground_jobs`. The GCS store has no `cutover/extra.tgz`, and nothing writes one: a
+planned move to a new VM uploads it from the old one first, and a rebuild after a lost VM runs
+`restore --skip-extra`.
 
 The interlocks are pinned by `infra/tests/test_gce_cutover.sh`:
 

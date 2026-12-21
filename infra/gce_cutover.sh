@@ -5,7 +5,8 @@
 # happens on the EC2 box in between. Every phase is idempotent, and --dry-run logs what it would do
 # and changes nothing.
 #
-#   check                     read-only: what the window still needs (certs, push access, snapshots)
+#   check                     read-only: what the window still needs (certs, push access, how fresh
+#                             the snapshots in the snapshot store are)
 #   certs                     Let's Encrypt certs for oracle. and bayes. by DNS-01 through Route 53, so
 #                             they exist before the names point here. The bridge role may only
 #                             UPSERT/DELETE the two _acme-challenge TXT records. Both forms of the
@@ -17,20 +18,23 @@
 #   web                       the committed nginx vhosts from the API checkout (needs the certs), nginx
 #                             enabled and (re)loaded. Safe before the window: nothing points here yet.
 #   restore --after <UTC>     moves the VM's rehearsal state aside, then restores atlas/vault2, the
-#                             state archive and the one-off cutover/extra.tgz from S3. Refuses unless
-#                             all three are newer than <UTC> (e.g. 2026-12-06T09:30:00Z, the end of the
-#                             EC2 box's final snapshot). cutover/extra.tgz holds what the per-cycle
-#                             snapshots leave out because of its size: data/raw_ingest (the downloaded
-#                             articles; without them the loop fetches every cell again) and
-#                             data/v2_playground_jobs. The EC2 box uploads it once, in the window
-#                             (runbook W3). --skip-extra restores without it, with a warning.
+#                             state archive and the one-off cutover/extra.tgz from the snapshot store.
+#                             Refuses unless all three are newer than <UTC>, the end of the old box's
+#                             final snapshot (2026-12-06T09:30:00Z for the EC2 box in the 2026-12-05
+#                             window; in a rebuild, a time just before the newest snapshot times that
+#                             `check` prints). cutover/extra.tgz holds what the per-cycle snapshots
+#                             leave out because of its size: data/raw_ingest (the downloaded articles;
+#                             without them the loop fetches every cell again) and
+#                             data/v2_playground_jobs. Only a planned move uploads it, from the old box
+#                             (runbook W3 did, from the EC2 box). A rebuild has none: --skip-extra
+#                             restores without it, with a warning.
 #   activate --yes-cut-over   creates /etc/oracul/active, enables and starts oracle-api, checks /health,
 #                             the process environment and the functional probe
-#   batch                     needs the marker: checks push access and the bridge's snapshot writes,
-#                             then puts the batch tree at origin/main, syncs its venv, installs
-#                             truthmachine.service with its committed drop-ins and the GCE-only ADC
-#                             drop-in, enables and starts it, installs the sidecar timers and the
-#                             oracle-series cron
+#   batch                     needs the marker: checks push access and that this VM can write the
+#                             snapshot store, then puts the batch tree at origin/main, syncs its venv,
+#                             installs truthmachine.service with its committed drop-ins and the
+#                             GCE-only ADC drop-in, enables and starts it, installs the sidecar timers
+#                             and the oracle-series cron. This is how a rebuilt VM gets the batch loop.
 #
 # Only `activate` creates the marker, and only `batch` installs or starts the batch loop, a timer or
 # the cron. `batch` refuses without the marker, so truthmachine.service never exists on a standby. Nothing here touches a secret: the push credential for the
@@ -51,15 +55,13 @@ UNIT_DIR=/etc/systemd/system
 TM_DROPIN_DIR="$UNIT_DIR/truthmachine.service.d"
 HEALTH_URL=http://127.0.0.1:8001/health
 UV=/home/ubuntu/.local/bin/uv
-# The EC2 box's snapshot store. Every snapshot step here (check, restore, batch's write probe) still
-# uses S3 through the bridge, but the batch loop writes GCS since retro#1264, so S3 gets no new
-# snapshot after that merge. Do not use `restore` for a rebuild: with a recent --after it refuses,
-# with an old one it restores stale ledgers and verdict cache that the non-clobbering restore then
-# keeps. A rebuild runs infra/restore_atlas.sh and infra/restore_state.sh directly (they read GCS).
-# Move these steps to infra/snapshot_store.sh, or retire this script, before the S3 bucket is
-# deleted (platform#76): `batch` still probes an S3 write.
-BUCKET="${ATLAS_SNAPSHOT_BUCKET:-truthmachine-atlas-snapshots-272007598366}"
-REGION=eu-central-1
+# The snapshot store is the one the batch loop writes: infra/snapshot_store.sh, GCS since retro#1264.
+# That file names the cloud CLI; this script only calls its functions. SNAPSHOT_STORE_URL (or the old
+# ATLAS_SNAPSHOT_BUCKET) picks another store, e.g. `sudo env SNAPSHOT_STORE_URL=s3://<bucket> bash
+# .../gce_cutover.sh check`. use_store resolves it once per run, so check, restore's freshness checks,
+# both restore scripts and batch's write probe all see the same store.
+STORE_LIB="$API_DIR/infra/snapshot_store.sh"
+PROBE_KEY=snapshots/.gce-write-probe
 HOSTS=(oracle.daatan.com bayes.daatan.com)
 WEBROOT=/var/www/certbot
 RENEW_HOOK=/etc/letsencrypt/renewal-hooks/deploy/reload-nginx.sh
@@ -103,18 +105,57 @@ aside_untracked() {  # <tree> <aside>
   log "moved $n untracked data/ entries to $aside/data"
 }
 
-newest_state_key() {
-  { as_ubuntu aws s3 ls --region "$REGION" "s3://$BUCKET/snapshots/state-" 2>/dev/null || true; } \
-    | awk '{print $4}' | { grep -E '^state-.*\.tgz$' || true; } | sort | tail -n1
+# Sets SNAPSHOT_STORE_URL for the run (snapshot_store.sh exits 2 on a malformed one).
+use_store() {
+  [[ -r $STORE_LIB ]] || die "no $STORE_LIB: the API checkout predates retro#1264"
+  # shellcheck source=snapshot_store.sh
+  . "$STORE_LIB"
+  log "snapshot store: $SNAPSHOT_STORE_URL"
 }
 
-key_epoch() {  # <key>: LastModified of s3://$BUCKET/<key> in epoch seconds; fails if unreadable
-  local lm
-  lm=$(as_ubuntu aws s3api head-object --region "$REGION" --bucket "$BUCKET" --key "$1" \
-         --query LastModified --output text 2>/dev/null) || return 1
-  date -u -d "$lm" +%s
+# Runs one snapshot_store.sh function as ubuntu, the identity the loop writes with, against the store
+# use_store resolved. Usage: store <function> <args...>
+store() {
+  # shellcheck disable=SC2016  # expanded by the inner bash, from its positional arguments
+  as_ubuntu env SNAPSHOT_STORE_URL="$SNAPSHOT_STORE_URL" bash -c '. "$1" || exit 2; shift; "$@"' _ "$STORE_LIB" "$@"
+}
+
+newest_state_key() {
+  { store store_list_names snapshots/state- || true; } | { grep -E '^state-.*\.tgz$' || true; } | sort | tail -n1
+}
+
+key_epoch() {  # <key>: when the store's <key> was last written, in epoch seconds; fails if unreadable
+  local ep
+  ep=$(store store_mtime "$1") || return 1
+  [[ $ep =~ ^[0-9]+$ ]] || return 1
+  echo "$ep"
 }
 latest_tgz_epoch() { key_epoch latest.tgz; }
+
+# <key> <dir>: unpacks the store's <key> into <dir> as ubuntu, keeping every file already there.
+# Streamed, so the archive never lands on disk; pipefail makes a failed download fail the call.
+restore_extra() {
+  ( set -o pipefail; store store_get "$1" - | as_ubuntu tar -xzf - --skip-old-files -C "$2" )
+}
+
+# The loop's snapshot scripts exit 0 when an upload fails, so a VM that cannot write the store would
+# run without a backup and say so only in pipeline_log.txt. Writes and deletes one empty object, as
+# ubuntu. The probe is a regular file ubuntu can read: root's mktemp is 0600, and aws-cli v2 refuses
+# /dev/null as a body (the window's first real run died on that, platform#72).
+store_write_ok() {
+  local probe err rc=0
+  probe=$(mktemp) || { log "mktemp failed"; return 1; }
+  chmod 644 "$probe"
+  err=$(store store_put "$probe" "$PROBE_KEY" 2>&1 >/dev/null) || rc=$?
+  rm -f "$probe"
+  if [[ $rc -ne 0 ]]; then
+    log "cannot write $SNAPSHOT_STORE_URL/$PROBE_KEY: ${err//$'\n'/ }"
+    return 1
+  fi
+  store store_rm "$PROBE_KEY" >/dev/null 2>&1 \
+    || log "WARN: could not delete $SNAPSHOT_STORE_URL/$PROBE_KEY (the snapshots/ lifecycle expires it)"
+  return 0
+}
 
 # A dry-run push of origin/main onto itself: always a fast-forward (the batch tree is usually
 # behind main, and a dry-run push of a stale HEAD is refused before it authenticates), yet it
@@ -178,13 +219,12 @@ phase_check() {
   [[ -s $TM/.env ]] || missing+=("$TM/.env (gce_bootstrap.sh)")
   if push_ok; then log "batch tree can push to origin/main"
   else missing+=("push access for $TM (the batch tree's credential, set up by hand)"); fi
-  log "AWS identity: $(as_ubuntu aws sts get-caller-identity --query Arn --output text 2>&1 | sed -E 's/[0-9]{12}/<acct>/')"
   key=$(newest_state_key)
   log "newest state snapshot: ${key:-none}"
   if ep=$(latest_tgz_epoch); then log "latest.tgz: $(date -u -d "@$ep" '+%Y-%m-%dT%H:%M:%SZ')"
-  else missing+=("readable s3://$BUCKET/latest.tgz"); fi
+  else missing+=("readable $SNAPSHOT_STORE_URL/latest.tgz"); fi
   if ep=$(key_epoch "$EXTRA_KEY"); then log "$EXTRA_KEY: $(date -u -d "@$ep" '+%Y-%m-%dT%H:%M:%SZ')"
-  else log "$EXTRA_KEY: not uploaded yet (the EC2 box uploads it in the window, runbook W3)"; fi
+  else log "$EXTRA_KEY: not in the store (only a planned move uploads it; a rebuild restores with --skip-extra)"; fi
   log "disk: $(df -h / | awk 'NR==2 {print $4 " free of " $2}')"
   if [[ ${#missing[@]} -eq 0 ]]; then log "READY for the window"; return 0; fi
   for h in "${missing[@]}"; do log "MISSING: $h"; done
@@ -281,19 +321,19 @@ phase_restore() {
   systemctl is-active --quiet truthmachine && die "truthmachine is running here"
   local f
   key=$(newest_state_key)
-  [[ -n "$key" ]] || die "no snapshots/state-*.tgz in s3://$BUCKET (or the bridge cannot list it)"
+  [[ -n "$key" ]] || die "no snapshots/state-*.tgz in $SNAPSHOT_STORE_URL (or this VM cannot list it)"
   kep=$(state_key_epoch "$key") || true
   [[ -n "$kep" ]] || die "cannot read a time from $key"
-  lep=$(latest_tgz_epoch) || die "cannot read s3://$BUCKET/latest.tgz"
-  [[ $kep -ge $AFTER_EPOCH ]] || die "newest state snapshot $key is older than --after $AFTER; take the EC2 box's final snapshot first"
+  lep=$(latest_tgz_epoch) || die "cannot read $SNAPSHOT_STORE_URL/latest.tgz"
+  [[ $kep -ge $AFTER_EPOCH ]] || die "newest state snapshot $key is older than --after $AFTER; take the old box's final snapshot first"
   [[ $lep -ge $AFTER_EPOCH ]] || die "latest.tgz ($(date -u -d "@$lep" '+%FT%TZ')) is older than --after $AFTER"
   if [[ $SKIP_EXTRA -eq 0 ]]; then
-    xep=$(key_epoch "$EXTRA_KEY") || die "no s3://$BUCKET/$EXTRA_KEY; upload it from the EC2 box (runbook W3) or pass --skip-extra"
+    xep=$(key_epoch "$EXTRA_KEY") || die "no $SNAPSHOT_STORE_URL/$EXTRA_KEY; upload it from the old box (runbook W3) or pass --skip-extra (a rebuild has none)"
     [[ $xep -ge $AFTER_EPOCH ]] || die "$EXTRA_KEY ($(date -u -d "@$xep" '+%FT%TZ')) is older than --after $AFTER"
   fi
   log "restoring from $key and latest.tgz ($(date -u -d "@$lep" '+%FT%TZ')), both after $AFTER"
 
-  # Tracked data/ first: the tree is days old (the loop has never run here), and the EC2 box has
+  # Tracked data/ first: the tree is days old (the loop has never run here), and the old box has
   # stopped pushing by now.
   sync_tree
   [[ $DRY -eq 1 ]] || log "batch tree at $(as_ubuntu git -C "$TM" rev-parse --short HEAD) = origin/main"
@@ -305,12 +345,12 @@ phase_restore() {
   done
   if [[ -e $SERIES_DIR ]]; then act mv "$SERIES_DIR" "$aside/oracle-series"; fi
 
-  # The checks above read S3, so the restore must too: the restore scripts default to GCS since
-  # retro#1264 (infra/snapshot_store.sh).
-  act as_ubuntu env WORKDIR="$TM" DATA_DIR="$TM/data" SNAPSHOT_STORE_URL="s3://$BUCKET" bash "$API_DIR/infra/restore_atlas.sh"
-  act as_ubuntu env WORKDIR="$TM" DATA_DIR="$TM/data" SERIES_DIR="$SERIES_DIR" SNAPSHOT_STORE_URL="s3://$BUCKET" bash "$API_DIR/infra/restore_state.sh"
+  # The restore scripts read the store the checks above read: sudo drops the caller's environment,
+  # so it is passed explicitly.
+  act as_ubuntu env WORKDIR="$TM" DATA_DIR="$TM/data" SNAPSHOT_STORE_URL="$SNAPSHOT_STORE_URL" bash "$API_DIR/infra/restore_atlas.sh"
+  act as_ubuntu env WORKDIR="$TM" DATA_DIR="$TM/data" SERIES_DIR="$SERIES_DIR" SNAPSHOT_STORE_URL="$SNAPSHOT_STORE_URL" bash "$API_DIR/infra/restore_state.sh"
   if [[ $SKIP_EXTRA -eq 0 ]]; then
-    act as_ubuntu bash -c "set -o pipefail; aws s3 cp --region $REGION --only-show-errors s3://$BUCKET/$EXTRA_KEY - | tar -xzf - --skip-old-files -C $TM/data"
+    act restore_extra "$EXTRA_KEY" "$TM/data"
   else
     log "WARN: --skip-extra: no ${EXTRA_DIRS[*]}; the loop will fetch every cell's articles again"
   fi
@@ -361,19 +401,8 @@ phase_batch() {
   push_ok || die "the batch tree cannot push to origin/main; set up its credential first (runbook P4)"
   log "batch tree can push"
   if [[ $DRY -eq 0 ]]; then
-    local err probe
-    # aws-cli v2 refuses /dev/null as a blob ("must be a path to a file"), so the probe uploads an
-    # empty regular file that ubuntu can read. The window's first real run died here (platform#72).
-    probe=$(mktemp) || die "mktemp failed"
-    chmod 644 "$probe"
-    if ! err=$(as_ubuntu aws s3api put-object --region "$REGION" --bucket "$BUCKET" --key snapshots/.gce-write-probe \
-                 --body "$probe" 2>&1 >/dev/null); then
-      rm -f "$probe"
-      die "the bridge cannot write s3://$BUCKET (${err//$'\n'/ }); AccessDenied means bridge_cutover.oracul = true is not applied yet (runbook W4)"
-    fi
-    rm -f "$probe"
-    as_ubuntu aws s3 rm --region "$REGION" --only-show-errors "s3://$BUCKET/snapshots/.gce-write-probe" || true
-    log "bridge can write the snapshot bucket"
+    store_write_ok || die "this VM cannot write the snapshot store, so the loop's snapshots would fail quietly (on GCS: vm-oracul needs roles/storage.objectUser on the bucket, Daatan/platform gcp/storage.tf)"
+    log "this VM can write $SNAPSHOT_STORE_URL"
   fi
   install_batch_unit
   act systemctl enable --quiet truthmachine
@@ -417,7 +446,7 @@ main() {
     certs) ;;
     restore)
       [[ "$AFTER" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] \
-        || { echo "restore needs --after <YYYY-MM-DDTHH:MM:SSZ>, the end of the EC2 box's final snapshot" >&2; exit 2; }
+        || { echo "restore needs --after <YYYY-MM-DDTHH:MM:SSZ>, the end of the old box's final snapshot" >&2; exit 2; }
       AFTER_EPOCH=$(date -u -d "$AFTER" +%s) || { echo "--after: not a time: $AFTER" >&2; exit 2; } ;;
     activate)
       [[ $yes -eq 1 ]] || { echo "activate makes this box the live Oracul; pass --yes-cut-over" >&2; exit 2; } ;;
@@ -432,6 +461,7 @@ main() {
     || die "not the GCE VM '$EXPECT_VM' (metadata: '${vm:-no answer}'); this script must never run on the EC2 box"
   [[ $DRY -eq 1 ]] && log "DRY RUN: nothing will change"
   log "phase $phase"
+  case "$phase" in check|restore|batch) use_store ;; esac
   "phase_$phase"
 }
 

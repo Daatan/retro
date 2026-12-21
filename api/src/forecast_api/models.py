@@ -979,7 +979,7 @@ class PoolAggregateResponse(BaseModel):
 class ResolutionSourceInput(BaseModel):
     """One source's stance on a forecast that has since resolved — the same
     fields daatan's EvidencePoolArticle already persists per article."""
-    source: str = Field(description="Outlet/source id, matches leaderboard.json's source_id")
+    source: str = Field(description="The row's stored source name: the forecast's own `source_name` for that article (the search result's source, else the URL-derived id). The resolution board is keyed by it, and so is the credibility lookup with the flag on (retro#1263)")
     stance: float = Field(ge=-1.0, le=1.0, description="This source's stance at the time it was extracted")
     evidence_class: Optional[Literal["reported_fact", "cited_probability", "cited_share", "reporting", "opinion"]] = Field(default=None, description="opinion-class articles are excluded from scoring downstream — recorded here regardless so the exclusion rule can be changed without re-ingesting")
     credibility_weight: Optional[float] = Field(default=None, ge=0.0)

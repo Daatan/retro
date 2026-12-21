@@ -65,9 +65,13 @@ class ApiSettings(BaseSettings):
     # bug fix. Flipping it is a manual step after enough real resolutions
     # accumulate AND a human reviews the backtest
     # (pipeline/scripts/backtest_shadow_credibility.py): set
-    # RESOLUTION_SHADOW_CREDIBILITY_ENABLED=true in the env and restart
-    # oracle-api.service. Revert is the same in reverse — no deploy either way,
-    # same revert story as SETTLEMENT_REVALIDATE below.
+    # RESOLUTION_SHADOW_CREDIBILITY_ENABLED=true in an oracle-api drop-in and
+    # restart oracle-api.service, no deploy. Turning it off again stops new
+    # weights only: each row's weight is stamped when it is read, daatan stores
+    # it, and /pool/aggregate reuses the stored value, so rows read while the
+    # flag was on keep theirs until they are read again (retro#1263).
+    # With the flag on the board is asked by the row's source NAME, not its URL
+    # id (leaderboard.credibility_key, retro#1263).
     resolution_shadow_credibility_enabled: bool = False
     # Global gate: scoreable resolutions (resolution_scorer.count_resolutions)
     # required before ANY source's shadow score is trusted; below it every

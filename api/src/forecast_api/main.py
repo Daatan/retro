@@ -33,6 +33,7 @@ from .leaderboard import (
     leaderboard_snapshot_date,
     refresh_cache,
     refresh_shadow_cache,
+    shadow_refresh_loop,
 )
 from .resolution_feedback import forget_resolution, ingest_resolution, record_tags, remove_tags
 from .resolution_scorer import (
@@ -146,14 +147,14 @@ async def lifespan(app: FastAPI):
         logger.exception("effective config log failed")
     # The resolution-shadow board only feeds credibility when the cutover flag
     # is on, so skip the extra disk reads entirely when it isn't.
-    shadow_board = shadow_feedback = None
+    refresh_tasks = [asyncio.create_task(background_refresh_loop(path, settings.leaderboard_refresh_seconds))]
     if settings.resolution_shadow_credibility_enabled:
         shadow_board = settings.resolved_resolution_leaderboard_path
         shadow_feedback = settings.resolved_resolution_feedback_path
         await refresh_shadow_cache(shadow_board, shadow_feedback)
-    refresh_task = asyncio.create_task(
-        background_refresh_loop(path, settings.leaderboard_refresh_seconds, shadow_board, shadow_feedback)
-    )
+        # Every worker re-reads the board within a minute of an ingest in another worker,
+        # instead of at the next daily refresh (retro#1263).
+        refresh_tasks.append(asyncio.create_task(shadow_refresh_loop(shadow_board, shadow_feedback)))
     try:
         if _mcp is not None:
             # StreamableHTTPSessionManager must be running for the mounted /mcp
@@ -164,11 +165,12 @@ async def lifespan(app: FastAPI):
             yield
     finally:
         # Shutdown
-        refresh_task.cancel()
-        try:
-            await refresh_task
-        except asyncio.CancelledError:
-            pass
+        for task in refresh_tasks:
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
         if _relevance_cache is not None:
             await _relevance_cache.aclose()
         # gunicorn recycles a worker every ~500 requests: flush its last Flex window (retro#1098).

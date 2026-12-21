@@ -193,7 +193,7 @@ from .clustering import (
 )
 from .confusion_flags import log_confusion_flags, question_threshold
 from .dedup import dedupe_syndicated
-from .leaderboard import get_credibility_weight
+from .leaderboard import credibility_key, get_credibility_weight
 from .models import (
     ArticleDebug,
     ClaimDetail,
@@ -353,6 +353,14 @@ def _source_id_from_url(url: str) -> str:
         if domain == key or domain.endswith("." + key):
             return sid
     return domain  # fallback: raw domain as id
+
+
+def _source_name_of(result) -> str:
+    """The name a row is stored and scored under: the search result's own source, else the
+    URL-derived id. It is `SourceSignal.source_name`; daatan stores it as the row's `source`,
+    so the resolution ledger, and the board replayed from it, are keyed by it (retro#1263).
+    """
+    return result.source or _source_id_from_url(result.url)
 
 
 def _load_source_strata() -> dict[str, str]:
@@ -2197,7 +2205,7 @@ async def _process_article(
 
     text = _truncate_article(text, max_article_chars)
 
-    source_name = result.source or _source_id_from_url(result.url)
+    source_name = _source_name_of(result)
 
     gate_start = time.perf_counter()
     supplied = _supplied_verdict(result) if settings.reuse_supplied_relevance else None
@@ -3053,7 +3061,7 @@ async def _run_forecast_inner(
         search_results,
         title_of=lambda r: r.title or "",
         url_of=lambda r: r.url or "",
-        priority_of=lambda r: get_credibility_weight(_source_id_from_url(r.url)),
+        priority_of=lambda r: get_credibility_weight(credibility_key(_source_id_from_url(r.url), _source_name_of(r))),
         threshold=settings.syndication_title_similarity,
     )
     if len(search_results) < n_before_dedupe:
@@ -3246,7 +3254,7 @@ async def _run_forecast_inner(
         predictions = resolved_predictions
 
         source_id = _source_id_from_url(result.url)
-        credibility = get_credibility_weight(source_id)
+        credibility = get_credibility_weight(credibility_key(source_id, _source_name_of(result)))
         # F1/F15 (retro#364): project the claims onto the wire's per-claim model
         # FIRST, then reduce the article's scalars from that layer. The claims
         # are no longer a by-product of the reduction — they are its input, so
@@ -3325,7 +3333,7 @@ async def _run_forecast_inner(
 
         source_signals.append(SourceSignal(
             source_id=source_id,
-            source_name=result.source or source_id,
+            source_name=_source_name_of(result),
             url=result.url,
             stance=round(avg_stance, 3),
             certainty=round(avg_certainty, 3),

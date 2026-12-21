@@ -226,3 +226,174 @@ class TestLeaderboardStalenessWarning:
         with caplog.at_level("WARNING"):
             asyncio.run(leaderboard.refresh_cache(tmp_path / "nope.json"))
         assert "event=credibility_leaderboard_stale" not in caplog.text
+
+
+class TestCredibilityKey:
+    """retro#1263: the two boards are keyed differently, so the key follows the flag."""
+
+    def test_flag_off_asks_the_vault_by_url_id(self, monkeypatch):
+        monkeypatch.setattr(settings, "resolution_shadow_credibility_enabled", False)
+        assert leaderboard.credibility_key("ynet", "ynet.co.il") == "ynet"
+
+    def test_flag_on_asks_the_resolution_board_by_stored_name(self, monkeypatch):
+        monkeypatch.setattr(settings, "resolution_shadow_credibility_enabled", True)
+        assert leaderboard.credibility_key("ynet", "ynet.co.il") == "ynet.co.il"
+        assert leaderboard.credibility_key("t.me", "Fixture Channel") == "Fixture Channel"
+
+
+class TestLiveRowsFindTheirBoardEntry:
+    """retro#1263: the resolution board is keyed by the name daatan stores for a row, which is
+    the forecast's own `source_name`. Each row, run through /forecast with the real lookup,
+    must get its board entry's weight. Asked by URL id, the first two rows below missed (an
+    aliased domain, a Telegram channel) and fell back to 1.0."""
+
+    BOARD = {
+        "ynet.co.il": {"id": "ynet.co.il", "brier_score": 0.10, "predictions": 40},
+        "Fixture Channel": {"id": "Fixture Channel", "brier_score": 0.40, "predictions": 30},
+        "plain-outlet.test": {"id": "plain-outlet.test", "brier_score": 0.15, "predictions": 20},
+    }
+    ARTICLES = (
+        ("https://www.ynet.co.il/news/article/f1263a", "ynet.co.il", "Ynet dispatch"),
+        ("https://t.me/fixturechannel/1263", "Fixture Channel", "Channel post"),
+        ("https://plain-outlet.test/f1263", "", "Plain outlet report"),
+    )
+
+    @staticmethod
+    def _patch_pipeline(monkeypatch, asked):
+        from forecast_api import forecaster
+        from tm.models import ExtractionOutput, GatekeeperOutput, PredictionExtraction
+
+        async def fake_gate(**kwargs):
+            return (GatekeeperOutput(is_prediction=True, reason="fixture gate",
+                                     prediction_count_estimate=1, relevance_score=1.0),
+                    {"total_tokens": 0})
+
+        async def fake_extract(**kwargs):
+            return (ExtractionOutput(predictions=[PredictionExtraction(
+                quote="Fixture quote.", claim="Fixture claim.", stance=0.4, certainty=0.6)]),
+                {"total_tokens": 0})
+
+        def recording_weight(key):
+            asked.append(key)
+            return get_credibility_weight(key)
+
+        monkeypatch.setattr(forecaster, "check_is_prediction", fake_gate)
+        monkeypatch.setattr(forecaster, "extract_predictions", fake_extract)
+        monkeypatch.setattr(forecaster, "get_credibility_weight", recording_weight)
+        return forecaster
+
+    async def _run(self, monkeypatch, question):
+        from forecast_api.models import ArticleInput, ForecastRequest
+
+        asked: list[str] = []
+        forecaster = self._patch_pipeline(monkeypatch, asked)
+        body = "Fixture article body; the gatekeeper and extractor are stubbed. " * 4
+        resp = await forecaster.run_forecast(ForecastRequest(question=question, articles=[
+            ArticleInput(url=url, title=title, snippet="Fixture snippet, long enough to use.",
+                         source=source, published_date="2026-12-20", text=f"{title}. {body}")
+            for url, source, title in self.ARTICLES
+        ]))
+        return resp, asked
+
+    async def test_flag_on_every_row_gets_its_board_weight(self, shadow, monkeypatch):
+        monkeypatch.setattr(leaderboard, "_shadow_cache", dict(self.BOARD))
+        resp, asked = await self._run(monkeypatch, "[F1263-on] Will the event occur?")
+
+        by_name = {s.source_name: s for s in resp.sources}
+        assert set(by_name) == set(self.BOARD)
+        for name, entry in self.BOARD.items():
+            want = round(_weight_from_brier(entry["brier_score"], entry["predictions"]), 3)
+            assert by_name[name].credibility_weight == pytest.approx(want)
+            assert by_name[name].credibility_weight != 1.0
+        # Both call sites (the syndication dedupe and the row's weight) ask by the emitted name.
+        assert asked and set(asked) == set(by_name)
+
+    async def test_flag_off_keeps_the_vault_lookup_by_url_id(self, monkeypatch, vault):
+        monkeypatch.setattr(settings, "resolution_shadow_credibility_enabled", False)
+        resp, asked = await self._run(monkeypatch, "[F1263-off] Will the event occur?")
+
+        weights = {s.source_name: s.credibility_weight for s in resp.sources}
+        assert weights == {"ynet.co.il": pytest.approx(1.4), "Fixture Channel": 1.0, "plain-outlet.test": 1.0}
+        assert set(asked) == {"ynet", "t.me", "plain-outlet.test"}
+
+
+class TestShadowCacheFollowsTheFiles:
+    """retro#1263: an ingest rescores the board in one gunicorn worker; the other must pick it
+    up from disk instead of keeping the old board until the daily refresh."""
+
+    @pytest.fixture
+    def files(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(leaderboard, "_shadow_cache", {})
+        monkeypatch.setattr(leaderboard, "_shadow_total_resolutions", 0)
+        monkeypatch.setattr(leaderboard, "_shadow_mtimes", None)
+        board, ledger = tmp_path / "board.json", tmp_path / "feedback.jsonl"
+        board.write_text(json.dumps([{"id": "a.test", "brier_score": 0.1, "predictions": 20}]))
+        ledger.write_text("")
+        return board, ledger
+
+    async def test_unchanged_files_are_not_reread(self, files):
+        board, ledger = files
+        await leaderboard.refresh_shadow_cache(board, ledger)
+        assert await leaderboard.refresh_shadow_cache_if_changed(board, ledger) is False
+        assert set(leaderboard._shadow_cache) == {"a.test"}
+
+    async def test_a_board_written_elsewhere_is_picked_up(self, files):
+        board, ledger = files
+        await leaderboard.refresh_shadow_cache(board, ledger)
+        board.write_text(json.dumps([{"id": "b.test", "brier_score": 0.1, "predictions": 20}]))
+        later = time.time() + 5
+        os.utime(board, (later, later))
+        assert await leaderboard.refresh_shadow_cache_if_changed(board, ledger) is True
+        assert set(leaderboard._shadow_cache) == {"b.test"}
+
+    async def test_a_worker_that_never_loaded_the_board_loads_it(self, files):
+        board, ledger = files
+        assert await leaderboard.refresh_shadow_cache_if_changed(board, ledger) is True
+        assert set(leaderboard._shadow_cache) == {"a.test"}
+
+    async def test_the_loop_reloads_after_a_change(self, files):
+        board, ledger = files
+        await leaderboard.refresh_shadow_cache(board, ledger)
+        task = asyncio.create_task(leaderboard.shadow_refresh_loop(board, ledger, interval_seconds=0.01))
+        try:
+            board.write_text(json.dumps([{"id": "c.test", "brier_score": 0.1, "predictions": 20}]))
+            later = time.time() + 5
+            os.utime(board, (later, later))
+            for _ in range(200):
+                if "c.test" in leaderboard._shadow_cache:
+                    break
+                await asyncio.sleep(0.01)
+        finally:
+            task.cancel()
+        assert set(leaderboard._shadow_cache) == {"c.test"}
+
+
+class TestStartupWithTheFlagOn:
+    """retro#1263: the flag-on branch of the app's startup is the first thing a switch runs."""
+
+    def test_startup_loads_the_board_and_starts_the_watch(self, tmp_path, monkeypatch):
+        from fastapi.testclient import TestClient
+
+        from forecast_api import main as api_main
+
+        board, ledger = tmp_path / "board.json", tmp_path / "feedback.jsonl"
+        board.write_text(json.dumps([{"id": "ynet.co.il", "brier_score": 0.1, "predictions": 40}]))
+        ledger.write_text("")
+        monkeypatch.setattr(settings, "resolution_shadow_credibility_enabled", True)
+        monkeypatch.setattr(settings, "resolution_leaderboard_path", board)
+        monkeypatch.setattr(settings, "resolution_feedback_path", ledger)
+        monkeypatch.setattr(leaderboard, "_shadow_cache", {})
+        monkeypatch.setattr(leaderboard, "_shadow_total_resolutions", 0)
+        monkeypatch.setattr(leaderboard, "_shadow_mtimes", None)
+        started: list[tuple] = []
+        real_loop = api_main.shadow_refresh_loop
+
+        def recording_loop(*args, **kwargs):
+            started.append(args)
+            return real_loop(*args, **kwargs)
+
+        monkeypatch.setattr(api_main, "shadow_refresh_loop", recording_loop)
+        with TestClient(api_main.app):
+            assert set(leaderboard._shadow_cache) == {"ynet.co.il"}
+            assert started == [(board, ledger)]
+        assert leaderboard._shadow_mtimes is not None

@@ -661,6 +661,31 @@ def _drop_malformed_article_card(data: Any) -> Any:
     return data
 
 
+# retro#1252. `outcome` comes first on purpose: the model names what the price pays out on before
+# it compares that with the related event. Asked for the price alone, it handed over the title
+# price for a question about the best regular-season record in 3 runs of 5.
+class BettingPrice(BaseModel):
+    outcome: str = Field(description="What this price pays out on, in a few words.")
+    outcome_is: Literal["related_event", "its_opposite", "something_else"] = Field(
+        description="Whether that outcome is the related event itself, the related event not "
+                    "happening, or anything else.",
+    )
+    price: str = Field(description="The price exactly as the quote writes it: '+270', '5/2', '3.70'.")
+
+
+def _drop_malformed_betting_price(data: Any) -> Any:
+    """`_drop_malformed_quantity` for `betting_price`: a bad price must never fail the article."""
+    if not isinstance(data, dict) or data.get("betting_price") is None:
+        return data
+    raw = data["betting_price"]
+    try:
+        BettingPrice.model_validate(raw)
+    except (_ValidationError, TypeError, ValueError):
+        logger.warning("event=betting_price_malformed value=%r", raw)
+        return {**data, "betting_price": None}
+    return data
+
+
 class PredictionExtraction(BaseModel):
     # `claim_strength` was named `certainty` until Oracle 1.5 Phase 1 (retro#680). The
     # elicitation text is unchanged — only the name moved, so the number this field carries
@@ -908,6 +933,11 @@ class PredictionExtraction(BaseModel):
                     "({kind, attributed_to}): the author's own, a named person's, an "
                     "institution's, a wire agency's, or nobody's. See VOICE.",
     )
+    # retro#1252. The price only: code turns it into a probability (enforce_betting_price).
+    betting_price: Optional[BettingPrice] = Field(
+        default=None,
+        description="The bookmaker's current price this quote gives. Omit when it gives none.",
+    )
     # `grounds` sat here until retro#774. It is NOT re-added without a consumer and a
     # non-lexical fix for the evidence_class collision — see the Grounds class comment.
 
@@ -917,9 +947,11 @@ class PredictionExtraction(BaseModel):
         data = _coerce_nested_json_string(_unwrap_properties_envelope(data), "reader_confidence")
         data = _coerce_nested_json_string(data, "quantity")
         data = _coerce_nested_json_string(data, "voice")
+        data = _coerce_nested_json_string(data, "betting_price")
         data = _drop_malformed_reader_confidence(data)
         data = _drop_malformed_quantity(data)
         data = _drop_malformed_voice(data)
+        data = _drop_malformed_betting_price(data)
         data = _drop_out_of_enum(data, "tone", _TONE_VALUES)
         data = _drop_out_of_enum(data, "evidence_class", _EVIDENCE_CLASS_VALUES)
         return _drop_out_of_enum(data, "report_kind", _REPORT_KIND_VALUES)

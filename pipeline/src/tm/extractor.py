@@ -6,6 +6,7 @@ from datetime import date, timedelta
 from typing import Optional, Protocol
 from urllib.parse import urlparse
 
+from .betting_odds import implied_probability, quote_states_price
 from .gatekeeper import has_no_article_page
 from .models import ExtractionOutput, PredictionExtraction
 from .config import settings
@@ -1864,6 +1865,48 @@ def enforce_settlement_event_date(
         )
         p.settled = False
 
+    return predictions
+
+
+def enforce_betting_price(
+    predictions: list[PredictionExtraction],
+) -> list[PredictionExtraction]:
+    """A quoted betting price sets the stance by arithmetic, not by the word "favourite".
+
+    retro#1252: "tied atop the odds board at +270" was stored as +0.25..+0.30 (62-65%) on every
+    run of two models, while +270 means 27%. The model copies the price into ``betting_price``
+    and says what it pays out on; the implied probability becomes the stance here (``2p - 1``,
+    mirrored when the price is on the event NOT happening). A price on something else (the title,
+    for a question about the regular-season record) is no probability of this event and changes
+    nothing.
+
+    Only the stance moves. ``evidence_class``, ``claim_strength`` and ``quantitative_estimate``
+    stay as the model gave them, so a bookmaker's figure keeps the weight of ordinary news:
+    whether it deserves more is a separate decision (retro#1246). A settled claim is left alone,
+    since the outcome outranks any price. Fails open: an unreadable price, or one the quote does
+    not contain, changes nothing and is logged.
+    """
+    for p in predictions:
+        bet = p.betting_price
+        if bet is None or p.settled or bet.outcome_is == "something_else":
+            continue
+        probability = implied_probability(bet.price)
+        if probability is None or not quote_states_price(p.quote, bet.price):
+            logger.warning(
+                "event=betting_price_ignored reason=%s price=%r stance=%+.2f quote=%r",
+                "unreadable" if probability is None else "not_in_quote",
+                bet.price, p.stance, (p.quote or "")[:160],
+            )
+            continue
+        stance = 2 * probability - 1
+        if bet.outcome_is == "its_opposite":
+            stance = -stance
+        logger.info(
+            "event=betting_price_stance price=%r outcome=%r outcome_is=%s stance=%+.2f -> %+.2f "
+            "claim=%r",
+            bet.price, bet.outcome[:80], bet.outcome_is, p.stance, stance, p.claim[:120],
+        )
+        p.stance = stance
     return predictions
 
 

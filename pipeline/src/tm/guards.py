@@ -76,6 +76,9 @@ GUARD_CHAIN: tuple[GuardStep, ...] = (
     # against a date ON the deadline flips the sign (retro#267).
     GuardStep("enforce_relative_date_resolution",
               lambda p, c: _x.enforce_relative_date_resolution(p, c.article_date)),
+    # A quoted betting price sets the stance (retro#1252). Before every correction below, so
+    # the date checks and the caps have the last word on it.
+    GuardStep("enforce_betting_price", lambda p, c: _x.enforce_betting_price(p)),
     # The model reports the date; arithmetic decides the sign.
     GuardStep("enforce_deadline_arithmetic",
               lambda p, c: _x.enforce_deadline_arithmetic(p, c.claim_deadline, c.claim_direction)),

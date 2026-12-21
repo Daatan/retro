@@ -317,7 +317,8 @@ def _log_phase(
     }
     logger.info(" ".join(f"{k}={v}" for k, v in fields.items()))
 
-# Domain → leaderboard source_id mapping
+# Domain → leaderboard source_id mapping (the legacy vault's keys). The resolution board's
+# own same-outlet merge is source_identity.OUTLETS (retro#1263); a test keeps them in step.
 _DOMAIN_MAP: dict[str, str] = {
     "timesofisrael.com": "toi",
     "haaretz.com": "haaretz",

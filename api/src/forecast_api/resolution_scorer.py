@@ -31,6 +31,8 @@ from openskill.models import PlackettLuce
 from tm.scorer import brier_score, stance_to_prob
 from tm.web_search import NEWS_INDEXER_API_KEY, NEWS_INDEXER_URL
 
+from .source_identity import canonical_source
+
 logger = logging.getLogger(__name__)
 
 
@@ -169,7 +171,8 @@ def rescore_from_disk(ingest_path: Path, output_path: Path) -> dict:
 
         stances_by_source: dict[str, list[float]] = {}
         for s in usable:
-            stances_by_source.setdefault(s["source"], []).append(s["stance"])
+            # One outlet under several names is one source (retro#1263).
+            stances_by_source.setdefault(canonical_source(s["source"]), []).append(s["stance"])
 
         resolutions_scored += 1
         if len(stances_by_source) < 2:

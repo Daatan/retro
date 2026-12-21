@@ -36,6 +36,7 @@ from pathlib import Path
 from forecast_api.config import settings
 from forecast_api.leaderboard import _weight_from_brier
 from forecast_api.resolution_scorer import _load_records, _usable_sources
+from forecast_api.source_identity import canonical_source
 from tm.scorer import brier_score, stance_to_prob
 
 
@@ -50,7 +51,7 @@ def board_from(records: list[dict]) -> dict[str, dict]:
         outcome = record["outcome"]
         by_source: dict[str, list[float]] = {}
         for s in usable:
-            by_source.setdefault(s["source"], []).append(s["stance"])
+            by_source.setdefault(canonical_source(s["source"]), []).append(s["stance"])
         for sid, stances in by_source.items():
             mean_stance = sum(stances) / len(stances)
             st = stats.setdefault(sid, {"brier_total": 0.0, "predictions": 0})
@@ -73,7 +74,7 @@ def pooled_probability(record: dict, board: dict[str, dict] | None) -> float:
     total_w = total_ws = 0.0
     by_source: dict[str, list[float]] = {}
     for s in _usable_sources(record):
-        by_source.setdefault(s["source"], []).append(s["stance"])
+        by_source.setdefault(canonical_source(s["source"]), []).append(s["stance"])
     for sid, stances in by_source.items():
         mean_stance = sum(stances) / len(stances)
         if board is None:

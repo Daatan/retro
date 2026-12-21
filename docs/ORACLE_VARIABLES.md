@@ -1866,12 +1866,20 @@ Small-tasks breakdown, in order:
   `t.me`) and missed 34% of the live pool rows whose source is on the board
   (9,593 of 27,891 on 2026-12-21): they would have got 1.0. `credibility_key()`
   picks the key for the board in use, the name with the flag on and the URL id
-  with it off (the vault is keyed that way). Domains that `_DOMAIN_MAP` treats
-  as one outlet are still separate sources on the board, each scored on its own
-  record: `ynet.co.il`/`ynetnews.com` (50/27 resolutions), `aljazeera.com`/`.net`
-  (59/57), `bbc.com`/`bbc.co.uk` (42/20), `yahoo.com`/`finance.yahoo.com`
-  (30/13). retro#1073 listed merging them as a precondition of the switch;
-  whether to is an open question for Mark (retro#1263). Each gunicorn
+  with it off (the vault is keyed that way).
+  **One outlet is one source on the board (Mark's decision, 2026-12-21).** An
+  outlet reaches the ledger under several names: another edition's domain
+  (`ynetnews.com`), a subdomain (`finance.yahoo.com`) or a search provider's
+  display name (`BBC`). Each name used to be scored on its own record:
+  `ynet.co.il`/`ynetnews.com` had 50/27 resolutions, `aljazeera.com`/`.net`
+  59/57, `bbc.com`/`bbc.co.uk` 42/20, `yahoo.com`/`finance.yahoo.com` 30/13.
+  `source_identity.OUTLETS` lists each outlet's names under one board name, and
+  `canonical_source()` applies it both where the board is replayed and where it
+  is looked up, so the two always agree. A listed domain also takes its
+  subdomains. The ledger keeps the raw names, so a change to the list takes
+  effect at the next rescore, with no re-ingest. A test keeps every domain that
+  `_DOMAIN_MAP` groups together merged here too. On the 2026-12-21 ledger the
+  board goes from 177 sources to 158. Each gunicorn
   worker re-reads the board within a minute of a change on disk
   (`shadow_refresh_loop`); before, only the worker that took the ingest did,
   and the other kept the old board until the daily refresh.
@@ -1896,7 +1904,11 @@ Small-tasks breakdown, in order:
   median and 1.13 at most, change the whole-percent figure on 19, change no
   pin, and narrow the range by 0.02 points at the median (−3.1 to +0.9). Mark
   chose to switch it on once the key is fixed (retro#1263), knowing the gain
-  is not measurable yet.
+  is not measurable yet. With one source per outlet (same day, 158 sources):
+  shadow 0.2090 against flat 0.2092, 42 better, 34 worse, 2 the same; weights
+  0.750–1.112, mean 1.006. Against the board without the merge it moves a
+  live number by 0.01 points at the median and 0.35 at most, and changes the
+  whole-percent figure on 6 of the 153.
 - **The manual vault is legacy** — `data/leaderboard.json`, `data/events/*.json`
   and `tm.scorer.Scorer.run()` are retained *only* as the flag-off fallback and
   as test-fixture coverage. Nothing in production has called `Scorer.run()`

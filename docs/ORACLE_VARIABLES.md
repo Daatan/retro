@@ -1858,6 +1858,23 @@ Small-tasks breakdown, in order:
   source without resolution history falls back to neutral 1.0 — not to a frozen
   2022 backtest of 5 outlets, which would reintroduce exactly the stale-score
   ambiguity the cutover removes. Flag off ⇒ byte-identical to the pre-#337 path.
+  **The key is the row's source name (retro#1263, 2026-12-21).** The board is
+  replayed from the ledger, whose `source` is the name daatan stores for a row:
+  the forecast's own `source_name` (the search result's source, else the
+  URL-derived id), so `ynet.co.il` or a Telegram channel's name. Until
+  retro#1263 the flag-ON lookup asked by the URL-derived id instead (`ynet`,
+  `t.me`) and missed 34% of the live pool rows whose source is on the board
+  (9,593 of 27,891 on 2026-12-21): they would have got 1.0. `credibility_key()`
+  picks the key for the board in use, the name with the flag on and the URL id
+  with it off (the vault is keyed that way). Domains that `_DOMAIN_MAP` treats
+  as one outlet are still separate sources on the board, each scored on its own
+  record: `ynet.co.il`/`ynetnews.com` (50/27 resolutions), `aljazeera.com`/`.net`
+  (59/57), `bbc.com`/`bbc.co.uk` (42/20), `yahoo.com`/`finance.yahoo.com`
+  (30/13). retro#1073 listed merging them as a precondition of the switch;
+  whether to is an open question for Mark (retro#1263). Each gunicorn
+  worker re-reads the board within a minute of a change on disk
+  (`shadow_refresh_loop`); before, only the worker that took the ingest did,
+  and the other kept the old board until the daily refresh.
   **Watch `evidence_mass`:** it is `Σ weight`, so it feeds `decisiveness_floor`
   and thin-evidence CI widening. Weights centre on 1.0 by construction, but on
   the 6 real resolutions the mean lands at 0.950 — poorly-scoring pools will
@@ -1868,8 +1885,18 @@ Small-tasks breakdown, in order:
   flat 1.0), leave-one-out, and compares Brier. On today's 6 resolutions it
   reports shadow **0.0018 worse** — the honest answer at that sample size, and
   the reason the gate is 15 rather than 6. When it turns convincingly positive,
-  set the env var and restart `oracle-api.service`; revert is the same in
-  reverse, no deploy either way (same story as `SETTLEMENT_REVALIDATE`).
+  set the env var and restart `oracle-api.service`, no deploy. **Turning it off
+  again stops new weights only:** a row's weight is stamped when it is read,
+  daatan stores it and `/pool/aggregate` reuses it, so rows read while the flag
+  was on keep their weight until they are read again.
+  **2026-12-21, 78 resolutions (retro#1263):** shadow 0.2085 against flat
+  0.2087, 38 resolutions better, 38 worse, 2 the same: no measurable gain
+  either way. Weights 0.750–1.118 over 177 sources, mean 1.008. On the 153
+  live pools that day the flag would move a number by 0.06 points at the
+  median and 1.13 at most, change the whole-percent figure on 19, change no
+  pin, and narrow the range by 0.02 points at the median (−3.1 to +0.9). Mark
+  chose to switch it on once the key is fixed (retro#1263), knowing the gain
+  is not measurable yet.
 - **The manual vault is legacy** — `data/leaderboard.json`, `data/events/*.json`
   and `tm.scorer.Scorer.run()` are retained *only* as the flag-off fallback and
   as test-fixture coverage. Nothing in production has called `Scorer.run()`

@@ -40,6 +40,9 @@ _snapshot_mtime: float | None = None
 # be able to fall back to the vault untouched.
 _shadow_cache: dict[str, dict] = {}
 _shadow_total_resolutions: int = 0
+# (board mtime, ledger mtime) as of the last refresh_shadow_cache(), read BEFORE the files
+# are, so a write that lands mid-read still looks new to the next check.
+_shadow_mtimes: tuple[float | None, float | None] | None = None
 # One lock guards both — they are only ever refreshed together, on one event loop.
 _cache_lock = asyncio.Lock()
 
@@ -101,14 +104,20 @@ def _load_shadow_from_disk(board_path: Path) -> dict[str, dict]:
     return {entry["id"]: entry for entry in load_shadow_leaderboard(board_path) if entry.get("id")}
 
 
+def _shadow_file_mtimes(board_path: Path, feedback_path: Path) -> tuple[float | None, float | None]:
+    return _mtime_or_none(board_path), _mtime_or_none(feedback_path)
+
+
 async def refresh_shadow_cache(board_path: Path, feedback_path: Path) -> None:
-    global _shadow_total_resolutions
+    global _shadow_total_resolutions, _shadow_mtimes
+    mtimes = await asyncio.to_thread(_shadow_file_mtimes, board_path, feedback_path)
     loaded = await asyncio.to_thread(_load_shadow_from_disk, board_path)
     total = await asyncio.to_thread(count_resolutions, feedback_path)
     async with _cache_lock:
         _shadow_cache.clear()
         _shadow_cache.update(loaded)
         _shadow_total_resolutions = total
+        _shadow_mtimes = mtimes
     logger.info(
         "Resolution-shadow board refreshed: %d sources, %d scoreable resolutions (gate: %d)",
         len(_shadow_cache), _shadow_total_resolutions,
@@ -116,23 +125,44 @@ async def refresh_shadow_cache(board_path: Path, feedback_path: Path) -> None:
     )
 
 
-async def background_refresh_loop(
-    path: Path,
-    interval_seconds: int,
-    shadow_board_path: Path | None = None,
-    shadow_feedback_path: Path | None = None,
-) -> None:
+async def background_refresh_loop(path: Path, interval_seconds: int) -> None:
     while True:
         await asyncio.sleep(interval_seconds)
         try:
             await refresh_cache(path)
         except Exception as exc:  # noqa: BLE001 - logged, fail-open
             logger.error("Leaderboard refresh failed: %s", exc)
-        if shadow_board_path is not None and shadow_feedback_path is not None:
-            try:
-                await refresh_shadow_cache(shadow_board_path, shadow_feedback_path)
-            except Exception as exc:  # noqa: BLE001 - logged, fail-open
-                logger.error("Resolution-shadow refresh failed: %s", exc)
+
+
+# How often each worker checks the resolution board's files for a change (two stat calls).
+SHADOW_RECHECK_SECONDS = 60
+
+
+async def refresh_shadow_cache_if_changed(board_path: Path, feedback_path: Path) -> bool:
+    """Reload the resolution board if either file changed since this worker last read it.
+
+    gunicorn runs two workers, and an ingest rescores the board inside whichever worker took
+    the request, refreshing only that worker's cache. Without this check the other worker kept
+    the old board until the daily refresh, so for up to a day the two stamped different
+    weights on the same source (retro#1263). Returns whether it reloaded.
+    """
+    mtimes = await asyncio.to_thread(_shadow_file_mtimes, board_path, feedback_path)
+    if mtimes == _shadow_mtimes:
+        return False
+    await refresh_shadow_cache(board_path, feedback_path)
+    return True
+
+
+async def shadow_refresh_loop(
+    board_path: Path, feedback_path: Path, interval_seconds: float = SHADOW_RECHECK_SECONDS,
+) -> None:
+    """Only runs while the resolution board feeds credibility (the flag is on)."""
+    while True:
+        await asyncio.sleep(interval_seconds)
+        try:
+            await refresh_shadow_cache_if_changed(board_path, feedback_path)
+        except Exception as exc:  # noqa: BLE001 - logged, fail-open
+            logger.error("Resolution-shadow refresh failed: %s", exc)
 
 
 def _conservative_score(entry: dict):
@@ -190,10 +220,25 @@ def _resolution_shadow_weight(source_id: str) -> float:
     return _weight_from_brier(float(brier), int(predictions))
 
 
+def credibility_key(source_id: str, source_name: str) -> str:
+    """The key to ask get_credibility_weight() with, for the board it reads now.
+
+    The two boards are keyed differently. The legacy vault uses the URL-derived id
+    (`forecaster._source_id_from_url`: `ynet`, `jpost`, a bare domain). The resolution board is
+    replayed from the ledger daatan pushes, and that ledger's `source` is the row's stored name,
+    Oracul's own `source_name` (the search result's source, else that URL id): `ynet.co.il`, a
+    Telegram channel's name. Asked by URL id, the resolution board missed 34% of the rows whose
+    source it scores, and those fell back to 1.0 (retro#1263). So the flag-ON path asks by name;
+    the flag-OFF path keeps the URL id and stays as it was.
+    """
+    return source_name if settings.resolution_shadow_credibility_enabled else source_id
+
+
 def get_credibility_weight(source_id: str) -> float:
     """
     Per-source credibility multiplier for the aggregation weight. 1.0 is
-    neutral in both paths, and an unknown source always gets 1.0.
+    neutral in both paths, and an unknown source always gets 1.0. Build the
+    argument with credibility_key(): the two boards are keyed differently.
 
     When settings.resolution_shadow_credibility_enabled is set, this comes from
     the resolution-informed shadow board (see _resolution_shadow_weight). The

@@ -1,8 +1,9 @@
 #!/bin/bash
 # Where the Oracul's atlas and state snapshots are kept (retro#1264). Sourced by
-# snapshot_atlas.sh, snapshot_state.sh, restore_atlas.sh and restore_state.sh, and the only file
-# that names a cloud CLI for them: moving the snapshots again means a new branch here and a new
-# SNAPSHOT_STORE_URL, nothing else. Same shape as news-indexer's deploy/backup-store.sh.
+# snapshot_atlas.sh, snapshot_state.sh, restore_atlas.sh and restore_state.sh, and run by
+# gce_cutover.sh (check, restore, batch's write probe). The only file that names a cloud CLI for
+# them: moving the snapshots again means a new branch here and a new SNAPSHOT_STORE_URL, nothing
+# else. Same shape as news-indexer's deploy/backup-store.sh.
 #
 #   gs://<bucket>  Google Cloud Storage, the default since retro#1264. The bucket is in
 #                  Daatan/platform gcp/storage.tf: snapshots/ expires after 30 days, and only the
@@ -44,7 +45,7 @@ store_put() {
   fi
 }
 
-# Object -> local file.
+# Object -> local file; "-" as the file streams it to stdout.
 store_get() {
   if [ "$STORE_KIND" = gs ]; then
     gcloud storage cp --no-user-output-enabled "$SNAPSHOT_STORE_URL/$1" "$2"
@@ -69,5 +70,28 @@ store_list_names() {
     gcloud storage ls "$SNAPSHOT_STORE_URL/$1*" 2>/dev/null | sed 's|.*/||'
   else
     aws s3 ls --region "$STORE_REGION" "$SNAPSHOT_STORE_URL/$1" 2>/dev/null | awk '{print $4}'
+  fi
+}
+
+# Epoch seconds of the object's last write. Fails, printing nothing, if it cannot be read.
+store_mtime() {
+  local t
+  if [ "$STORE_KIND" = gs ]; then
+    t=$(gcloud storage objects describe "$SNAPSHOT_STORE_URL/$1" --format='value(update_time)' 2>/dev/null) || return 1
+  else
+    t=$(aws s3api head-object --region "$STORE_REGION" --bucket "${SNAPSHOT_STORE_URL#s3://}" --key "$1" \
+          --query LastModified --output text 2>/dev/null) || return 1
+  fi
+  # date -d "" is today's midnight, not an error.
+  [ -n "$t" ] || return 1
+  date -u -d "$t" +%s 2>/dev/null
+}
+
+# Deletes the object.
+store_rm() {
+  if [ "$STORE_KIND" = gs ]; then
+    gcloud storage rm --no-user-output-enabled "$SNAPSHOT_STORE_URL/$1"
+  else
+    aws s3 rm --region "$STORE_REGION" --only-show-errors "$SNAPSHOT_STORE_URL/$1"
   fi
 }

@@ -17,7 +17,7 @@ What is **not** backed up:
 
 Google Cloud Storage bucket `gs://oracul-atlas-snapshots-654644841675` (project `daatan`, `europe-west3`), since retro#1264. It is defined in Daatan/platform `gcp/storage.tf`: `snapshots/` expires after 30 days, soft delete is off, and only the VM's own service account `vm-oracul` can read and write it (`roles/storage.objectUser`). The VM reaches it with its metadata credentials; no key file is involved.
 
-[`infra/snapshot_store.sh`](../infra/snapshot_store.sh) is the only file that names a cloud CLI. The four scripts below source it and pass object keys. It reads one setting, `SNAPSHOT_STORE_URL` (`gs://…` or `s3://…`, default the GCS bucket above).
+[`infra/snapshot_store.sh`](../infra/snapshot_store.sh) is the only file that names a cloud CLI. The four scripts below source it and pass object keys, and [`infra/gce_cutover.sh`](../infra/gce_cutover.sh) runs its functions for `check`, `restore` and `batch`'s write probe (since 2026-12-21). It reads one setting, `SNAPSHOT_STORE_URL` (`gs://…` or `s3://…`, default the GCS bucket above).
 
 Until retro#1264 the store was S3 `truthmachine-atlas-snapshots-272007598366` (eu-central-1), written through the AWS bridge role. Its snapshots stay readable with `SNAPSHOT_STORE_URL=s3://truthmachine-atlas-snapshots-272007598366` until that bucket is deleted (Daatan/platform#76). The old setting `ATLAS_SNAPSHOT_BUCKET=<name>` still works and means `s3://<name>`.
 
@@ -30,7 +30,7 @@ Oracul box (truthmachine.service; the GCE VM since 2026-12-05)
                                                     ├── latest.tgz                  (overwritten each cycle)
                                                     └── snapshots/<iso-ts>.tgz      (30d lifecycle expiry)
                                                                      ▲
-  ec2_bootstrap.sh / gce_cutover.sh restore  ←  restore_atlas.sh   ──┘
+  gce_cutover.sh restore (ec2_bootstrap.sh)  ←  restore_atlas.sh   ──┘
 ```
 
 - **State archive** (`snapshots/state-<iso-ts>.tgz`, platform#42 item B): the small irreplaceable files — paper-bot ledgers (`data/polymarket_paper/` = the retro#620 scoreboard, `data/manifold_paper/`), `data/jev_values/`, the daatan-pushed resolution feedback / settlement-pin ledgers + their dedup caches, `data/*leaderboard*.json`, `data/resolution_tags.json`, `~/oracle-series/nodes.jsonl`, and the API's diskcaches (`settlement_verdict_cache`, whose loss would re-decide verdicts against daatan's one-way `settled` latch; `event_decomposition_cache`; `subject_card_cache`; `gatekeeper_shadow`; `extraction_memo`) plus `ec2_run.sh`'s rotation counters `ingest_offset` and `oracle_fill_turn` (Daatan/platform#72: the move to the GCE box restores from this archive). A few MB per cycle. Written by [`infra/snapshot_state.sh`](../infra/snapshot_state.sh) right after the atlas snapshot; SQLite diskcache files are copied with the sqlite3 backup API (WAL-safe). No latest pointer — [`infra/restore_state.sh`](../infra/restore_state.sh) takes the newest `state-*` key and restores only items missing locally. **Never put `.env*` or any secret in this bucket.**
@@ -42,7 +42,7 @@ Round-trip test, run in CI: `infra/tests/test_state_snapshot.sh`. A fake `aws` a
 ## Wiring
 
 - **Backup** ([`infra/snapshot_atlas.sh`](../infra/snapshot_atlas.sh)) — called at the tail of `run_pipeline()` in [`infra/ec2_run.sh`](../infra/ec2_run.sh) on every cycle. Runs unconditionally after extraction; exits 0 non-fatally on any failure so a broken store never stalls the pipeline.
-- **Restore** ([`infra/restore_atlas.sh`](../infra/restore_atlas.sh)) — called between data-dir creation (step 6) and service start (step 7) in [`infra/ec2_bootstrap.sh`](../infra/ec2_bootstrap.sh). Only restores if `data/atlas/` is empty (never clobbers a populated box). Exits 0 non-fatally if no snapshot exists (an empty store starts empty). That is the EC2 path. On the GCE VM the `restore` phase of [`infra/gce_cutover.sh`](../infra/gce_cutover.sh) ran it in the 2026-12-05 cutover, with `restore_state.sh` (Daatan/platform#72); that phase reads S3, which gets no new snapshot since retro#1264. **A rebuild runs `restore_atlas.sh` and `restore_state.sh` directly**, as `ubuntu`, before the batch loop starts (Manual restore below).
+- **Restore** ([`infra/restore_atlas.sh`](../infra/restore_atlas.sh)) — called between data-dir creation (step 6) and service start (step 7) in [`infra/ec2_bootstrap.sh`](../infra/ec2_bootstrap.sh). Only restores if `data/atlas/` is empty (never clobbers a populated box). Exits 0 non-fatally if no snapshot exists (an empty store starts empty). That is the EC2 path. On the GCE VM the `restore` phase of [`infra/gce_cutover.sh`](../infra/gce_cutover.sh) runs it with `restore_state.sh` (Daatan/platform#72), against the store this page describes. Before it changes anything, it refuses unless the newest snapshots are newer than its `--after` time, and afterwards it checks that the ledgers and the verdict cache arrived, which the two scripts alone never report (they exit 0 on any failure). A rebuilt VM restores this way, with `--skip-extra` (`docs/ORACLE_DEPLOY.md`, "The cutover"). Running the two scripts by hand also works (Manual restore below).
 
 ## Setup
 

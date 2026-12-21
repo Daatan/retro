@@ -1,8 +1,10 @@
 #!/bin/bash
 # Guards for infra/gce_cutover.sh (Daatan/platform#72). Its phases run only as root on the GCE VM,
-# so no test here runs one. These checks pin the interlocks (only `activate` makes the box live,
-# only `batch` starts the loop, and only with the marker), the no-secrets rule, and the helpers
-# that decide what `restore` moves aside, which are run on a scratch git repo.
+# so no test here runs a phase as it would there. These checks pin the interlocks (only `activate`
+# makes the box live, only `batch` starts the loop, and only with the marker), the no-secrets rule,
+# and the helpers that decide what `restore` moves aside, which are run on a scratch git repo.
+# Section 7c runs `check`, `restore --dry-run` and the snapshot-store helpers against fake
+# gcloud/aws CLIs (retro#1264).
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -44,13 +46,26 @@ if body batch | grep -q -E 'systemctl\s+restart\s+truthmachine' && body batch | 
   pass "batch starts the loop and installs the cron"
 else bad "batch does not start the loop or install the cron"; fi
 
-# 1b. Bugs the window's first real `batch` run hit (platform#72, W7).
-# restore checks S3, so both restore scripts must be told to read S3 too (retro#1264)
-if [[ $(grep -c -E 'SNAPSHOT_STORE_URL="s3://\$BUCKET" bash "\$API_DIR/infra/restore_(atlas|state)\.sh"' <<<"$code") -eq 2 ]]; then
-  pass "restore reads both archives from the S3 bucket it checked"
-else bad "a restore script is called without SNAPSHOT_STORE_URL=s3://\$BUCKET"; fi
-if grep -v -E '^\s*#' "$SCRIPT" | grep -q -E -- '--body\s+/dev/null'; then bad "an aws upload uses --body /dev/null (aws-cli v2 rejects it)"
-else pass "no aws upload reads its body from /dev/null"; fi
+# 1b. Bugs the window's first real `batch` run hit (platform#72, W7), and the snapshot store.
+# restore's checks read the store use_store resolved, and sudo drops the caller's environment, so
+# both restore scripts must be handed that same store explicitly (retro#1264).
+if [[ $(grep -c -E 'SNAPSHOT_STORE_URL="\$SNAPSHOT_STORE_URL" bash "\$API_DIR/infra/restore_(atlas|state)\.sh"' <<<"$code") -eq 2 ]]; then
+  pass "restore reads both archives from the store it checked"
+else bad "a restore script is called without SNAPSHOT_STORE_URL=\$SNAPSHOT_STORE_URL"; fi
+# The store's CLI is named only in infra/snapshot_store.sh: no aws or gcloud call here.
+if grep -q -E '(^|[^[:alnum:]_.-])(aws|gcloud)([[:space:]]|$)' <<<"$code"; then
+  bad "the script calls aws or gcloud itself: $(grep -E '(^|[^[:alnum:]_.-])(aws|gcloud)([[:space:]]|$)' <<<"$code" | head -n1)"
+else pass "no direct aws or gcloud call: every snapshot step goes through snapshot_store.sh"; fi
+if awk '/^main\(\) \{/{on=1} on' "$SCRIPT" | grep -q -E '^\s*case "\$phase" in check\|restore\|batch\) use_store ;; esac$'; then
+  pass "check, restore and batch resolve the store once, in main()"
+else bad "main() does not call use_store for check, restore and batch"; fi
+bbody=$(body batch)
+pl=$(grep -n -F 'push_ok || die' <<<"$bbody" | cut -d: -f1)
+wl=$(grep -n -F 'store_write_ok || die' <<<"$bbody" | cut -d: -f1)
+il=$(grep -n -E '^\s*install_batch_unit$' <<<"$bbody" | cut -d: -f1)
+if [[ -n "$pl" && -n "$wl" && -n "$il" && $pl -lt $wl && $wl -lt $il ]]; then
+  pass "batch probes a store write after push access and before installing the loop"
+else bad "batch's store write probe is missing or out of place (push $pl, probe $wl, install $il)"; fi
 if awk '/^main\(\) \{/{on=1} on' "$SCRIPT" | grep -q -E '^\s*cd /( |$)'; then pass "main() leaves the caller's working directory"
 else bad "main() runs in the caller's working directory (as_ubuntu cannot read an IAP user's home)"; fi
 
@@ -185,6 +200,190 @@ set +e; calls=$(hook_run 0 1); rc=$?; set -e
 if [[ $rc -ne 0 && "$calls" != *"systemctl reload"* ]]; then
   pass "hook: a failed config test -> no reload, non-zero exit"
 else bad "hook with a bad config: rc=$rc calls=$calls"; fi
+
+# 7c. The snapshot store (retro#1264). check, restore and batch's write probe call
+# infra/snapshot_store.sh's functions as ubuntu, against the one store use_store resolved. Fake
+# gcloud, aws and systemctl map gs:// and s3:// to local dirs. AS_UBUNTU is `env -i`, which drops
+# the caller's environment the way sudo does, so a store call that is not handed its URL fails here.
+# The real gcloud on a workstation may reach the prod bucket: the section stops unless the fakes
+# come first on PATH, and every URL below is a fake one.
+F="$T/fake"
+mkdir -p "$F/bin"
+cat > "$F/bin/gcloud" <<'EOF'
+#!/bin/bash
+# fake `gcloud storage`: cp (to and from "-" too), ls <pattern>, objects describe, rm. gs://ro refuses writes.
+echo "gcloud $*" >> "$FAKE_ROOT/calls"
+fmt=; args=()
+for a in "$@"; do case "$a" in --no-user-output-enabled) ;; --format=*) fmt=${a#--format=} ;; *) args+=("$a") ;; esac; done
+p() { echo "$FAKE_ROOT/gs/${1#gs://}"; }
+[[ ${args[0]} == storage ]] || exit 2
+case "${args[1]}" in
+  cp) src=${args[2]} dst=${args[3]}
+      if [[ $dst == gs://* ]]; then
+        [[ $dst == gs://ro/* ]] && { echo "ERROR: (gcloud.storage.cp) HTTPError 403: vm-oracul does not have storage.objects.create access" >&2; exit 1; }
+        d=$(p "$dst"); mkdir -p "$(dirname "$d")"; cat "$src" > "$d"
+      else
+        s=$(p "$src"); [[ -e $s ]] || { echo "ERROR: $src not found: 404." >&2; exit 1; }
+        if [[ $dst == - ]]; then cat "$s"; else cp "$s" "$dst"; fi
+        # what the real CLI does when the streamed bytes fail its hash check: all data out, then rc 1
+        if [[ -n ${FAKE_BAD_HASH:-} ]]; then echo "ERROR: (gcloud.storage.cp) Source hash does not match destination hash" >&2; exit 1; fi
+      fi ;;
+  ls) rc=1; for f in $(p "${args[2]}"); do [[ -e $f ]] && { echo "gs://${f#"$FAKE_ROOT"/gs/}"; rc=0; }; done; exit $rc ;;
+  objects) f=$(p "${args[3]}"); [[ -e $f ]] || { echo "ERROR: ${args[3]} not found: 404." >&2; exit 1; }
+      [[ -n ${FAKE_DESCRIBE_EMPTY:-} ]] && exit 0
+      t=$(date -u -r "$f" '+%Y-%m-%dT%H:%M:%S+0000')   # the real CLI's format (gcloud 596)
+      if [[ $fmt == 'value(update_time)' ]]; then echo "$t"; else printf 'creation_time: %s\nupdate_time: %s\n' "$t" "$t"; fi ;;
+  rm) f=$(p "${args[2]}"); [[ -e $f ]] || exit 1; rm -f "$f" ;;
+  *) exit 2 ;;
+esac
+EOF
+cat > "$F/bin/aws" <<'EOF'
+#!/bin/bash
+# fake aws: s3 cp (to and from "-" too), s3 ls, s3 rm, s3api head-object --query LastModified.
+echo "aws $*" >> "$FAKE_ROOT/calls"
+args=(); skip=
+for a in "$@"; do
+  if [[ -n $skip ]]; then skip=; continue; fi
+  case "$a" in --region) skip=1 ;; --only-show-errors) ;; *) args+=("$a") ;; esac
+done
+p() { echo "$FAKE_ROOT/s3/${1#s3://}"; }
+case "${args[0]} ${args[1]}" in
+  "s3 cp") src=${args[2]} dst=${args[3]}
+      if [[ $dst == s3://* ]]; then d=$(p "$dst"); mkdir -p "$(dirname "$d")"; cat "$src" > "$d"
+      else s=$(p "$src"); [[ -e $s ]] || exit 1; if [[ $dst == - ]]; then cat "$s"; else cp "$s" "$dst"; fi; fi ;;
+  "s3 ls") pre=$(p "${args[2]}"); d=$(dirname "$pre"); b=$(basename "$pre"); [[ -d $d ]] || exit 1
+      for f in "$d"/"$b"*; do [[ -e $f ]] && echo "2026-12-01 00:00:00 1 $(basename "$f")"; done ;;
+  "s3 rm") f=$(p "${args[2]}"); [[ -e $f ]] || exit 1; rm -f "$f" ;;
+  "s3api head-object") set -- "${args[@]:2}"; b= k= q=
+      while [[ $# -gt 0 ]]; do case $1 in --bucket) b=$2; shift 2 ;; --key) k=$2; shift 2 ;; --query) q=$2; shift 2 ;; *) shift ;; esac; done
+      f="$FAKE_ROOT/s3/$b/$k"
+      [[ -e $f ]] || { echo "An error occurred (404) when calling the HeadObject operation: Not Found" >&2; exit 254; }
+      [[ $q == LastModified ]] && date -u -r "$f" '+%Y-%m-%dT%H:%M:%S+00:00' ;;
+  *) exit 2 ;;
+esac
+EOF
+printf '#!/bin/sh\ncase "$1" in is-active) [ "$2" = --quiet ] || echo inactive; exit 3 ;; is-enabled) echo disabled; exit 1 ;; esac\nexit 0\n' > "$F/bin/systemctl"
+chmod +x "$F/bin/gcloud" "$F/bin/aws" "$F/bin/systemctl"
+
+# Fixtures: two state archives, a per-cycle atlas archive (not a state key), latest.tgz and the
+# one-off extra, with the store times set by mtime.
+mkdir -p "$F/src/state/data/polymarket_paper" "$F/src/state/data/settlement_verdict_cache" \
+         "$F/src/state/oracle-series" "$F/src/atlas/atlas/c1" "$F/src/atlas/vault2/extractions" \
+         "$F/src/extra/raw_ingest" "$F/src/extra/v2_playground_jobs" "$F/gs/g/snapshots" "$F/gs/g/cutover"
+echo t > "$F/src/state/data/polymarket_paper/trades.jsonl"
+echo n > "$F/src/state/oracle-series/nodes.jsonl"
+echo '{}' > "$F/src/atlas/atlas/c1/entry_1.json"; echo '{}' > "$F/src/atlas/vault2/extractions/x.json"
+echo theirs > "$F/src/extra/raw_ingest/a.json"; echo j > "$F/src/extra/v2_playground_jobs/j.json"
+tar -czf "$F/gs/g/snapshots/state-2026-12-20T20-42-26Z.tgz" -C "$F/src/state" data oracle-series
+tar -czf "$F/gs/g/snapshots/state-2026-12-21T08-47-16Z.tgz" -C "$F/src/state" data oracle-series
+tar -czf "$F/gs/g/snapshots/2026-12-21T09-30-00Z.tgz" -C "$F/src/atlas" atlas vault2
+cp "$F/gs/g/snapshots/2026-12-21T09-30-00Z.tgz" "$F/gs/g/latest.tgz"
+tar -czf "$F/gs/g/cutover/extra.tgz" -C "$F/src/extra" raw_ingest v2_playground_jobs
+touch -d 2026-12-21T08:47:13Z "$F/gs/g/latest.tgz"
+touch -d 2026-12-21T09:00:00Z "$F/gs/g/cutover/extra.tgz"
+mkdir -p "$F/s3/b/snapshots"
+cp "$F/gs/g/latest.tgz" "$F/s3/b/latest.tgz"; touch -d 2026-12-01T10:00:00Z "$F/s3/b/latest.tgz"
+cp "$F/gs/g/snapshots/state-2026-12-20T20-42-26Z.tgz" "$F/s3/b/snapshots/state-2026-12-01T10-00-00Z.tgz"
+git init -q "$F/tm"
+(
+  set +e
+  export FAKE_ROOT="$F" PATH="$F/bin:$PATH"
+  unset SNAPSHOT_STORE_URL ATLAS_SNAPSHOT_BUCKET
+  # shellcheck source=../gce_cutover.sh
+  GCE_CUTOVER_LIB=1 source "$SCRIPT"
+  ok() { echo "ok   $*"; }
+  no() { echo "FAIL $*"; }
+  if [[ "$(command -v gcloud)" != "$F/bin/gcloud" || "$(command -v aws)" != "$F/bin/aws" ]]; then
+    no "the fake gcloud/aws are not first on PATH; store tests not run"; exit 1
+  fi
+  API_DIR="$ROOT"; STORE_LIB="$ROOT/infra/snapshot_store.sh"
+  AS_UBUNTU=(env -i "PATH=$PATH" "FAKE_ROOT=$F")
+  TM="$F/tm"; SERIES_DIR="$F/series"; MARKER="$F/no-marker"; RENEW_HOOK="$F/no-hook"
+
+  # Which store: the default, the old setting, a malformed URL.
+  [[ "$(unset SNAPSHOT_STORE_URL ATLAS_SNAPSHOT_BUCKET; use_store >/dev/null; echo "$SNAPSHOT_STORE_URL")" == gs://oracul-atlas-snapshots-654644841675 ]] \
+    && ok "use_store: GCS by default" || no "use_store default"
+  [[ "$(unset SNAPSHOT_STORE_URL; ATLAS_SNAPSHOT_BUCKET=b; use_store >/dev/null; echo "$SNAPSHOT_STORE_URL")" == s3://b ]] \
+    && ok "use_store: ATLAS_SNAPSHOT_BUCKET still means s3://<bucket>" || no "use_store ATLAS_SNAPSHOT_BUCKET"
+  (SNAPSHOT_STORE_URL=ftp://x; use_store >/dev/null 2>&1); [[ $? -eq 2 ]] \
+    && ok "use_store: a malformed URL exits 2" || no "use_store accepted ftp://"
+
+  SNAPSHOT_STORE_URL=gs://g
+  out=$(use_store); [[ "$out" == *"snapshot store: gs://g" ]] && ok "use_store logs the store" || no "use_store log: $out"
+  [[ "$(newest_state_key)" == state-2026-12-21T08-47-16Z.tgz ]] \
+    && ok "newest_state_key: the newest state-*.tgz, other snapshots ignored" || no "newest_state_key: $(newest_state_key)"
+  [[ "$(key_epoch latest.tgz)" == "$(date -u -d 2026-12-21T08:47:13Z +%s)" ]] \
+    && ok "key_epoch: the object's write time" || no "key_epoch latest.tgz: $(key_epoch latest.tgz)"
+  out=$(key_epoch nope.tgz 2>&1); rc=$?
+  [[ $rc -ne 0 && -z "$out" ]] && ok "key_epoch: a missing object fails, printing nothing" || no "key_epoch missing: rc=$rc out=$out"
+  out=$(AS_UBUNTU+=(FAKE_DESCRIBE_EMPTY=1); key_epoch latest.tgz 2>&1); rc=$?
+  [[ $rc -ne 0 && -z "$out" ]] && ok "key_epoch: an empty answer fails (date -d '' would be today)" || no "key_epoch empty: rc=$rc out=$out"
+
+  d="$F/restored"; mkdir -p "$d/raw_ingest"; echo mine > "$d/raw_ingest/a.json"
+  restore_extra cutover/extra.tgz "$d"; rc=$?
+  [[ $rc -eq 0 && -s "$d/v2_playground_jobs/j.json" && "$(cat "$d/raw_ingest/a.json")" == mine ]] \
+    && ok "restore_extra: unpacks the archive and keeps files already there" || no "restore_extra: rc=$rc"
+  restore_extra cutover/none.tgz "$d" 2>/dev/null; rc=$?
+  [[ $rc -ne 0 ]] && ok "restore_extra: a failed download fails the call" || no "restore_extra passed on a missing key"
+  mkdir -p "$F/restored-bad"
+  (AS_UBUNTU+=(FAKE_BAD_HASH=1); restore_extra cutover/extra.tgz "$F/restored-bad" 2>/dev/null); rc=$?
+  [[ $rc -ne 0 && -s "$F/restored-bad/v2_playground_jobs/j.json" ]] && ok "restore_extra: a download that fails after streaming everything fails the call (pipefail)" \
+    || no "restore_extra passed although the download failed its hash check"
+
+  : > "$F/calls"
+  out=$(store_write_ok 2>&1); rc=$?
+  [[ $rc -eq 0 && ! -e "$F/gs/g/snapshots/.gce-write-probe" ]] && grep -q 'storage cp .* gs://g/snapshots/.gce-write-probe' "$F/calls" \
+    && grep -q 'storage rm .*gs://g/snapshots/.gce-write-probe' "$F/calls" \
+    && ok "store_write_ok: writes the probe, deletes it, leaves nothing" || no "store_write_ok: rc=$rc out=$out"
+  out=$(SNAPSHOT_STORE_URL=gs://ro; store_write_ok 2>&1); rc=$?
+  [[ $rc -eq 1 && "$out" == *"cannot write gs://ro/snapshots/.gce-write-probe"*"403"* ]] \
+    && ok "store_write_ok: a refused write fails with the CLI's error" || no "store_write_ok on gs://ro: rc=$rc out=$out"
+
+  # The old store still works through the same helpers.
+  (
+    SNAPSHOT_STORE_URL=s3://b
+    [[ "$(newest_state_key)" == state-2026-12-01T10-00-00Z.tgz && "$(key_epoch latest.tgz)" == "$(date -u -d 2026-12-01T10:00:00Z +%s)" ]] \
+      && ok "s3: newest_state_key and key_epoch" || no "s3 reads: $(newest_state_key) $(key_epoch latest.tgz)"
+    store_write_ok >/dev/null 2>&1 && [[ ! -e "$F/s3/b/snapshots/.gce-write-probe" ]] \
+      && ok "s3: store_write_ok writes and deletes the probe" || no "s3 store_write_ok"
+  )
+
+  # check, the way main() calls it: use_store first. Not ready here (no certs, no push access).
+  out=$( (use_store; phase_check) 2>&1 ); rc=$?
+  [[ $rc -eq 1 && "$out" == *"newest state snapshot: state-2026-12-21T08-47-16Z.tgz"* \
+     && "$out" == *"latest.tgz: 2026-12-21T08:47:13Z"* && "$out" == *"cutover/extra.tgz: 2026-12-21T09:00:00Z"* \
+     && "$out" != *AWS* && "$out" != *"MISSING: readable"* ]] \
+    && ok "check reports the store's snapshot times" || no "check: rc=$rc out=$out"
+
+  # restore --dry-run: the freshness refusals, and the commands it would run.
+  rs() {  # <after> [skip-extra]; runs phase_restore under --dry-run, prints its log
+    AFTER=$1; AFTER_EPOCH=$(date -u -d "$1" +%s); SKIP_EXTRA=${2:-0}; DRY=1
+    (use_store >/dev/null; phase_restore) 2>&1
+  }
+  out=$(rs 2026-12-21T08:00:00Z); rc=$?
+  [[ $rc -eq 0 && "$out" == *"would run: as_ubuntu env WORKDIR=$TM DATA_DIR=$TM/data SNAPSHOT_STORE_URL=gs://g bash $ROOT/infra/restore_atlas.sh"* \
+     && "$out" == *"SERIES_DIR=$SERIES_DIR SNAPSHOT_STORE_URL=gs://g bash $ROOT/infra/restore_state.sh"* \
+     && "$out" == *"would run: restore_extra cutover/extra.tgz $TM/data"* ]] \
+    && ok "restore --dry-run: both restore scripts and the extra from the store it checked" || no "restore dry-run: rc=$rc out=$out"
+  [[ ! -e "$SERIES_DIR" && -z "$(ls "$TM/data" 2>/dev/null)" ]] && ok "restore --dry-run changes nothing" || no "restore --dry-run wrote"
+  out=$(rs 2026-12-21T08:47:15Z); rc=$?
+  [[ $rc -eq 1 && "$out" == *"latest.tgz ("*"is older than --after"* ]] && ok "restore refuses a stale latest.tgz" || no "stale latest: rc=$rc out=$out"
+  out=$(rs 2026-12-21T09:30:00Z); rc=$?
+  [[ $rc -eq 1 && "$out" == *"newest state snapshot state-2026-12-21T08-47-16Z.tgz is older than --after"* ]] \
+    && ok "restore refuses a stale state snapshot" || no "stale state: rc=$rc out=$out"
+  mv "$F/gs/g/cutover/extra.tgz" "$F/extra.tgz"
+  out=$(rs 2026-12-21T08:00:00Z); rc=$?
+  [[ $rc -eq 1 && "$out" == *"no gs://g/cutover/extra.tgz"*"--skip-extra"* ]] && ok "restore refuses without the extra" || no "no extra: rc=$rc out=$out"
+  out=$(rs 2026-12-21T08:00:00Z 1); rc=$?
+  [[ $rc -eq 0 && "$out" == *"WARN: --skip-extra"* && "$out" != *restore_extra* ]] \
+    && ok "restore --skip-extra (a rebuild) goes ahead without it" || no "skip-extra: rc=$rc out=$out"
+  out=$( (use_store >/dev/null; phase_check) 2>&1 )
+  [[ "$out" == *"cutover/extra.tgz: not in the store"* ]] && ok "check: says when the extra is not in the store" || no "check without extra: $out"
+  mv "$F/extra.tgz" "$F/gs/g/cutover/extra.tgz"
+) | tee "$T/store.out"
+grep -q '^FAIL' "$T/store.out" && fail=1
+if grep -q -E '^(gcloud|aws) .*(oracul-atlas-snapshots|truthmachine-atlas-snapshots)' "$F/calls" 2>/dev/null; then
+  bad "a store test reached a real bucket name"; fi
 
 # 8. Refusals that need no root: argument checks come first and exit 2.
 expect() {  # <rc> <what> <args...>

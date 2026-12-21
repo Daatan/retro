@@ -24,6 +24,8 @@ from forecast_api.source_identity import OUTLETS, canonical_source
     ("edition.cnn.com", "cnn.com"),
     ("news.walla.co.il", "walla.co.il"),
     ("en.globes.co.il", "globes.co.il"),
+    ("The Washington Post", "washingtonpost.com"),
+    ("Reuters", "reuters.com"),
 ])
 def test_names_of_one_outlet_share_its_board_name(name, board_name):
     assert canonical_source(name) == board_name

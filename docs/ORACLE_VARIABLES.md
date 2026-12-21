@@ -1878,8 +1878,9 @@ Small-tasks breakdown, in order:
   is looked up, so the two always agree. A listed domain also takes its
   subdomains. The ledger keeps the raw names, so a change to the list takes
   effect at the next rescore, with no re-ingest. A test keeps every domain that
-  `_DOMAIN_MAP` groups together merged here too. On the 2026-12-21 ledger the
-  board goes from 177 sources to 158. Each gunicorn
+  `_DOMAIN_MAP` groups together merged here too. Two names of one person (a
+  Telegram channel and their own site) are not merged. On the 2026-12-21 ledger the
+  board goes from 177 sources to 157. Each gunicorn
   worker re-reads the board within a minute of a change on disk
   (`shadow_refresh_loop`); before, only the worker that took the ingest did,
   and the other kept the old board until the daily refresh.
@@ -1904,11 +1905,11 @@ Small-tasks breakdown, in order:
   median and 1.13 at most, change the whole-percent figure on 19, change no
   pin, and narrow the range by 0.02 points at the median (−3.1 to +0.9). Mark
   chose to switch it on once the key is fixed (retro#1263), knowing the gain
-  is not measurable yet. With one source per outlet (same day, 158 sources):
+  is not measurable yet. With one source per outlet (same day, 157 sources):
   shadow 0.2090 against flat 0.2092, 42 better, 34 worse, 2 the same; weights
   0.750–1.112, mean 1.006. Against the board without the merge it moves a
   live number by 0.01 points at the median and 0.35 at most, and changes the
-  whole-percent figure on 6 of the 153.
+  whole-percent figure on 5 of the 153.
 - **The manual vault is legacy** — `data/leaderboard.json`, `data/events/*.json`
   and `tm.scorer.Scorer.run()` are retained *only* as the flag-off fallback and
   as test-fixture coverage. Nothing in production has called `Scorer.run()`

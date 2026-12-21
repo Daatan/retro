@@ -18,9 +18,11 @@ from __future__ import annotations
 
 from functools import lru_cache
 
-# canonical name -> the other names of the same outlet. The canonical name is the one with the
-# longest record on the 2026-12-21 board. Every domain listed (canonical or not) also takes its
-# subdomains: `uk.news.yahoo.com` -> `yahoo.com`, `en.globes.co.il` -> `globes.co.il`.
+# canonical name -> the other names of the same outlet. The canonical name is the outlet's own
+# domain: the one with the longest record on the 2026-12-21 board, or its main domain when none
+# is on it yet. Every domain listed (canonical or not) also takes its subdomains:
+# `uk.news.yahoo.com` -> `yahoo.com`, `en.globes.co.il` -> `globes.co.il`. Two names of one
+# person (a Telegram channel and their own site) are not merged here: that is Mark's call.
 OUTLETS: dict[str, tuple[str, ...]] = {
     "ynet.co.il": ("ynetnews.com", "Ynetnews"),
     "aljazeera.com": ("aljazeera.net", "Al Jazeera"),
@@ -35,6 +37,9 @@ OUTLETS: dict[str, tuple[str, ...]] = {
     "dailysabah.com": ("Daily Sabah",),
     "al-monitor.com": ("Al-Monitor",),
     "themedialine.org": ("The Media Line",),
+    "washingtonpost.com": ("The Washington Post",),
+    "timesofisrael.com": ("The Times of Israel",),
+    "reuters.com": ("Reuters",),
 }
 
 _EXACT: dict[str, str] = {

@@ -21,6 +21,7 @@ import json
 import pytest
 
 import tm.orchestrator as orch_mod
+import tm.runner as runner_mod
 from tm.config import settings as tm_settings
 from tm.models import ExtractionOutput, PredictionExtraction, is_negative_marker
 from tm.orchestrator import EXTRACTION_PROMPT_VERSION, Orchestrator, SearchMode
@@ -152,26 +153,32 @@ class TestMarkerWrite:
         assert not extract_path.exists()
 
     async def test_article_longer_than_the_context_window_is_asked_once(self, tmp_path, monkeypatch):
-        # retro#1206: Vertex's own text, as the runner reports it.
-        error = (
-            'litellm.ContextWindowExceededError: Vertex_aiException - {"error": {"code": 400, "message": '
-            '"The input token count exceeds the maximum number of tokens allowed (1048576)."}}'
-        )
-        orch, called, result, extract_path = await self._run(
-            tmp_path, monkeypatch,
-            lambda a: PipelineResult(
-                article=a, is_prediction=False, gatekeeper_reason="", error=error,
-                extractor_model=tm_settings.extractor_model,
-            ),
-        )
-        data = json.loads(extract_path.read_text())
+        # retro#1206. Through the real runner: the gatekeeper raises, and the marker the
+        # runner's result leads to must still count as current on the next cycle.
+        asked = []
+
+        async def overflowing_gate(**kwargs):
+            asked.append(kwargs["article_text"])
+            raise RuntimeError(
+                "litellm.ContextWindowExceededError: litellm.BadRequestError: ContextWindowExceededError: "
+                'Vertex_aiException - {"error": {"code": 400, "message": "The input token count exceeds the '
+                'maximum number of tokens allowed (1048576); input token count: 4855567."}}'
+            )
+
+        monkeypatch.setattr(runner_mod, "check_is_prediction", overflowing_gate)
+        monkeypatch.setattr(runner_mod, "update_cell", lambda *a, **k: None)
+        orch = _make_orch(tmp_path)
+        result = await orch.process_article(_raw_art(), _event(), _source())
+        # The error still reaches the cell, which records why it has no predictions.
+        assert "ContextWindowExceededError" in result.error
+
+        [marker] = (orch.vault_dir / "extractions").glob("*.json")
+        data = json.loads(marker.read_text())
         assert data["status"] == "input_too_long"
         assert data["extraction"] is None
-        # The error still reaches the cell, which records why it has no predictions.
-        assert result.error == error
-        assert called["n"] == 1
+
         assert await orch.process_article(_raw_art(), _event(), _source()) is None
-        assert called["n"] == 1
+        assert len(asked) == 1
 
     async def test_cut_off_answer_writes_no_marker(self, tmp_path, monkeypatch):
         # Output-side: the next answer can be shorter.

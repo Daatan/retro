@@ -151,7 +151,13 @@ async def lifespan(app: FastAPI):
     if settings.resolution_shadow_credibility_enabled:
         shadow_board = settings.resolved_resolution_leaderboard_path
         shadow_feedback = settings.resolved_resolution_feedback_path
-        await refresh_shadow_cache(shadow_board, shadow_feedback)
+        try:
+            await refresh_shadow_cache(shadow_board, shadow_feedback)
+        except Exception:  # noqa: BLE001 - logged, fail-open
+            # A worker must not fail to boot over an unreadable board: gunicorn halts the whole
+            # service when a worker exits during boot. Until the loop below reads the board (within
+            # a minute), the empty cache is under the global gate, so every source gets 1.0.
+            logger.exception("Resolution-shadow refresh failed at startup")
         # Every worker re-reads the board within a minute of an ingest in another worker,
         # instead of at the next daily refresh (retro#1263).
         refresh_tasks.append(asyncio.create_task(shadow_refresh_loop(shadow_board, shadow_feedback)))

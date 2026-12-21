@@ -55,11 +55,17 @@ MAX_FAILED_ATTEMPTS = 3
 #     the batch gate moved to Gemini 3.5 Flash-Lite on 2026-12-04, and one >1M-token article
 #     turned two cells from no_predictions into failed).
 #   - litellm's ContextWindowExceededError, its provider-neutral name for the same overflow.
-UNPROCESSABLE_ERROR_MARKERS = (
+# The input-side ones also get a negative marker (retro#1206): under `--retry-empty` the batch
+# re-opens `no_predictions` cells, so without a marker the same oversized articles were sent again
+# every cycle. The output-side one does not: a cut-off answer can come out shorter next time.
+INPUT_TOO_LONG_ERROR_MARKERS = (
     "Input Tokens Exceeded",
-    "The output is incomplete due to a max_tokens length limit",
     "The input token count exceeds the maximum number of tokens allowed",
     "ContextWindowExceededError",
+)
+UNPROCESSABLE_ERROR_MARKERS = (
+    *INPUT_TOO_LONG_ERROR_MARKERS,
+    "The output is incomplete due to a max_tokens length limit",
 )
 
 
@@ -74,6 +80,10 @@ def unprocessable_reason(message: Optional[str]) -> Optional[str]:
 
 def is_unprocessable_error(message: Optional[str]) -> bool:
     return unprocessable_reason(message) is not None
+
+
+def is_input_too_long_error(message: Optional[str]) -> bool:
+    return any(m in (message or "") for m in INPUT_TOO_LONG_ERROR_MARKERS)
 
 
 class Orchestrator:
@@ -508,13 +518,18 @@ class Orchestrator:
                 self.create_atlas_link(event["id"], source["id"], art_hash, extract_path, raw_art, event.get("outcome_date", ""))
             except Exception as e:  # noqa: BLE001 - logged, fail-open
                 console.print(f"    [bold red]Failed to save to vault:[/bold red] {str(e)}")
-        elif result.error is None:
+        elif result.error is None or is_input_too_long_error(result.error):
             # Definitive negative outcome (docs#57 item 2): the gatekeeper rejected
             # the article, or the gate passed but extraction produced nothing. Write
             # a marker so the next cycle skips the LLM instead of re-judging the same
-            # article every 5 minutes. Infra errors (result.error set) deliberately
-            # write NOTHING — they must stay retryable.
-            status = "gate_rejected" if not result.is_prediction else "no_predictions"
+            # article every 5 minutes. An article longer than the model's context window
+            # is as definitive (retro#1206): the marker goes stale when a model changes,
+            # which is the only thing that could make it fit. Every other error
+            # deliberately writes NOTHING — it must stay retryable.
+            if result.error:
+                status = "input_too_long"
+            else:
+                status = "gate_rejected" if not result.is_prediction else "no_predictions"
             console.print(f"    [yellow]Extraction resulted in 0 predictions ({status}).[/yellow]")
             try:
                 with open(extract_path, "w") as f:

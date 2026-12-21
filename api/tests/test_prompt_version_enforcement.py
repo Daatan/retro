@@ -3,12 +3,15 @@ rendered gatekeeper/extractor prompt text, *_PROMPT_VERSION must be bumped and
 docs/prompt_versions.lock.json updated to match — otherwise provenance.models'
 prompt_version label goes stale relative to what actually ran (retro#632).
 """
+import hashlib
 import json
 from pathlib import Path
 
 import pytest
+from tm import aggregator
+from tm.llm import rendered_response_schema
 
-from forecast_api import forecaster
+from forecast_api import forecaster, premise_verifier, settlement_verifier, subject_card
 
 LOCK_PATH = Path(__file__).resolve().parents[2] / "docs" / "prompt_versions.lock.json"
 
@@ -209,3 +212,39 @@ def test_every_appended_block_is_locked():
         "forecaster.PROMPT_TAIL_BLOCKS and the lock file's tail_blocks disagree about which "
         "blocks exist."
     )
+
+
+# ── the prompts outside the extractor and the gatekeeper (retro#1253) ────────
+
+OTHER_PROMPTS = {
+    "settlement_verifier": (
+        settlement_verifier.SETTLEMENT_VERIFIER_PROMPT_VERSION, settlement_verifier.PROMPT_PREFIX),
+    "premise_verifier": (premise_verifier.PREMISE_VERIFIER_PROMPT_VERSION, premise_verifier.PROMPT_PREFIX),
+    "subject_card": (subject_card.SUBJECT_CARD_PROMPT_VERSION, subject_card.PROMPT),
+    "aggregator": (aggregator.AGGREGATOR_PROMPT_VERSION, aggregator.AGGREGATOR_PROMPT),
+    "query_distill": (forecaster.QUERY_DISTILL_PROMPT_VERSION, forecaster.QUERY_DISTILL_PROMPT),
+}
+
+
+@pytest.mark.parametrize("name", sorted(OTHER_PROMPTS))
+def test_other_prompts_match_lock_file(name: str):
+    version, text = OTHER_PROMPTS[name]
+    entry = _lock()[name]
+    actual = {"version": version, "hash": hashlib.sha256(text.encode()).hexdigest()[:16], "chars": len(text)}
+    assert {k: entry[k] for k in actual} == actual, (
+        f"The '{name}' prompt and its lock entry disagree ({_delta(len(text), entry['chars'])}). If the "
+        "text changed, bump its *_PROMPT_VERSION, add a row to docs/PROMPT_VERSIONS.md, and update "
+        "docs/prompt_versions.lock.json."
+    )
+
+
+def test_subject_card_schema_matches_lock_file():
+    """The schema goes to the model on every call, and a cached card is only as good as its schema."""
+    schema = rendered_response_schema(subject_card.SubjectCard)
+    entry = _lock()["subject_card"]
+    assert entry["schema_hash"] == hashlib.sha256(schema.encode()).hexdigest()[:16], (
+        f"SubjectCard's rendered JSON schema changed ({_delta(len(schema), entry['schema_chars'])}). Bump "
+        "SUBJECT_CARD_PROMPT_VERSION (it is part of the cache key), add a row to docs/PROMPT_VERSIONS.md, "
+        "and update docs/prompt_versions.lock.json."
+    )
+    assert entry["schema_chars"] == len(schema)

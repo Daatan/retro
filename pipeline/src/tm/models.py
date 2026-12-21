@@ -1155,7 +1155,7 @@ class MatrixState(BaseModel):
 # Positive files written after this change carry `"status": "done"`; positive
 # files written before it have no `status` field at all — both are non-markers.
 
-NEGATIVE_MARKER_STATUSES = frozenset({"gate_rejected", "no_predictions"})
+NEGATIVE_MARKER_STATUSES = frozenset({"gate_rejected", "no_predictions", "input_too_long"})
 
 
 def is_negative_marker(ext_data: Any) -> bool:

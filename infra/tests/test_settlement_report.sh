@@ -29,7 +29,7 @@ shadow() { # ts would_block votes demoted outlets reasons qhash
     "$1" "$2" "$3" "$4" "$5" "$6" "$7"
 }
 verifier() { # ts settles errored enforced votes qhash
-  printf '%s,456 WARNING forecast_api.forecaster — event=settlement_verifier settles=%s errored=%s enforced=%s votes=%s cached=True samples=0 agree=0 question=%s reason='"'"'because'"'"'\n' \
+  printf '%s,456 WARNING forecast_api.forecaster — event=settlement_verifier settles=%s errored=%s enforced=%s votes=%s cached=True samples=0 agree=0 question=%s version=v1 prompt=0123456789ab carried=False reason='"'"'because'"'"'\n' \
     "$1" "$2" "$3" "$4" "$5" "$6"
 }
 

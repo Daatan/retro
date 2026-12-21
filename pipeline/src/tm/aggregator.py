@@ -21,6 +21,9 @@ from .model_roles import role_params, role_timeout_s
 
 STANCE_SPREAD_THRESHOLD = 0.4
 
+# Bump with any edit of AGGREGATOR_PROMPT: the text is locked by docs/prompt_versions.lock.json,
+# enforced in api/tests/test_prompt_version_enforcement.py (retro#1253).
+AGGREGATOR_PROMPT_VERSION = "v1"
 AGGREGATOR_PROMPT = """\
 You are a forensic intelligence analyst. You have been given a list of predictions \
 extracted from a **single news article** about a specific event. Different parts of the \

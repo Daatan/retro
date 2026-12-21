@@ -7,7 +7,8 @@ same rejected articles. These tests pin the new contract:
 
   - a definitive negative outcome (gate_rejected / no_predictions) writes a
     marker file to the article's extract_path;
-  - an infra error writes NOTHING (must stay retryable);
+  - so does an article longer than the model's context window (input_too_long, retro#1206);
+  - any other error writes NOTHING (must stay retryable);
   - a marker matching the current prompt_version + extractor/gatekeeper models
     suppresses re-extraction; any mismatch (prompt or model changed) or
     --force-reextract re-runs the LLM;
@@ -20,6 +21,7 @@ import json
 import pytest
 
 import tm.orchestrator as orch_mod
+import tm.runner as runner_mod
 from tm.config import settings as tm_settings
 from tm.models import ExtractionOutput, PredictionExtraction, is_negative_marker
 from tm.orchestrator import EXTRACTION_PROMPT_VERSION, Orchestrator, SearchMode
@@ -85,9 +87,10 @@ def _fake_runner(result_factory, called):
 
 
 class TestIsNegativeMarker:
-    def test_true_for_both_negative_statuses(self):
+    def test_true_for_every_negative_status(self):
         assert is_negative_marker(_marker("gate_rejected"))
         assert is_negative_marker(_marker("no_predictions"))
+        assert is_negative_marker(_marker("input_too_long"))
 
     def test_false_for_positive_files_old_and_new(self):
         # Pre-marker positive file: no status field at all.
@@ -147,6 +150,45 @@ class TestMarkerWrite:
             lambda a: PipelineResult(article=a, is_prediction=False, gatekeeper_reason="", error="bedrock 500"),
         )
         assert result.error == "bedrock 500"
+        assert not extract_path.exists()
+
+    async def test_article_longer_than_the_context_window_is_asked_once(self, tmp_path, monkeypatch):
+        # retro#1206. Through the real runner: the gatekeeper raises, and the marker the
+        # runner's result leads to must still count as current on the next cycle.
+        asked = []
+
+        async def overflowing_gate(**kwargs):
+            asked.append(kwargs["article_text"])
+            raise RuntimeError(
+                "litellm.ContextWindowExceededError: litellm.BadRequestError: ContextWindowExceededError: "
+                'Vertex_aiException - {"error": {"code": 400, "message": "The input token count exceeds the '
+                'maximum number of tokens allowed (1048576); input token count: 4855567."}}'
+            )
+
+        monkeypatch.setattr(runner_mod, "check_is_prediction", overflowing_gate)
+        monkeypatch.setattr(runner_mod, "update_cell", lambda *a, **k: None)
+        orch = _make_orch(tmp_path)
+        result = await orch.process_article(_raw_art(), _event(), _source())
+        # The error still reaches the cell, which records why it has no predictions.
+        assert "ContextWindowExceededError" in result.error
+
+        [marker] = (orch.vault_dir / "extractions").glob("*.json")
+        data = json.loads(marker.read_text())
+        assert data["status"] == "input_too_long"
+        assert data["extraction"] is None
+
+        assert await orch.process_article(_raw_art(), _event(), _source()) is None
+        assert len(asked) == 1
+
+    async def test_cut_off_answer_writes_no_marker(self, tmp_path, monkeypatch):
+        # Output-side: the next answer can be shorter.
+        _, _, _, extract_path = await self._run(
+            tmp_path, monkeypatch,
+            lambda a: PipelineResult(
+                article=a, is_prediction=False, gatekeeper_reason="",
+                error="The output is incomplete due to a max_tokens length limit.",
+            ),
+        )
         assert not extract_path.exists()
 
     async def test_positive_extraction_gets_status_done(self, tmp_path, monkeypatch):

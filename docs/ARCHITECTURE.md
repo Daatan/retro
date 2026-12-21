@@ -212,13 +212,13 @@ Used to compute per-category source accuracy scores for the forecasting model.
 ```
 
 A **negative-result marker** (Daatan/docs#57 item 2) has the same shape with
-`"status": "gate_rejected"` or `"status": "no_predictions"` and `"extraction": null`.
-It records that the article was already judged (gatekeeper rejected it, or the gate
-passed but nothing was extracted) so the 5-minute batch loop — which runs with
-`--retry-empty` — doesn't re-run the LLM on the same article every cycle. A marker
-only suppresses re-extraction while `prompt_version`, `extractor_model`, and
+`"status": "gate_rejected"`, `"no_predictions"` or `"input_too_long"` and `"extraction": null`.
+It records that the article was already judged (gatekeeper rejected it, the gate passed
+but nothing was extracted, or the article is longer than the model's context window) so
+the 5-minute batch loop — which runs with `--retry-empty` — doesn't re-run the LLM on the
+same article every cycle. A marker only suppresses re-extraction while `prompt_version`, `extractor_model`, and
 `gatekeeper_model` all still match the current settings; a prompt or model change
-invalidates it. Infra errors write no marker and stay retryable. Files written
+invalidates it. Any other error writes no marker and stays retryable. Files written
 before markers existed have no `status` field — they are positive extractions.
 Consumers globbing `vault2/extractions/` must filter markers via
 `tm.models.is_negative_marker` (orchestrator atlas-linking,

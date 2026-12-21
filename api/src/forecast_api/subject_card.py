@@ -69,7 +69,8 @@ from tm.model_roles import role_params, role_timeout_s
 
 logger = logging.getLogger(__name__)
 
-#: Part of the cache key — bump when PROMPT or the SubjectCard schema changes meaning.
+#: Part of the cache key — bump when PROMPT or the SubjectCard schema changes. Both are locked by
+#: docs/prompt_versions.lock.json (retro#1253).
 SUBJECT_CARD_PROMPT_VERSION = "v1"
 
 _MAX_ACTORS = 6

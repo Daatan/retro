@@ -24,6 +24,38 @@
     "schema_hash": "67bbd171f354042e",
     "schema_chars": 29701
   },
+  "settlement_verifier": {
+    "_comment": "retro#1253: settlement_verifier.PROMPT_PREFIX, the instructions of the check that lets a settled pin be published. The question and the facts follow it per call. A plain text call, so no schema.",
+    "version": "v1",
+    "hash": "a2d876abe71dbc12",
+    "chars": 1782
+  },
+  "premise_verifier": {
+    "_comment": "retro#1253: premise_verifier.PROMPT_PREFIX. A plain text call, so no schema.",
+    "version": "v1",
+    "hash": "49a63ebd43f9cdba",
+    "chars": 2270
+  },
+  "subject_card": {
+    "_comment": "retro#1253: subject_card.PROMPT and the SubjectCard schema. The version is part of the card cache's key, so a bump re-derives every card.",
+    "version": "v1",
+    "hash": "9c2b56d4c9295924",
+    "chars": 1214,
+    "schema_hash": "ef065a36e7177183",
+    "schema_chars": 1309
+  },
+  "aggregator": {
+    "_comment": "retro#1253: tm.aggregator.AGGREGATOR_PROMPT, batch lane. Its schema is PredictionExtraction, which the extractor's schema_hash already covers.",
+    "version": "v1",
+    "hash": "768a9ab2ee3f7b6d",
+    "chars": 1887
+  },
+  "query_distill": {
+    "_comment": "retro#1253: forecaster.QUERY_DISTILL_PROMPT, search keywords when the verbatim search finds nothing. A plain text call, so no schema.",
+    "version": "v1",
+    "hash": "02b7cdfb54a4c22c",
+    "chars": 193
+  },
   "tail_blocks": {
     "extractor.conditional": {
       "hash": "1fb88674cd6d4b35",

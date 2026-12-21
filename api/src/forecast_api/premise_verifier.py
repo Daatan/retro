@@ -38,6 +38,10 @@ from tm.model_roles import stage_call_params
 logger = logging.getLogger(__name__)
 
 
+#: Logged on every verdict (`version=`). Bump with any edit of PROMPT_PREFIX: the text is locked by
+#: docs/prompt_versions.lock.json (retro#1253).
+PREMISE_VERIFIER_PROMPT_VERSION = "v1"
+
 PROMPT_PREFIX = """You check whether a forecasting question is still open.
 
 You are given a QUESTION (optionally with its DEADLINE, and — when a

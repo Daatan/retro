@@ -24,6 +24,7 @@ from pathlib import Path
 
 from .config import settings
 from .resolution_scorer import count_resolutions, load_shadow_leaderboard
+from .source_identity import canonical_source
 
 logger = logging.getLogger(__name__)
 
@@ -228,10 +229,11 @@ def credibility_key(source_id: str, source_name: str) -> str:
     replayed from the ledger daatan pushes, and that ledger's `source` is the row's stored name,
     Oracul's own `source_name` (the search result's source, else that URL id): `ynet.co.il`, a
     Telegram channel's name. Asked by URL id, the resolution board missed 34% of the rows whose
-    source it scores, and those fell back to 1.0 (retro#1263). So the flag-ON path asks by name;
-    the flag-OFF path keeps the URL id and stays as it was.
+    source it scores, and those fell back to 1.0 (retro#1263). So the flag-ON path asks by name,
+    merged to its outlet's board name the way the board was replayed (`source_identity`); the
+    flag-OFF path keeps the URL id and stays as it was.
     """
-    return source_name if settings.resolution_shadow_credibility_enabled else source_id
+    return canonical_source(source_name) if settings.resolution_shadow_credibility_enabled else source_id
 
 
 def get_credibility_weight(source_id: str) -> float:

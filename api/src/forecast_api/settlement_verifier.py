@@ -68,6 +68,10 @@ from tm.model_roles import stage_call_params
 logger = logging.getLogger(__name__)
 
 
+#: Logged on every verdict (`version=`). Bump with any edit of PROMPT_PREFIX: the text is locked by
+#: docs/prompt_versions.lock.json (retro#1253).
+SETTLEMENT_VERIFIER_PROMPT_VERSION = "v1"
+
 # Principle-first, no worked examples and no numerals — same house style as the
 # extractor's own sections, and for the same reason: examples teach the shape of
 # the example, and the failures this catches are all shaped differently.

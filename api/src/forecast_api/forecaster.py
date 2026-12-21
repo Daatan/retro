@@ -229,15 +229,32 @@ from .settlement_semantic import (
     claim_subject_from_question,
     pin_survives,
 )
-from .settlement_verifier import SettlementVote, Verdict, build_prompt, verify_settlement
-from .premise_verifier import PremiseResult, premise_check_triggered, verify_premise
+from .settlement_verifier import (
+    SETTLEMENT_VERIFIER_PROMPT_VERSION,
+    SettlementVote,
+    Verdict,
+    build_prompt,
+    verify_settlement,
+)
+from .premise_verifier import (
+    PREMISE_VERIFIER_PROMPT_VERSION,
+    PremiseResult,
+    premise_check_triggered,
+    verify_premise,
+)
 from .extractor_shadow import fire_extractor_shadow
 from .gatekeeper_shadow import fire_gatekeeper_shadow
 from .jev_alt import fire_jev_class_alt, fire_jev_gate_alt
 from .jev_class import apply_jev_classes, fire_jev_class_shadow, jev_evidence_classes
 from .jev_shadow import (current_provider, evaluate_jev_gate, fire_jev_pass1, fire_jev_shadow, jev_pass1,
                          pass1_status, question_fingerprint, script_of, simplify_question)
-from .subject_card import SubjectCard, derive_subject_card, evaluate_subject_gate, gate_enforced_here
+from .subject_card import (
+    SUBJECT_CARD_PROMPT_VERSION,
+    SubjectCard,
+    derive_subject_card,
+    evaluate_subject_gate,
+    gate_enforced_here,
+)
 from .subject_card_store import get_subject_card, put_subject_card, subject_card_key
 
 
@@ -1538,8 +1555,10 @@ async def _apply_settlement_match_gate(
         # including one carried over from the previous verifier model, is never bypassed. A pin
         # that rests on any unchecked vote still goes through this gate in full.
         logger.info(
-            "event=settlement_verifier outcome=skipped reason=rows_verified votes=%d question=%s prompt=%s",
-            len(agg.settlement_vote_indices), _question_hash(question), prompt_fp,
+            "event=settlement_verifier outcome=skipped reason=rows_verified votes=%d question=%s "
+            "version=%s prompt=%s",
+            len(agg.settlement_vote_indices), _question_hash(question),
+            SETTLEMENT_VERIFIER_PROMPT_VERSION, prompt_fp,
         )
         return agg
     if verdict is None:
@@ -1565,10 +1584,11 @@ async def _apply_settlement_match_gate(
         verdict, rolled, agree = roll.verdict, roll.rolled, roll.agree
     logger.warning(
         "event=settlement_verifier settles=%s errored=%s enforced=%s votes=%d "
-        "cached=%s samples=%d agree=%d question=%s prompt=%s carried=%s reason=%r",
+        "cached=%s samples=%d agree=%d question=%s version=%s prompt=%s carried=%s reason=%r",
         verdict.settles, verdict.errored,
         settings.settlement_verifier_enforce and not verdict.settles and not verdict.errored,
-        len(votes), rolled == 0, rolled, agree, _question_hash(question), prompt_fp, carried,
+        len(votes), rolled == 0, rolled, agree, _question_hash(question),
+        SETTLEMENT_VERIFIER_PROMPT_VERSION, prompt_fp, carried,
         verdict.reason[:200],
     )
     if verdict.settles or verdict.errored or not settings.settlement_verifier_enforce:
@@ -1581,6 +1601,16 @@ async def _apply_settlement_match_gate(
     return rerun(cleared) or agg
 
 
+# Bump the version with any edit of the text: docs/prompt_versions.lock.json (retro#1253).
+QUERY_DISTILL_PROMPT_VERSION = "v1"
+QUERY_DISTILL_PROMPT = (
+    "Extract 4-6 concise search keywords from this forecasting question. "
+    "Output ONLY the keywords as a single line, space-separated. "
+    "No explanations, no punctuation, no quotes.\n\n"
+    "Question: {question}"
+)
+
+
 async def _distill_query(question: str) -> tuple[str, dict]:
     """Convert a long resolution-criterion question into 4-6 search keywords.
 
@@ -1590,12 +1620,7 @@ async def _distill_query(question: str) -> tuple[str, dict]:
     failed call reported, usually ``{}``) on any error — preserves existing
     behaviour, and the usage feeds the response's ``token_usage`` total.
     """
-    prompt = (
-        "Extract 4-6 concise search keywords from this forecasting question. "
-        "Output ONLY the keywords as a single line, space-separated. "
-        "No explanations, no punctuation, no quotes.\n\n"
-        f"Question: {question}"
-    )
+    prompt = QUERY_DISTILL_PROMPT.format(question=question)
     try:
         # Non-retrying variant: this runs inside the latency-bounded /forecast
         # path, so it must not inherit complete_text's [30,60,120] backoff.
@@ -3108,8 +3133,8 @@ async def _run_forecast_inner(
             )
             if subject_card is not None:
                 logger.info(
-                    "event=subject_card_derived question=%r actors=%r",
-                    req.question[:120],
+                    "event=subject_card_derived question=%r version=%s actors=%r",
+                    req.question[:120], SUBJECT_CARD_PROMPT_VERSION,
                     [(a.name_en, len(a.surface_forms)) for a in subject_card.actors],
                 )
                 if settings.subject_gate_cache_enabled:
@@ -3537,9 +3562,9 @@ async def _run_forecast_inner(
     if premise_task is not None:
         premise_verdict = await premise_task
         logger.warning(
-            "event=premise_verifier dead=%s errored=%s question=%s reason=%r",
+            "event=premise_verifier dead=%s errored=%s question=%s version=%s reason=%r",
             premise_verdict.dead, premise_verdict.errored,
-            _question_hash(req.question), premise_verdict.reason[:200],
+            _question_hash(req.question), PREMISE_VERIFIER_PROMPT_VERSION, premise_verdict.reason[:200],
         )
 
     if agg is None or agg.insufficient_reason is not None:

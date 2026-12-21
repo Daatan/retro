@@ -9277,7 +9277,7 @@
       "source_id": "nyt",
       "status": "no_predictions",
       "prediction_count": 0,
-      "error": "unprocessable article: The input token count exceeds the maximum number of tokens allowed",
+      "error": null,
       "failed_attempts": 2
     },
     "A18:aljazeera": {
@@ -16073,5 +16073,5 @@
       "failed_attempts": 0
     }
   },
-  "last_updated": "2026-12-17T03:20:33.669808"
+  "last_updated": "2026-12-21T18:49:31.693643"
 }

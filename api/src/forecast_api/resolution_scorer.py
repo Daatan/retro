@@ -22,6 +22,7 @@ resolution_author_leaderboard.json.
 import json
 import logging
 import math
+import os
 import re
 from pathlib import Path
 
@@ -221,7 +222,11 @@ def rescore_from_disk(ingest_path: Path, output_path: Path) -> dict:
     shadow_leaderboard.sort(key=lambda x: x["skill_conservative"], reverse=True)
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text(json.dumps(shadow_leaderboard, indent=2))
+    # Written beside the board, then renamed over it: with the credibility flag on, both workers
+    # re-read this file within a minute of a change, and must never see it half-written.
+    tmp_path = output_path.with_name(f".{output_path.name}.{os.getpid()}.tmp")
+    tmp_path.write_text(json.dumps(shadow_leaderboard, indent=2))
+    os.replace(tmp_path, output_path)
 
     summary = {
         "resolutions_total": len(records),

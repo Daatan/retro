@@ -397,3 +397,25 @@ class TestStartupWithTheFlagOn:
             assert set(leaderboard._shadow_cache) == {"ynet.co.il"}
             assert started == [(board, ledger)]
         assert leaderboard._shadow_mtimes is not None
+
+    def test_an_unreadable_board_does_not_stop_a_worker_booting(self, tmp_path, monkeypatch, caplog):
+        """gunicorn halts the service when a worker fails to boot; a half-written board must not do that."""
+        from fastapi.testclient import TestClient
+
+        from forecast_api import main as api_main
+
+        board, ledger = tmp_path / "board.json", tmp_path / "feedback.jsonl"
+        board.write_text('[{"id": "ynet.co.il", "brier_')
+        ledger.write_text("")
+        monkeypatch.setattr(settings, "resolution_shadow_credibility_enabled", True)
+        monkeypatch.setattr(settings, "resolution_leaderboard_path", board)
+        monkeypatch.setattr(settings, "resolution_feedback_path", ledger)
+        monkeypatch.setattr(leaderboard, "_shadow_cache", {})
+        monkeypatch.setattr(leaderboard, "_shadow_total_resolutions", 0)
+        monkeypatch.setattr(leaderboard, "_shadow_mtimes", None)
+        with caplog.at_level("ERROR"), TestClient(api_main.app) as client:
+            assert client.get("/health").status_code == 200
+            assert leaderboard.get_credibility_weight("ynet.co.il") == 1.0
+        assert "Resolution-shadow refresh failed at startup" in caplog.text
+        # Nothing was recorded as read, so the watch loop's first check reads the board again.
+        assert leaderboard._shadow_mtimes is None

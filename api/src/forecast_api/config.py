@@ -71,7 +71,8 @@ class ApiSettings(BaseSettings):
     # it, and /pool/aggregate reuses the stored value, so rows read while the
     # flag was on keep theirs until they are read again (retro#1263).
     # With the flag on the board is asked by the row's source NAME, not its URL
-    # id (leaderboard.credibility_key, retro#1263).
+    # id (leaderboard.credibility_key, retro#1263). On in production through
+    # infra/oracle-api.service.d/resolution-shadow-credibility.conf (retro#1263).
     resolution_shadow_credibility_enabled: bool = False
     # Global gate: scoreable resolutions (resolution_scorer.count_resolutions)
     # required before ANY source's shadow score is trusted; below it every

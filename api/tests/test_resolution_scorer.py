@@ -53,6 +53,25 @@ class TestRescoreFromDisk:
         board = {s["id"]: s for s in load_shadow_leaderboard(tmp_path / "out.json")}
         assert board["bbc"]["skill_conservative"] > board["blog"]["skill_conservative"]
 
+    def test_the_board_is_replaced_whole_never_written_in_place(self, tmp_path, monkeypatch):
+        """retro#1263: with the credibility flag on, workers re-read the board within a minute of a
+        change, so it is written beside the old one and renamed over it."""
+        out = tmp_path / "out.json"
+        out.write_text("[]")
+        old_inode = out.stat().st_ino
+        ingest = tmp_path / "in.jsonl"
+        _write_jsonl(ingest, [_record("p1", True, [_source("bbc", 0.8), _source("blog", -0.8)])])
+        renames = []
+        real_replace = resolution_scorer.os.replace
+        monkeypatch.setattr(resolution_scorer.os, "replace", lambda a, b: (renames.append((a, b)), real_replace(a, b)))
+
+        rescore_from_disk(ingest, out)
+
+        assert renames and renames[0][1] == out
+        assert out.stat().st_ino != old_inode
+        assert {s["id"] for s in load_shadow_leaderboard(out)} == {"bbc", "blog"}
+        assert sorted(p.name for p in tmp_path.iterdir()) == ["in.jsonl", "out.json"]
+
     def test_opinion_class_articles_are_excluded_from_scoring(self, tmp_path):
         ingest = tmp_path / "in.jsonl"
         _write_jsonl(ingest, [

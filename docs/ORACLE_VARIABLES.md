@@ -1658,8 +1658,10 @@ Open, in suggested order:
   → which sources contributed → retro scoring) — its own design pass, on par
   with the evidence pool / S2 above, not a quick fix. **That loop is now
   built (§9), and retro #337 wires it into `get_credibility_weight()` behind
-  `RESOLUTION_SHADOW_CREDIBILITY_ENABLED` — still off by default, so this
-  paragraph describes live behaviour until the flag is flipped.**
+  `RESOLUTION_SHADOW_CREDIBILITY_ENABLED`. The code default is still off; in
+  production it is switched on by the drop-in
+  `resolution-shadow-credibility.conf` (retro#1263, Mark's decision
+  2026-12-21), so this paragraph no longer describes live behaviour.**
 
 ## 9. Credibility feedback loop (scoped 2026-07-10)
 
@@ -1827,7 +1829,9 @@ Small-tasks breakdown, in order:
   alongside `predictions`, mirroring the author board.
 - **Cutover — the credibility signal is Brier, not `skill_conservative`
   (retro #337)** — `get_credibility_weight()` reads the resolution-shadow board
-  when `RESOLUTION_SHADOW_CREDIBILITY_ENABLED=true` (default **off**).
+  when `RESOLUTION_SHADOW_CREDIBILITY_ENABLED=true` (code default **off**; on
+  in production through `infra/oracle-api.service.d/resolution-shadow-credibility.conf`,
+  retro#1263).
   Measured before choosing: reusing the vault's `1.0 + skill_conservative/25`
   transform would have been a **no-op**. σ barely moves in these large
   multi-team OpenSkill matches, so `μ−3σ` stays pinned near 0 — weights spanned

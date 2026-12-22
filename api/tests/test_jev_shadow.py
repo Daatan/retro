@@ -263,12 +263,24 @@ def test_shadow_with_a_failed_pass1_logs_err_without_calls(caplog):
 
 
 def test_gate_verdict_and_fail_open():
-    assert js.evaluate_jev_gate({"nouls": [0.05, 0.1], "max_noul": 0.1}, 0.15) == (True, 0.1)
-    assert js.evaluate_jev_gate({"nouls": [0.05, 0.9], "max_noul": 0.9}, 0.15) == (False, 0.9)
-    assert js.evaluate_jev_gate({"max_noul": 0.15, "nouls": [0.15]}, 0.15) == (False, 0.15)  # threshold is inclusive
-    assert js.evaluate_jev_gate(None, 0.15) == (False, None)
-    assert js.evaluate_jev_gate({"err": "boom"}, 0.15) == (False, None)
-    assert js.evaluate_jev_gate({"skip": "no_key"}, 0.15) == (False, None)
+    assert js.evaluate_jev_gate({"nouls": [0.05, 0.1], "max_noul": 0.1}, 0.15, "Will X happen?") == (True, 0.1)
+    assert js.evaluate_jev_gate({"nouls": [0.05, 0.9], "max_noul": 0.9}, 0.15, "Will X happen?") == (False, 0.9)
+    assert js.evaluate_jev_gate({"max_noul": 0.15, "nouls": [0.15]}, 0.15, "Will X happen?") == (False, 0.15)  # threshold is inclusive
+    assert js.evaluate_jev_gate(None, 0.15, "Will X happen?") == (False, None)
+    assert js.evaluate_jev_gate({"err": "boom"}, 0.15, "Will X happen?") == (False, None)
+    assert js.evaluate_jev_gate({"skip": "no_key"}, 0.15, "Will X happen?") == (False, None)
+
+
+@pytest.mark.parametrize("question, skips", [
+    ("Putin will not be President by May 8, 2027.", False),
+    ("In the next elections, No single party will receive more than 25 seats.", False),
+    ("Trump won't visit Israel in 2026.", False),
+    ("Trump won’t visit Israel in 2026.", False),
+    ("Trump will visit Israel in 2026.", True),
+    ("Norway will notify NATO of a new note.", True),      # whole words only
+])
+def test_gate_never_skips_a_negated_question(question, skips):
+    assert js.evaluate_jev_gate({"nouls": [0.05], "max_noul": 0.05}, 0.15, question) == (skips, 0.05)
 
 
 def test_fire_pass1_keeps_a_strong_reference():

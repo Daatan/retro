@@ -1023,7 +1023,8 @@ class ApiSettings(BaseSettings):
     # criteria. With `jev_gate_enabled` pass 1 runs on every article that clears the
     # gatekeeper and logs `event=jev_gate would_skip=…` next to what Haiku then found (the
     # threshold is picked from that log, per script); with `jev_gate_enforce` an article
-    # below the threshold is not extracted at all (`outcome=jev_gated`). Fail-open: a Jev
+    # below the threshold is not extracted at all (`outcome=jev_gated`), unless the question
+    # is negated ("will not …", retro#1213). Fail-open: a Jev
     # error, timeout or missing key always extracts. The shadow (above) reuses the same
     # pass-1 call, so enabling both costs one selection request per article, not two.
     jev_gate_enabled: bool = False

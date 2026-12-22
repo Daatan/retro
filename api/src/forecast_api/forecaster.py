@@ -2341,7 +2341,7 @@ async def _process_article(
             )
         except Exception:  # noqa: BLE001 - fail open, including asyncio.TimeoutError
             jev_pass1_result = {"err": "gate_timeout"}
-        would_skip, max_noul = evaluate_jev_gate(jev_pass1_result, settings.jev_gate_threshold)
+        would_skip, max_noul = evaluate_jev_gate(jev_pass1_result, settings.jev_gate_threshold, question)
         # An uncalibrated Jev provider (retro#901, e.g. Clef before it is measured) runs log-only.
         # Checked after pass 1: that call is what resolves the provider on a fresh worker.
         if would_skip and jev_pass1_result is not None and current_provider().calibrated:
@@ -2421,7 +2421,7 @@ async def _process_article(
                     late = task.result() if not task.cancelled() and task.exception() is None \
                         else {"err": "pass1_task_failed"}
                     late = dict(late, late=True)
-                    ws, _ = evaluate_jev_gate(late, settings.jev_gate_threshold)
+                    ws, _ = evaluate_jev_gate(late, settings.jev_gate_threshold, question)
                     _log_jev_gate(late, would_skip=ws, n_preds=n_preds, text=text,
                                   language=language, url=url, prediction_id=prediction_id,
                                   question=question)
@@ -2429,7 +2429,7 @@ async def _process_article(
             except Exception:  # noqa: BLE001
                 jev_pass1_result = {"err": "pass1_task_failed"}
         if jev_pass1_result is not None:
-            would_skip, _ = evaluate_jev_gate(jev_pass1_result, settings.jev_gate_threshold)
+            would_skip, _ = evaluate_jev_gate(jev_pass1_result, settings.jev_gate_threshold, question)
             _log_jev_gate(jev_pass1_result, would_skip=would_skip, n_preds=len(extraction.predictions),
                           text=text, language=language, url=result.url, prediction_id=prediction_id,
                           question=question)

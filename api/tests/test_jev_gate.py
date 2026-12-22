@@ -59,7 +59,7 @@ def _fake_pass1(result, *, delay=0.0):
 
 
 async def _process(monkeypatch, *, enabled, enforce, pass1, extractor, threshold=0.15,
-                   timeout=8.0, shadow_wait=0.5, timings=None, debugs=None):
+                   timeout=8.0, shadow_wait=0.5, timings=None, debugs=None, question=QUESTION):
     monkeypatch.setattr(api_settings, "jev_gate_enabled", enabled)
     monkeypatch.setattr(api_settings, "jev_gate_enforce", enforce)
     monkeypatch.setattr(api_settings, "jev_gate_threshold", threshold)
@@ -72,7 +72,7 @@ async def _process(monkeypatch, *, enabled, enforce, pass1, extractor, threshold
     monkeypatch.setattr(forecaster, "extract_predictions", extractor)
     monkeypatch.setattr(tm_extractor, "enforce_deadline_arithmetic", lambda preds, dl, direction: preds)
     return await forecaster._process_article(
-        _sr(), QUESTION, max_article_chars=4000,
+        _sr(), question, max_article_chars=4000,
         timings=[] if timings is None else timings,
         article_debugs=[] if debugs is None else debugs,
         prediction_id="pid-1",
@@ -176,6 +176,19 @@ class TestJevGate:
         assert debugs[-1].outcome == "jev_gated" and debugs[-1].gate_passed is True
         assert "would_skip=True enforce=True max_noul=0.050 threshold=0.15 n_preds=skipped" in _gate_line(caplog)
         assert any("event=article_outcome outcome=jev_gated" in r.getMessage() for r in caplog.records)
+
+    async def test_enforce_extracts_a_low_article_for_a_negated_question(self, monkeypatch, caplog):
+        """retro#1213: 48% of the articles on this question were skipped, among them the one
+        that answers it. The low score is still logged."""
+        ex = _extractor_spy()
+        with caplog.at_level(logging.INFO, logger="forecast_api.forecaster"):
+            out = await _process(
+                monkeypatch, enabled=True, enforce=True, pass1=_fake_pass1(LOW), extractor=ex,
+                question="The next Israeli government will not include any ministers without portfolio.")
+        ex.assert_awaited_once()
+        assert out is not None
+        assert "would_skip=False enforce=True max_noul=0.050 threshold=0.15" in _gate_line(caplog)
+        assert not any("outcome=jev_gated" in r.getMessage() for r in caplog.records)
 
     async def test_uncalibrated_provider_never_skips(self, monkeypatch, caplog):
         """retro#901: with an uncalibrated provider (Clef) the gate only logs, even when the

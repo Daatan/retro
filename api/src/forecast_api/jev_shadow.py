@@ -589,13 +589,19 @@ def pass1_status(res: dict) -> str:
     return (res.get("skip") or err or "ok")[:80]
 
 
-def evaluate_jev_gate(pass1: Optional[dict], threshold: float) -> tuple[bool, Optional[float]]:
+# retro#1213: pass 1 scores articles too low on some questions phrased as something NOT happening.
+_NEGATED = re.compile(r"\b(?:not|no|never|cannot)\b|n['’]t\b", re.IGNORECASE)
+
+
+def evaluate_jev_gate(pass1: Optional[dict], threshold: float, question: str) -> tuple[bool, Optional[float]]:
     """(would_skip, max_noul). Fails open: no pass-1 result, a skip or an error → (False, None),
-    so an unreachable Jev never costs an article its Haiku extraction."""
+    so an unreachable Jev never costs an article its Haiku extraction. A negated question never
+    skips (retro#1213); its max_noul is still returned and logged. The rule reads English, the
+    language daatan's claims are stored in; a question in another language is gated as before."""
     if not pass1 or "nouls" not in pass1:
         return False, None
     max_noul = float(pass1["max_noul"])
-    return max_noul < threshold, max_noul
+    return max_noul < threshold and not _NEGATED.search(question), max_noul
 
 
 _SIMPLIFY_SYSTEM = (

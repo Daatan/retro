@@ -66,10 +66,13 @@ P and side; Energy has `p_brent`/`p_ttf` instead). `pool.csv` is the `POOL` arra
   then horizon filter (only `year_2022` / `next_months`; "prices are high today" is dropped),
   hindsight check, page-date check for every year, leg-scope guard (US-gas pieces cannot feed
   the TTF leg), dedupe per speaker and day.
-- **Rating.** Same `P = 0.5 + 0.5·stance` per leg; a stated probability wins. Price forecasts
-  follow a fixed clamp rule (Brent <90 −0.6 … ≥130 +0.6; TTF <100 −0.6 … ≥250 +0.6).
+- **Rating.** Same `P = 0.5 + 0.5·stance` per leg; a stated probability wins. For a price
+  forecast P comes from the named price alone (Brent <90 −0.6, <105 −0.4, <120 −0.1, <130 +0.3,
+  ≥130 +0.6; TTF <100 −0.6, <150 −0.4, <200 −0.1, <250 +0.3, ≥250 +0.6). Until 2026-12-22 the page
+  showed the model's own reading of priced statements (retro#1254): Brent "expect above" went
+  28% → 17%, TTF 57% → 53%. Statements with neither are marked `direction` in the CSV files.
 - **Table.** 211 rows, at most 15 per domain and 3 per speaker. Aggregates use the 264-row pool.
-- **Gaps.** Most articles name no price, so P is the model's directional reading, not a
-  calibrated probability. TTF coverage by banks and agencies is thin (18 and 4 statements).
+- **Gaps.** 64 of 76 gas statements and 55 of 202 oil statements name no price, so their P is the
+  model's directional reading. No P here is a calibrated probability. TTF coverage by banks and agencies is thin (18 and 4 statements).
 
 Working files (fetch lists, raw texts, rating JSONL) are kept outside the repo.

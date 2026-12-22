@@ -470,7 +470,7 @@ class TestReportKindAndConsensusView:
         # sensitive to this schema's SHAPE, wherever the change lands, and only a
         # per-rater A/B can say what an edit costs.
         assert props[props.index("reader_confidence"):] == [
-            "reader_confidence", "report_kind", "quantity", "tone", "voice",
+            "reader_confidence", "report_kind", "quantity", "tone", "voice", "betting_price",
         ]
 
     # --- consensus_view ---

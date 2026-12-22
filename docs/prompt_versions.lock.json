@@ -19,10 +19,10 @@
     "chars": 15049
   },
   "extractor": {
-    "version": "v19",
+    "version": "v20",
     "hash": "4ab6def15d19a57e",
-    "schema_hash": "67bbd171f354042e",
-    "schema_chars": 29701
+    "schema_hash": "728ebb57ea82b961",
+    "schema_chars": 30913
   },
   "settlement_verifier": {
     "_comment": "retro#1253: settlement_verifier.PROMPT_PREFIX, the instructions of the check that lets a settled pin be published. The question and the facts follow it per call. A plain text call, so no schema.",

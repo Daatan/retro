@@ -68,6 +68,7 @@ PREDICTION_FIELD_CONSUMERS = {
     "quantity": "build_claims_detail() -> ClaimDetail.quantity (retro#683)",
     "tone": "build_claims_detail() -> ClaimDetail.tone (retro#684)",
     "voice": "build_claims_detail() -> ClaimDetail.voice (retro#684)",
+    "betting_price": "extractor.py: enforce_betting_price() turns it into stance (retro#1252)",
 }
 
 # Every ExtractionOutput (article-level) field except `predictions` itself —

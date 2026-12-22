@@ -3696,6 +3696,22 @@ made Nova Lite worse (retro#683 v9b/v9c).
   six were projections. The whole field goes, because an undated remainder would read as a
   current level. It fails open on a missing date. Logs `event=quantity_dropped_future_as_of`.
 
+## 2026-12-22 — a quoted betting price sets the stance (retro#1252)
+
+`betting_price` (`{outcome, outcome_is, price}`, extractor prompt v20) is the bookmaker's price a
+quote gives, copied as written. The model says what the price pays out on and whether that is the
+related event, its opposite or something else. `enforce_betting_price` in
+`pipeline/src/tm/extractor.py` does the arithmetic (`tm/betting_odds.py`) on both lanes:
+
+- `related_event`: `stance = 2p - 1`; `its_opposite`: the mirror; `something_else`: no change.
+- Reads American (`+270`, and `270+` as Hebrew writes it), fractional (`5/2`) and decimal (`3.70`)
+  prices. `p` is the raw implied probability: the bookmaker's margin is not removed.
+- Only `stance` moves. `evidence_class`, `claim_strength` and `quantitative_estimate` stay, so a
+  bookmaker's figure keeps the weight of ordinary news (whether it should is retro#1246).
+- Does nothing on a settled claim, or when the price is unreadable or not in the quote.
+- Logs `event=betting_price_stance`, `event=betting_price_ignored`, `event=betting_price_malformed`.
+- The field is not on the wire: a stored row shows the corrected stance and the quote.
+
 ## 2026-10-19 — extractor on Claude Haiku 5.5 with adaptive thinking (retro#921, PR#965)
 
 `extractor_model` (`tm/config.py`) and the `oracle-api` pin (`extractor-model.conf`) are both

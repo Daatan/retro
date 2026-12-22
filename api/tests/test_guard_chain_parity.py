@@ -142,6 +142,7 @@ def _expected_batch() -> list[tuple[str, dict[str, Any]]]:
     return [
         ("flag_claim_stance_sign_conflicts", {}),
         ("enforce_relative_date_resolution", {"article_date": a.article_date}),
+        ("enforce_betting_price", {}),
         ("enforce_settlement_event_date", {"article_date": a.article_date, "claim_created_at": None}),
         ("enforce_quantity_observed_date", {"article_date": a.article_date}),
         ("enforce_precursor_cap", {}),
@@ -165,6 +166,7 @@ def _expected_live(article_date: str, text: str, *, criteria: str = LIVE_CRITERI
     return [
         ("flag_claim_stance_sign_conflicts", {}),
         ("enforce_relative_date_resolution", {"article_date": article_date}),
+        ("enforce_betting_price", {}),
         ("enforce_deadline_arithmetic",
          {"claim_deadline": k["claim_deadline"], "claim_direction": k["claim_direction"]}),
         ("enforce_settlement_event_date",

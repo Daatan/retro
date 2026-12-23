@@ -111,6 +111,9 @@ GUARD_CHAIN: tuple[GuardStep, ...] = (
     # every demotion above, so rows they took out of the net stay out.
     GuardStep("enforce_settlement_fact_signal_agreement",
               lambda p, c: _x.enforce_settlement_fact_signal_agreement(p)),
+    # An article cut off by a paywall casts no settlement vote (retro#1135). After the fact-lane
+    # check, which reads settled rows only and must still neutralise a contradictory one.
+    GuardStep("enforce_teaser_settlement", lambda p, c: _x.enforce_teaser_settlement(p, c.text)),
     # Log-only from here on. The same sign disagreement on any strong-stance claim (retro#602);
     # after the settled-only enforcement, so a neutralised row cannot also fire.
     GuardStep("audit_fact_signal_sign_mismatch", lambda p, c: _x.audit_fact_signal_sign_mismatch(p)),

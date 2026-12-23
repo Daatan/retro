@@ -1,5 +1,6 @@
 """tm.article_fetch — the shared article fetch/extract policy (retro#1119)."""
 
+import unicodedata
 from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock, patch
 
@@ -59,6 +60,28 @@ class TestPaywallStub:
         assert len(at_limit) == af.MIN_ARTICLE_CHARS
         assert not af.is_paywall_stub(at_limit)
         assert af.is_paywall_stub(at_limit[:-1])
+
+
+class TestEndsInPaywallCta:
+    LEAD = "Le gouvernement a annoncé jeudi un accord avec les syndicats. "
+
+    def test_a_teaser_of_any_length(self):
+        for n in (1, 20, 60):
+            assert af.ends_in_paywall_cta(self.LEAD * n + "Il vous reste 70 % de cet article à lire. "
+                                          "La suite est réservée aux abonnés.\n")
+        assert af.ends_in_paywall_cta("A short post. Subscribe for free to continue reading")
+
+    def test_decomposed_accents_match(self):
+        assert af.ends_in_paywall_cta(unicodedata.normalize("NFD", "La suite est réservée aux abonnés."))
+
+    def test_the_notice_far_above_the_end_is_not_a_teaser(self):
+        assert not af.ends_in_paywall_cta("La suite est réservée aux abonnés. " + self.LEAD * 10)
+
+    def test_a_subscription_promo_under_a_full_article_is_not(self):
+        assert not af.ends_in_paywall_cta(self.LEAD * 20 + "Become a subscriber. Create a free account.")
+
+    def test_empty(self):
+        assert not af.ends_in_paywall_cta("")
 
 
 # ── page date bound — news-indexer#533 ────────────────────────────────────────

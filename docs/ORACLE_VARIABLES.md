@@ -379,6 +379,15 @@ request does). Both omissions are declared in `tm.guards.LANE_EXCLUSIONS` (retro
 logs `eligible=`/`fired=`/`n=` once per call regardless of outcome, same convention as the guards
 above, so a future review has a real trigger-rate denominator.
 
+#### A paywall teaser may not settle — `enforce_teaser_settlement`
+
+An article whose text ends in a "the rest is for subscribers" notice was read only in part, so its
+claims keep their stance but lose `settled` (retro#1135). The notices are whole sentences in
+`tm.article_fetch.TEASER_ENDINGS`, looked for in the last 300 characters of a body of any length.
+In November 2026, 39 of 6,442 pushed articles ended this way, 38 of them from Le Monde. A preview
+with no notice (Bloomberg's, for example) is not caught. Logs `event=settlement_demoted
+reason=paywall_teaser`.
+
 #### A pushed source's whole text is a colon-terminated fragment or a very short teaser — `audit_pushed_title_fragment` (log-only)
 
 retro#770's own audit of the ten |stance| >= 0.95 outlier rows on one forecast found "an

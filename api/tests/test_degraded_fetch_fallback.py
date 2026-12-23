@@ -9,7 +9,8 @@ Daatan/news-indexer#277):
 1. Pre-check — known-degraded domains skip the live fetch and try the archive
    first; a miss falls through to a normal live fetch.
 2. Post-check — every other domain keeps live-fetch-first; on failure, try the
-   archive before giving up to the title+snippet fallback.
+   archive before giving up to the title+snippet fallback. A short live text is
+   compared with the archive too, in case the page served a preview (retro#1135).
 
 LLM and network are mocked throughout — deterministic, no Bedrock, no sockets.
 """
@@ -142,8 +143,28 @@ class TestFetchArticleTextArchivedFallback:
         assert out == self.FALLBACK
         mock_archived.assert_not_called()
 
+    def _live(self, live, archived, **kwargs):
+        with patch("tm.article_fetch.safe_get", return_value=_mock_response(200, "<html/>")), \
+             patch("tm.article_fetch.trafilatura.extract", return_value=live), \
+             patch.object(forecaster, "_fetch_archived_text", return_value=archived) as lookup:
+            return forecaster._fetch_article_text("https://a.com/x", self.FALLBACK, **kwargs), lookup
+
+    def test_a_live_preview_gives_way_to_a_much_longer_archived_body(self):
+        out, _ = self._live("p" * 700, "a" * 1400)
+        assert out == "a" * 1400
+
+    def test_a_short_live_text_stays_when_the_archive_is_not_much_longer(self):
+        for archived in (None, "", "a" * 300, "a" * 1399):
+            out, _ = self._live("p" * 700, archived)
+            assert out == "p" * 700
+
+    def test_the_preview_check_respects_try_archived_false(self):
+        out, lookup = self._live("p" * 700, "a" * 9000, try_archived=False)
+        assert out == "p" * 700
+        lookup.assert_not_called()
+
     def test_successful_live_fetch_does_not_consult_the_archive(self):
-        long_article = "A real article body. " * 100
+        long_article = "A real article body. " * 150
         with patch("tm.article_fetch.safe_get") as mock_get, \
              patch("tm.article_fetch.trafilatura.extract", return_value=long_article), \
              patch.object(forecaster, "_fetch_archived_text") as mock_archived:

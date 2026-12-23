@@ -1725,6 +1725,16 @@ def _resolve_article_date(result: SearchResult) -> str | None:
     return _date_from_url(result.url)
 
 
+# A live page can serve only the free start of an article that news-indexer archived in full
+# (retro#1135). Texts below the first number are checked against the archive, and an archived
+# body at least this many times longer replaces them. Of 1,054 such pages fetched live
+# 2026-12-10..23, 28 had one: 15 of them one Substack newsletter's previews (~700 chars live,
+# ~8,000 archived). Longer live texts are left alone: 2 of 242 had one, and /forecast reads only
+# the first `max_article_chars` (4,000) anyway.
+_PREVIEW_CHECK_MAX_CHARS = 3000
+_ARCHIVE_LONGER_FACTOR = 2
+
+
 def _fetch_article_text(url: str, fallback: str, *, try_archived: bool = True) -> str:
     """Fetch full article body with trafilatura; return fallback on error.
 
@@ -1747,7 +1757,8 @@ def _fetch_article_text(url: str, fallback: str, *, try_archived: bool = True) -
     ``tests/test_forecast_fetch_pinned.py`` pins all of it on the wire.
 
     ``try_archived`` (retro#520): on any failure below, try news-indexer's
-    archived-text lookup before giving up to ``fallback``. Set False by
+    archived-text lookup before giving up to ``fallback``; on a short success,
+    prefer the archived body when it is much longer (retro#1135). Set False by
     ``_process_article``'s known-degraded-domain pre-check, which already tried
     and missed that same lookup — avoids a redundant second call for a URL that's
     on the degraded-domain list but was never archived.
@@ -1772,6 +1783,15 @@ def _fetch_article_text(url: str, fallback: str, *, try_archived: bool = True) -
                 # and very short briefs.
                 outcome = "extracted_too_short"
             else:
+                if try_archived and extracted_len < _PREVIEW_CHECK_MAX_CHARS:
+                    full = _fetch_archived_text(url)
+                    if full and len(full) >= _ARCHIVE_LONGER_FACTOR * extracted_len:
+                        logger.info(
+                            "event=article_fetch outcome=preview url=%s status=%d "
+                            "extracted_len=%d archived_len=%d using=archived",
+                            url, status, extracted_len, len(full),
+                        )
+                        return full
                 logger.info(
                     "event=article_fetch outcome=ok url=%s status=%d extracted_len=%d",
                     url, status, extracted_len,

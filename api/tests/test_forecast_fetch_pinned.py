@@ -158,9 +158,22 @@ class TestFetchArticleTextPinned:
         assert "TABLECELLMARKER" not in out and "COMMENTMARKER" not in out
         assert len(origin.requests) == 1
         _assert_request(origin.requests[0], self.URL)
-        assert archive.calls == []
+        # A short text is compared with the archive (retro#1135); a miss keeps it.
+        assert len(archive.calls) == 1
+        _assert_archive_call(archive.calls[0], self.URL)
         assert _fetch_lines(caplog) == [
             f"event=article_fetch outcome=ok url={self.URL} status=200 extracted_len={len(expected)}"
+        ]
+
+    def test_preview_gives_way_to_the_archived_body(self, wire, caplog):
+        caplog.set_level(logging.INFO, logger=_LOGGER)
+        live = len(_expected_extract(_ARTICLE_HTML))
+        full = "a" * (2 * live)
+        wire({self.URL: (200, _ARTICLE_HTML, None)}, _Archive(full))
+        assert forecaster._fetch_article_text(self.URL, _FALLBACK) == full
+        assert _fetch_lines(caplog) == [
+            f"event=article_fetch outcome=preview url={self.URL} status=200 "
+            f"extracted_len={live} archived_len={2 * live} using=archived"
         ]
 
     def test_any_2xx_is_accepted(self, wire, caplog):
@@ -319,7 +332,7 @@ class TestProcessArticleDispatchPinned:
         out, gk = await _process(monkeypatch, _sr(url))
         assert out is not None
         assert gk.await_args.kwargs["article_text"] == _expected_extract(_ARTICLE_HTML)
-        assert len(origin.requests) == 1 and archive.calls == []
+        assert len(origin.requests) == 1 and len(archive.calls) == 1
         _assert_request(origin.requests[0], url)
 
     async def test_live_failure_then_archive(self, wire, monkeypatch):

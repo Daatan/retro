@@ -1,11 +1,11 @@
 """Gatekeeper coarse-gate calibration eval.
 
-NOT a CI test — it calls Bedrock (Nova-Micro). Run manually after any change to the
+NOT a CI test — it calls the model. Run manually after any change to the
 gatekeeper prompt or model to confirm the coarse gate keeps high recall on
 indirect-but-relevant evidence WITHOUT losing precision on different-matter / off-domain
 noise:
 
-    cd pipeline && AWS_REGION=us-east-1 .venv/bin/python eval_gatekeeper.py
+    cd pipeline && [GATE_MODEL=<id>] .venv/bin/python eval_gatekeeper.py
 
 Labels are the expected `is_prediction` for the (claim, article) pair, spanning multiple
 claim domains. Target is 100% / 100% on this set (retro#1024: v1 scored 3/6 REJ on the prod model id, v2 5/6); a regression here
@@ -19,7 +19,10 @@ from tm.gatekeeper import PROMPT_PREFIX, PROMPT_SUFFIX
 from tm.models import GatekeeperOutput
 from tm import llm
 
-GATE_MODEL = os.environ.get("GATE_MODEL", "bedrock/us.amazon.nova-micro-v1:0")  # prod id
+# What both gates run in prod (drop-ins gatekeeper-vertex-batch.conf and
+# gatekeeper-vertex-forecast.conf). Not settings.gatekeeper_model: off the prod box that is the
+# registry default, Nova Micro, which nothing runs.
+GATE_MODEL = os.environ.get("GATE_MODEL", "vertex_ai/gemini-3.5-flash-lite")
 
 # (claim, article, expected_is_prediction)
 CASES = [

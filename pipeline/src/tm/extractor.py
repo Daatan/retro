@@ -6,6 +6,7 @@ from datetime import date, timedelta
 from typing import Optional, Protocol
 from urllib.parse import urlparse
 
+from .article_fetch import ends_in_paywall_cta
 from .betting_odds import implied_probability, quote_states_price
 from .gatekeeper import has_no_article_page
 from .models import ExtractionOutput, PredictionExtraction
@@ -2776,6 +2777,31 @@ def _pushed_effective_len(stripped: str) -> int:
     ):
         stripped = stripped[:half]
     return len(_PUSHED_FRAGMENT_URL_RE.sub("", stripped).strip())
+
+
+def enforce_teaser_settlement(
+    predictions: list[PredictionExtraction],
+    text: str,
+) -> list[PredictionExtraction]:
+    """A teaser cut off by a paywall may not settle a question (retro#1135).
+
+    The extractor read the free opening of the article and nothing after it, so whatever
+    qualifies or denies the outcome further down is missing. The claim keeps its stance and
+    counts as ordinary evidence; only its settlement vote is cleared. Another outlet's full
+    report of the same outcome still settles.
+    """
+    if not any(p.settled for p in predictions) or not ends_in_paywall_cta(text):
+        return predictions
+    for p in predictions:
+        if not p.settled:
+            continue
+        logger.warning(
+            "event=settlement_demoted reason=paywall_teaser text_len=%d stance=%+.2f "
+            "certainty=%.2f claim=%r",
+            len(text), p.stance, p.claim_strength, p.claim[:120],
+        )
+        p.settled = False
+    return predictions
 
 
 def audit_pushed_title_fragment(

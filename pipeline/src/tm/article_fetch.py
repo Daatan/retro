@@ -11,6 +11,7 @@ paywall-stub check (which only ``/forecast`` had). They live here once:
 - :func:`extract_article_text` — trafilatura's main-text extraction, without
   comments or tables.
 - :func:`is_paywall_stub` — a short body carrying a subscribe/sign-in CTA.
+- :func:`ends_in_paywall_cta` — a body of any length cut off by one (retro#1135).
 - :func:`page_date_params` / :func:`reject_future_page_date` — the htmldate date
   bound ported from news-indexer#533.
 
@@ -24,6 +25,7 @@ on ``tm`` and never the reverse, so this is the one place both lanes can import.
 """
 
 import logging
+import unicodedata
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -96,6 +98,27 @@ def is_paywall_stub(text: str) -> bool:
     in its prose is not a paywall.
     """
     return len(text) < MIN_ARTICLE_CHARS and looks_like_paywall(text)
+
+
+# A free teaser ends with the publisher's own notice that the rest is for subscribers
+# (retro#1135). Whole sentences only, matched in the tail: unlike PAYWALL_MARKERS these are
+# read on bodies of any length, and "become a subscriber" also closes many complete articles.
+# Measured on November 2026's pushed articles: 38 Le Monde teasers and one Substack post, 353
+# to 2,505 characters long. Add a phrase when a real teaser shows it.
+TEASER_ENDINGS: tuple[str, ...] = (
+    "la suite est réservée aux abonnés",
+    "subscribe for free to continue reading",
+    "subscribe to continue reading",
+    "sign in to continue reading",
+    "log in to continue reading",
+)
+TEASER_TAIL_CHARS = 300
+
+
+def ends_in_paywall_cta(text: str) -> bool:
+    """True when ``text`` stops at a "the rest is for subscribers" notice, whatever its length."""
+    tail = unicodedata.normalize("NFC", text.rstrip()[-TEASER_TAIL_CHARS:]).lower()
+    return any(ending in tail for ending in TEASER_ENDINGS)
 
 
 # ── page date bound (ported from news-indexer#533) ─────────────────────────────

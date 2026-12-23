@@ -152,6 +152,7 @@ def _expected_batch() -> list[tuple[str, dict[str, Any]]]:
         ("enforce_decider_intent_stance_cap", {}),
         ("enforce_winner_entity_consistency", {"question": a.event_name}),
         ("enforce_settlement_fact_signal_agreement", {}),
+        ("enforce_teaser_settlement", {"text": a.text}),
         ("audit_fact_signal_sign_mismatch", {}),
         ("audit_named_entity_dyad_mismatch", {"question": a.event_name}),
         ("audit_quote_provenance_mismatch",
@@ -179,6 +180,7 @@ def _expected_live(article_date: str, text: str, *, criteria: str = LIVE_CRITERI
         ("enforce_decider_intent_stance_cap", {}),
         ("enforce_winner_entity_consistency", {"question": LIVE_QUESTION}),
         ("enforce_settlement_fact_signal_agreement", {}),
+        ("enforce_teaser_settlement", {"text": text}),
         # retro#1118: the one behaviour change. Log-only; was batch-only since PR#610.
         ("audit_fact_signal_sign_mismatch", {}),
         ("audit_named_entity_dyad_mismatch", {"question": LIVE_QUESTION}),

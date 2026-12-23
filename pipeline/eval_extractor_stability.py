@@ -1,8 +1,9 @@
 """Extractor stance/certainty stability eval (retro#519).
 
-NOT a CI test — it calls Bedrock (real cost, real latency). Run manually:
+NOT a CI test — it calls the model (real cost, real latency). Run manually; the default is the
+model in use, --models takes any litellm ids to compare:
 
-    cd pipeline && AWS_REGION=us-east-1 .venv/bin/python eval_extractor_stability.py
+    cd pipeline && .venv/bin/python eval_extractor_stability.py [--models <id> <id> ...]
 
 ## Background
 
@@ -29,8 +30,8 @@ the literal Le Monde article became fetchable for the first time — case 1 belo
 
 ## What this measures
 
-For each (real article, event, claim) case, run N times against each model in
-MODELS and record the primary elicited prediction's `stance`/`certainty`. Reports
+For each (real article, event, claim) case, run N times against each model
+and record the primary elicited prediction's `stance`/`certainty`. Reports
 range and population stdev per (model, case) — the stability question #519 asks,
 not accuracy (there's no "correct" stance being checked against a label here).
 
@@ -47,11 +48,12 @@ comparison of `sign(stance)` against a separately elicited `direction` field.
 
 No formal threshold yet (unlike eval_extractor_adjacent_events.py's false-settlement
 rate, there's no single agreed "acceptable variance" number for stance/certainty).
-Read the printed ranges/stdevs across models per case: a candidate model whose stdev
-is consistently and substantially lower than Nova Lite's, across all cases, is a
+Run it with --models <model in use> <candidate> and read the printed ranges/stdevs per
+case: a candidate whose stdev is consistently and substantially lower, across all cases, is a
 switch candidate — escalate to a human call either way, this script does not
 auto-decide (same policy as eval_extractor_adjacent_events.py).
 """
+import argparse
 import asyncio
 from collections import Counter, defaultdict
 from statistics import pstdev
@@ -59,20 +61,13 @@ from statistics import pstdev
 from tm.config import settings
 from tm.extractor import extract_predictions
 
-# Models to compare. Explicit Haiku ID listed separately (not just
-# settings.extractor_model) so the comparison is meaningful even off the live host,
-# where oracle-api's systemd drop-in isn't present and settings.extractor_model
-# resolves to the Nova Lite default; deduped so the same model is never tested (and
-# paid for) twice.
-_LIVE_HAIKU_MODEL = "bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0"
-MODELS = list(dict.fromkeys([
-    "bedrock/amazon.nova-lite-v1:0",
-    _LIVE_HAIKU_MODEL,
-    settings.extractor_model,
-]))
+# The default is the model in use: `settings.extractor_model` is the `extractor` role of
+# models.yaml unless EXTRACTOR_MODEL overrides it. Name others with --models to compare; ids on
+# bedrock/ or a Claude model are paid in cash.
+MODELS = [settings.extractor_model]
 
 # Matches the original WhatsApp report's run count (10) closely enough to be
-# comparable while keeping the 3-case x 3-model matrix affordable; the 2026-08-12
+# comparable while keeping a comparison of several models affordable; the 2026-08-12
 # re-test used 8.
 RUNS_PER_CASE = 8
 
@@ -205,9 +200,14 @@ def _sign_histogram(values: list[float]) -> str:
     return f"+{c.get(1, 0)}/-{c.get(-1, 0)}/0x{c.get(0, 0)}"
 
 
-async def main() -> None:
+def _cell(stats: dict, key: str) -> str:
+    """One summary number, or `n/a` below two stances: 0.000 there would read as "unanimous"."""
+    return f"{stats[key]:.3f}" if stats.get("n_stances", 0) >= 2 else "n/a"
+
+
+async def main(models: list[str]) -> None:
     summary = defaultdict(dict)
-    for model in MODELS:
+    for model in models:
         print(f"\n=== {model} ===")
         for case in CASES:
             results = await _run_case(model, case)
@@ -224,6 +224,7 @@ async def main() -> None:
                 "no_prediction": no_prediction,
                 "sign_flip_rate": sign_flip_rate,
                 "sign_histogram": _sign_histogram(stances) if stances else "-",
+                "n_stances": len(stances),
             }
             print(
                 f"  {case['name']}: n={n_predictions}/{RUNS_PER_CASE} "
@@ -236,26 +237,27 @@ async def main() -> None:
 
     print("\n=== Summary (stance SIGN-FLIP RATE by case x model — 0.000 = direction unanimous) ===")
     print("  The retro#545 statistic: how often the same article votes the opposite way.")
-    header = "  case".ljust(38) + "".join(m.split("/")[-1][:24].ljust(28) for m in MODELS)
+    header = "  case".ljust(38) + "".join(m.split("/")[-1][:24].ljust(28) for m in models)
     print(header)
     for case_name, by_model in summary.items():
         row = f"  {case_name}".ljust(38)
-        for model in MODELS:
+        for model in models:
             stats = by_model.get(model, {})
-            rate = stats.get("sign_flip_rate", float("nan"))
-            row += f"{rate:.3f}  ({stats.get('sign_histogram', '-')})".ljust(28)
+            row += f"{_cell(stats, 'sign_flip_rate')}  ({stats.get('sign_histogram', '-')})".ljust(28)
         print(row)
 
     print("\n=== Summary (stance stdev by case x model — lower is more stable) ===")
-    header = "  case".ljust(38) + "".join(m.split("/")[-1][:24].ljust(28) for m in MODELS)
+    header = "  case".ljust(38) + "".join(m.split("/")[-1][:24].ljust(28) for m in models)
     print(header)
     for case_name, by_model in summary.items():
         row = f"  {case_name}".ljust(38)
-        for model in MODELS:
+        for model in models:
             stats = by_model.get(model, {})
-            row += f"{stats.get('stance_stdev', float('nan')):.3f}".ljust(28)
+            row += _cell(stats, "stance_stdev").ljust(28)
         print(row)
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--models", nargs="+", default=MODELS, help="litellm model ids to compare")
+    asyncio.run(main(list(dict.fromkeys(ap.parse_args().models))))

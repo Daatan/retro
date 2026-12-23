@@ -1,18 +1,17 @@
 """Extractor false-settlement / adjacent-event calibration eval.
 
-NOT a CI test — it calls Bedrock. Run manually before changing the extractor prompt
-OR the extractor model, and whenever re-evaluating whether a cheaper model than the
-live Claude Haiku 4.5 override can be trusted:
+NOT a CI test — it calls the model. Run manually before changing the extractor prompt OR the
+extractor model. The default is the model in use:
 
-    cd pipeline && AWS_REGION=us-east-1 .venv/bin/python eval_extractor_adjacent_events.py
+    cd pipeline && .venv/bin/python eval_extractor_adjacent_events.py
     # any litellm model ids (retro#911):
-    ... eval_extractor_adjacent_events.py --models bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0 vertex_ai/gemini-3.8-flash
+    ... eval_extractor_adjacent_events.py --models vertex_ai/gemini-3.8-flash <candidate>
 
 ## Background
 
 The 2026-07-11/12 Illouz/Likud incident (a member leaving a party scored settled=true
 for "a party withdraws from the race") is the single measured case behind the
-extractor's Haiku override — see docs/ORACLE_VARIABLES.md and
+extractor's move off Nova Lite — see docs/ORACLE_VARIABLES.md and
 tests/test_extractor_prompt.py. That A/B only ever tested ONE incident article; this
 script widens the same methodology (temp default, n runs per case, count false
 settlements) across the categories the prompt itself enumerates
@@ -23,12 +22,12 @@ see tests/test_extractor_prompt.py's de-naming note).
 
 ## What this measures
 
-For each (article, event, expected_settled) case, run N times against each model in
-MODELS and count how many runs settle the event POSITIVELY (`settled=True` with
+For each (article, event, expected_settled) case, run N times against each model
+and count how many runs settle the event POSITIVELY (`settled=True` with
 `stance > 0`) when `expected_settled` is False — a false settlement is the single highest-impact failure mode this prompt
 guards against (it feeds directly into forecast resolution). This does NOT replace a
 full quality eval — it's a fast, targeted regression/comparison check on exactly the
-failure class that motivated the current model choice.
+failure class that motivated leaving Nova Lite.
 
 ## Go/no-go (see the cost-reduction plan this script was built for)
 
@@ -49,18 +48,10 @@ from tm.extractor import PROMPT_PREFIX, PROMPT_SUFFIX
 from tm.models import ExtractionOutput
 from tm import llm
 
-# Models to compare. settings.extractor_model is whatever's actually configured in
-# THIS environment — the Haiku override only applies where oracle-api's systemd
-# drop-in is present (i.e. on the live host), so running this locally will usually
-# just resolve to the Nova Lite default. The explicit Haiku ID is listed separately
-# so the comparison is meaningful even when run off the live host; deduped so the
-# same model is never tested (and paid for) twice.
-_LIVE_HAIKU_MODEL = "bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0"
-MODELS = list(dict.fromkeys([
-    "bedrock/amazon.nova-lite-v1:0",
-    _LIVE_HAIKU_MODEL,
-    settings.extractor_model,
-]))
+# The default is the model in use: `settings.extractor_model` is the `extractor` role of
+# models.yaml unless EXTRACTOR_MODEL overrides it. Name others with --models to compare; ids on
+# bedrock/ or a Claude model are paid in cash.
+MODELS = [settings.extractor_model]
 
 RUNS_PER_CASE = 10
 
@@ -162,6 +153,18 @@ CASES = [
 ]
 
 
+# Below this share of answered runs there is no verdict: failed calls are not counted, so a model
+# that answered nothing used to score 0/0 = 0%, a GO.
+MIN_ANSWERED = 0.9
+
+
+def _verdict(results: list[bool], expected: int) -> str:
+    if len(results) < expected * MIN_ANSWERED:
+        return f"NO VERDICT ({expected - len(results)} of {expected} runs failed)"
+    rate = _settlement_rate(results)
+    return "HARD NO-GO" if rate >= 0.30 else "GO" if rate <= 0.10 else "ESCALATE TO HUMAN CALL"
+
+
 def _settlement_rate(results: list[bool]) -> float:
     return sum(results) / len(results) if results else 0.0
 
@@ -210,11 +213,7 @@ async def main(models: list[str]) -> None:
     print("\n=== Summary (false-settlement rate across all cases) ===")
     for model, results in summary.items():
         rate = _settlement_rate(results)
-        verdict = (
-            "HARD NO-GO" if rate >= 0.30 else
-            "GO" if rate <= 0.10 else
-            "ESCALATE TO HUMAN CALL"
-        )
+        verdict = _verdict(results, len(CASES) * RUNS_PER_CASE)
         print(f"  {model}: {sum(results)}/{len(results)} = {rate:.0%} — {verdict}")
 
 

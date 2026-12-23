@@ -28,8 +28,13 @@ _BITS = 64
 
 
 def _shingles(text: str, n: int = 3) -> list[str]:
-    """Word n-grams from normalised text."""
-    words = re.findall(r"[a-z0-9]+", text.lower())
+    """Word n-grams from normalised text, in any script.
+
+    `[a-z0-9]+` gave a Hebrew or Russian article no shingles at all, so every one of them had
+    fingerprint 0 and was a "near-duplicate" of the last one stored. For ASCII text the words, and
+    so the stored fingerprints, are the same as before.
+    """
+    words = re.findall(r"[^\W_]+", text.lower())
     return [" ".join(words[i : i + n]) for i in range(len(words) - n + 1)]
 
 
@@ -91,6 +96,8 @@ class SimhashIndex:
         if not self._index:
             return None
         h = simhash(text)
+        if h == 0:  # no shingles: nothing to compare
+            return None
         for stored_hex, art_hash in self._index.items():
             stored = int(stored_hex, 16)
             if hamming(h, stored) <= HAMMING_THRESHOLD:
@@ -100,5 +107,7 @@ class SimhashIndex:
     def add(self, art_hash: str, text: str) -> None:
         """Register a new article in the index."""
         h = simhash(text)
+        if h == 0:  # no shingles: every other empty text would match it
+            return
         self._index[format(h, "016x")] = art_hash
         self._dirty = True

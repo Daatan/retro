@@ -552,7 +552,8 @@ creation and service start, restoring `latest.tgz` if `data/atlas/` is empty.
 `oracle-api.service` reads it as its `EnvironmentFile` and `ec2_run.sh` sources it for the batch
 loop. The code has no cloud secret-store fallback: `_secret()` (`web_search.py`), the Jev provider
 and its keys (`jev_shadow.py`) and `duel_report.py` read env vars only. A new or rotated key goes
-live when the `.env` is rewritten and the services restart (restart, not reload).
+live when the `.env` is rewritten and the services restart (restart, not reload): `docs/ORACLE_DEPLOY.md`,
+"Changing `.env` on the live VM".
 
 | Env var | Used by |
 |---|---|
@@ -579,15 +580,11 @@ live when the `.env` is rewritten and the services restart (restart, not reload)
 > (`deploy-oracle.yml` is deleted). `/retro/prod/secrets/SERPER_API_KEY` is still read by
 > `ec2_bootstrap.sh` (→ `SERPERDEV_KEY`, `gnews_ingest.py` URL resolution only), an EC2-only script.
 
-Remaining secrets stay in AWS Secrets Manager (`eu-central-1`):
+No secret is read from AWS Secrets Manager. The two entries this page used to list,
+`daatan/openrouter-api-key` and `daatan/github-pat`, no longer exist (retro#1093). Only
+`infra/ec2_bootstrap.sh`, a script for the destroyed EC2 box, still asks for them. The batch loop's
+push credential on the VM is set up by hand (`docs/ORACLE_DEPLOY.md`, "The cutover").
 
-| Secret name | Used by |
-|---|---|
-| `daatan/openrouter-api-key` | No longer an LLM fallback: there is no OpenRouter LLM path in code (`tm.llm` calls go to Bedrock, plus `/relevance` on Vertex). `infra/ec2_bootstrap.sh` still requires it (exits without it) and writes it to `OPENROUTER_API_KEY`, which only sets litellm's global key — ignored for `bedrock/*` and `vertex_ai/*`. Jev's OpenRouter key is a separate env var, `OPENROUTER_JEV_API_KEY` (above). |
-| `daatan/github-pat` | Push `factum_atlas.html` to repo |
-
-> **Note (resolved 2026-07-14):** these entries were originally created under `openclaw/*` (a decommissioned stack's namespace). PR #198 pointed the *code* at `daatan/*`; the `daatan/*` Secrets Manager entries existed to match, and the `openclaw/*` copies were retained but read by nothing. Search-provider keys have since moved again, off `daatan/*` Secrets Manager and onto the `/retro/prod/secrets/*` SSM parameters above (docs#122).
->
 > **A missing secret does not fail loudly here.** `_secret()` returns `None` on a miss and the provider is then treated as *not configured* and skipped — no exception, only a WARNING line (summarised by `_log_unresolved_secrets()`, one `event=search_secret_missing secret=…` line per key), so the search chain just gets quieter. After adding or renaming any provider secret, check its name in the VM's `.env` and grep `oracle_log.txt` for `event=search_secret_missing` after the restart. `infra/check_keys.sh` is legacy: it tests only the SSM copies, over SSM on the destroyed EC2 box.
 
 ### Bootstrap on an existing EC2 instance

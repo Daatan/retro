@@ -1,17 +1,13 @@
 # Oracul API — Deploy
 
-Zero-downtime deploy flow for the Oracul API. Since the step-3 cutover (2026-12-05,
-Daatan/platform#72) the box is the GCE VM `oracul`. Before that it was the retro EC2 box.
-
-> **The EC2 box was destroyed on 2026-12-13 (Daatan/platform#76).** Its Terraform resources
-> (instance, Elastic IP, daily snapshots) and its deploy workflow `deploy-oracle.yml` are deleted
-> from this repo. There is no EC2 rollback any more. Every passage below about the fenced box,
-> `deploy-oracle.yml`, `confirm=EC2-ROLLBACK` or a rollback to EC2 is history, kept until the doc
-> sweep in retro#1175 and retro#1183.
+Zero-downtime deploy flow for the Oracul API. The box is the GCE VM `oracul`, live since 2026-12-05
+(Daatan/platform#72). The EC2 box it replaced was destroyed on 2026-12-13 (Daatan/platform#76), and
+there is no EC2 rollback. How deploys to that box worked is in
+[the last version of this page that described it](https://github.com/Daatan/retro/blob/4042cf354e/docs/ORACLE_DEPLOY.md).
 
 ## Topology
 
-One box (the GCE VM `oracul`; the EC2 box before 2026-12-05), **two independent checkouts** of this repo:
+One box, the GCE VM `oracul`, **two independent checkouts** of this repo:
 
 | Path | Role | Git lifecycle |
 |------|------|---------------|
@@ -221,13 +217,11 @@ Switching on the VM therefore means three steps:
 2. the VM's `.env` rewritten from it;
 3. a restart of `oracle-api` (restart, not reload: an environment change needs a restart).
 
+The commands for all three are in "Changing `.env` on the live VM" below. `JEV_GATE_THRESHOLD`
+changes with the provider, in the same restart (below the table).
+
 If the new provider is `typesafe`, the same version must carry `TYPESAFE_API_KEY`. Never leave
 that key set next to another provider (the key precedence hazard below; Daatan/platform#81).
-
-`infra/gce_bootstrap.sh` writes `.env` from `oracul-env`. On 2026-12-05 a standby dispatch of
-`deploy-oracle-gce.yml` ran it. On the active VM that workflow runs `deploy_oracle.sh` instead,
-which does not re-read `oracul-env`. A procedure for step 2 on the active VM is still to be
-written (retro#1183).
 
 | Name | Endpoint | Model | Key (env var) | Calibrated |
 |---|---|---|---|---|
@@ -281,13 +275,131 @@ service environment would therefore send the TypeSafe key to whichever provider 
 (OpenRouter, Cloudflare). Prod leaves it unset, so each provider reads its own key from the
 environment (on the GCE VM, `oracul-env`; Daatan/platform#81, #108).
 
+## Changing `.env` on the live VM
+
+`/home/ubuntu/truthmachine/.env` is a copy of Secret Manager `oracul-env` (project `daatan`). No
+deploy re-reads the secret, so a new key or setting reaches the live VM only this way.
+
+> **Not yet run on the VM as written.** The commands were tested against stand-ins with dummy
+> values (retro#1183). They follow the scripts used for the Jev provider in December 2026, which
+> edited the `.env` line in place, and the write step of `infra/gce_bootstrap.sh`. A person runs
+> them, not an agent: they handle live keys.
+
+**Before you start**
+
+- **Change the secret first, then the VM.** A line edited only on the VM is lost when the VM is
+  rebuilt, or the next time someone follows this procedure.
+- **Do not use `gce_bootstrap.sh` for this on the live VM.** It also moves the checkout to
+  `origin/main` and reinstalls the unit and the drop-ins.
+- **`.env` wins over every drop-in** of `oracle-api`, and over the unit variables of the batch loop.
+  A setting that a drop-in owns does not belong here.
+- Both systemd and bash read the file, so keep the quoting style of the line you replace.
+
+**1. Add a version of the secret** (on a workstation). Name the setting and type its value. It is not
+echoed, so it stays out of the shell history.
+
+```bash
+NAME=JEV_PROVIDER; read -rsp "New value for $NAME: " VALUE; echo
+```
+
+Then paste this separately, or `read` takes its first line as the value. An existing line is
+replaced, a new name is appended, and nothing else may change.
+
+<!-- env-step-1 -->
+```bash
+(
+  set -euo pipefail
+  OLD=$(gcloud secrets versions access latest --secret oracul-env --project daatan)
+  grep -q '^ORACLE_API_KEY=' <<<"$OLD" || { echo "not the Oracul's file"; exit 1; }
+  [ -n "$VALUE" ] || { echo "empty value"; exit 1; }
+  n=$(grep -c "^$NAME=" <<<"$OLD" || true)
+  case $n in
+    0) NEW="$OLD"$'\n'"$NAME=$VALUE" ;;
+    1) NEW=$(while IFS= read -r line; do
+               case $line in "$NAME="*) line="$NAME=$VALUE" ;; esac
+               printf '%s\n' "$line"
+             done <<<"$OLD") ;;
+    *) echo "$NAME is there $n times; fix that first"; exit 1 ;;
+  esac
+  cmp -s <(grep -v "^$NAME=" <<<"$OLD") <(grep -v "^$NAME=" <<<"$NEW") \
+    || { echo "more than $NAME would change; nothing written"; exit 1; }
+  printf '%s\n' "$NEW" | gcloud secrets versions add oracul-env --project daatan \
+    --data-file=- --format='value(name)'
+)
+unset VALUE
+```
+
+**2. Compare, then rewrite the file** (on the VM, over IAP). The first run changes nothing. It prints
+the names of the lines that differ, never a value: `<` is on the VM now, `>` is in the secret.
+
+<!-- env-step-2 -->
+```bash
+sudo env APPLY=0 bash -s <<'EOF'
+set -euo pipefail
+umask 077
+F=/home/ubuntu/truthmachine/.env
+test -f /etc/oracul/active || { echo "not the live VM"; exit 1; }
+NEW=$(mktemp "$F.new.XXXXXX")
+trap 'rm -f "$NEW"' EXIT
+gcloud secrets versions access latest --secret oracul-env --project daatan > "$NEW"
+grep -q '^ORACLE_API_KEY=' "$NEW" || { echo "not the Oracul's file"; exit 1; }
+echo "lines that differ:"
+{ diff <(sort "$F") <(sort "$NEW") || true; } \
+  | sed -nE 's/^([<>]) ([A-Za-z_][A-Za-z0-9_]*)=.*/\1 \2/p; t; s/^([<>]) .*/\1 (not a NAME=value line)/p'
+[ "$APPLY" = 1 ] || { echo "nothing written"; exit 0; }
+chown ubuntu:ubuntu "$NEW"
+chmod 600 "$NEW"
+mv -f "$NEW" "$F"
+echo "written: $(stat -c '%U %a' "$F")"
+EOF
+```
+
+Expect only the setting you changed: `<` and `>` for a changed value, `>` alone for a new one. If any
+other name appears, stop. Someone edited the VM by hand, and that line has to go into the secret
+first. When the list is right, run the same block with `APPLY=1`.
+
+**3. Restart what reads the file.** A reload is not enough: it keeps the old environment.
+
+```bash
+sudo systemctl restart oracle-api      # a few seconds of 502
+curl -fsS http://127.0.0.1:8001/health
+```
+
+- **The batch loop** reads `.env` once, when it starts. If it uses the setting, restart it between two
+  cycles, when `pipeline_log.txt` ends with `Cycle done. Sleeping`:
+  `sudo systemctl restart truthmachine`.
+- **The Polymarket paper bot** has its own file, `.env.polymarket-paper`, made from the
+  `ORACLE_API_KEYS` map only when it is missing. After changing the bot's entry in that map, delete the
+  file and run `sudo bash /home/ubuntu/oracle-api/infra/install_polymarket_paper_timer.sh`.
+- **A key that daatan also holds**, such as `ORACLE_API_KEY`, changes on both sides together
+  (daatan `docs/SECRETS.md`).
+
+**4. Check** the lines logged after the restart in `/home/ubuntu/truthmachine/oracle_log.txt`:
+
+- `event=effective_config … name=<setting> source=env`: the process has it. A key shows `secret=1`
+  instead of its value.
+- `event=search_secret_missing`: a search key is absent.
+- `event=jev_provider name=… source=env`: the Jev provider, logged on its first call.
+
+**Undo.** Add the old value as another new version (step 1), then repeat steps 2 to 4. To go back to a
+whole earlier version, copy it forward without printing it (`gcloud secrets versions list oracul-env
+--project daatan` shows the numbers). The subshell matters: without it, a failed read would add an
+empty version.
+
+<!-- env-undo -->
+```bash
+( set -euo pipefail
+  OLD=$(gcloud secrets versions access <N> --secret oracul-env --project daatan)
+  grep -q '^ORACLE_API_KEY=' <<<"$OLD"
+  printf '%s\n' "$OLD" | gcloud secrets versions add oracul-env --project daatan --data-file=- )
+```
+
 ## GCE standby (Daatan/platform#72)
 
 Since the step-3 cutover on 2026-12-05 (AWS exit, Daatan/platform#68), the Oracul runs on the GCE
 VM `oracul` (project `daatan`, zone `europe-west3-a`). `oracle.` and `bayes.daatan.com` point at it,
 and only it runs the batch loop, the sidecar timers and the oracle-series cron. Merges deploy it
-(`deploy-oracle-gce.yml`). The EC2 box was fenced at the cutover and destroyed on 2026-12-13
-(Daatan/platform#76).
+(`deploy-oracle-gce.yml`).
 
 The rest of this section describes how the VM was brought up as a standby. The "Until the cutover"
 rules apply again to any new standby, such as a rebuilt VM.
@@ -318,9 +430,8 @@ Until the cutover, on the VM:
   Identity provider daatan's GCP deploy uses, so no SSH port and no AWS are involved. It reads the
   VM's mode first. On a standby (no `/etc/oracul/active`), it runs `gce_bootstrap.sh` at the ref
   without `--start`: checkout, venv, `.env`, unit and drop-ins are synced, and nothing starts. Once
-  the cutover has created the marker, it sends the command `deploy-oracle.yml` sends over SSM. Nothing
-  creates the marker except the cutover. Until the cutover's fence step, `deploy-oracle.yml` deploys the EC2
-  box on every merge; see "The EC2 fence" below.
+  the cutover has created the marker, it runs `deploy_oracle.sh <sha>` ("Deploy flow" below). Nothing
+  creates the marker except the cutover.
 - Expect every key from `.env` alone. Since Daatan/platform#108 the code reads secrets from the
   environment only, so a key missing from `oracul-env` is missing everywhere. Like any missing
   secret it fails open: the provider is skipped, with an `event=search_secret_missing` line.
@@ -438,7 +549,7 @@ is **active**, and the checks run with their state in `/var/lib/daatan-{jev,rele
 
 ## Deploy flow
 
-`infra/deploy_oracle.sh` runs on the box (as `ubuntu` from the workflow; on the EC2 box a by-hand SSM run ran it as root) and does:
+`infra/deploy_oracle.sh` runs on the box as `ubuntu` and does:
 
 0. **Ownership (retro#1110):** hand every entry under `/home/ubuntu/oracle-api` not owned by `ubuntu` back to it (`sudo chown -R`). A root-owned file in a venv makes `uv sync`, which runs as `ubuntu`, fail halfway, after it has already removed packages. The scan takes ~5 s (~45k entries on the box).
 1. `git fetch origin main` in `/home/ubuntu/oracle-api`
@@ -490,72 +601,20 @@ No-op fast-path: when `<ref>` is the last healthy deploy and HEAD is already the
 
 ### Invocation
 
-> **The EC2 fence (step-3 cutover, Daatan/platform#72), history.** At window step W1, `deploy-oracle.yml` lost its
-> push trigger, and its manual run refused unless the `confirm` input was exactly `EC2-ROLLBACK`.
-> A deploy ends with `systemctl restart oracle-api` and re-runs the sidecar timer installers, so any
-> deploy to the fenced EC2 box would have started a second writer of the VM's ledgers. The workflow
-> and the box are gone since 2026-12-13 (Daatan/platform#76). The live box is the GCE VM; deploy it
-> with `deploy-oracle-gce.yml` ("The cutover" above). Paths 1 and 2 below describe the EC2 box as it
-> ran before the fence, kept as the record.
->
-> **Rollback before the DNS flip (W6), while the box existed:** start EC2's services, then dispatch
-> this workflow with `confirm=EC2-ROLLBACK`.
+Merge to `main`; `.github/workflows/deploy-oracle-gce.yml` deploys. It runs on every push to `main`
+that touches `api/**`, `pipeline/**`, `metaculus/**`, `polymarket_paper/**`, `manifold_paper/**`,
+`infra/deploy_oracle.sh`, `infra/oracle-api.service`, a sidecar's service, timer or installer file
+under `infra/`, or the workflow itself.
 
-> **Normal operation since the cutover: merge to `main`; `deploy-oracle-gce.yml` deploys.** It runs on
-> every push to `main` that touches the paths path 1 lists, with its own file in place of
-> `deploy-oracle.yml`. It runs `tests.yml` first and reads the VM's mode. On the active VM it runs
-> `sudo -u ubuntu bash /home/ubuntu/oracle-api/infra/deploy_oracle.sh <sha>` over IAP, the deploy
-> flow below. For a manual run (a rollback, or a redeploy of the same SHA), use **Actions → Deploy
-> Oracle API to GCE → Run workflow** from `main`; `ref` pins the commit. The push trigger moved here
-> only after a watched manual dispatch had exercised the active path.
+- **Gate:** it runs the whole `tests.yml` first (pytest, ruff, mypy, infra shell tests). Any red job
+  blocks the deploy.
+- **What it does:** it reads the VM's mode. On the live VM it runs
+  `sudo -u ubuntu bash /home/ubuntu/oracle-api/infra/deploy_oracle.sh <sha>` over IAP, the flow above.
+- **Access:** Workload Identity Federation to Google Cloud as `gha-retro`. No AWS and no stored key.
+- **By hand** (a rollback, or the same SHA again): **Actions → Deploy Oracle API to GCE → Run
+  workflow** from `main`; `ref` pins the commit.
 
-Before the fence there were two supported ways to deploy the EC2 box, and normal operation was path 1.
-**Both targeted the EC2 box only, and neither exists any more** (the workflow and the instance were
-removed in Daatan/platform#76). On GCE, normal operation is the note above: merge to `main`, and
-`deploy-oracle-gce.yml` deploys.
-
-#### 1. Automatic: merge to `main`
-
-`.github/workflows/deploy-oracle.yml` runs on every push to `main` that touches `api/**`,
-`pipeline/**`, `metaculus/**`, `infra/deploy_oracle.sh`, `infra/oracle-api.service`,
-`infra/metaculus-sync.service`, `infra/metaculus-sync.timer`, `infra/install_metaculus_timer.sh`,
-`polymarket_paper/**`, `infra/polymarket-paper.service`, `infra/polymarket-paper.timer`,
-`infra/install_polymarket_paper_timer.sh` (retro#620), `manifold_paper/**`, `infra/manifold-paper.service`, `infra/manifold-paper.timer`, `infra/install_manifold_paper_timer.sh` (retro#918), or the workflow file itself **[CORRECTED 2026-09-07 — the metaculus paths were added later and
-this list had gone stale]**. It authenticates to AWS via OIDC, calls `aws ssm send-command`
-against the box, waits for completion, and prints the deploy script's stdout/stderr into the
-Actions log. A `no-op` fast-path in `deploy_oracle.sh` makes the workflow cheap when the resolved
-ref is already the last healthy deploy on the box.
-
-The workflow's `test` job runs first. It calls the whole `tests.yml` (pytest, ruff, mypy, infra shell tests). The `deploy` job `needs` it, so any red job blocks the deploy.
-
-Manual trigger (for rollbacks or redeploying the same SHA): **Actions → Deploy Oracle API → Run workflow**, optionally pinning `ref` to a prior commit. Leave "Use workflow from" on `main`: since retro#1078 the deploy role trusts only runs on `main` (`infra/iam/README.md`), so a run dispatched from another branch fails at the AWS login. The `ref` input still picks what is deployed. Since retro#995 the `ref` input reaches the shell only through an env var. It must match `[A-Za-z0-9._/-]+`, with no leading `-` and no `..`; anything else fails the job before AWS is touched. The SSM `commands` parameter is built with `jq`.
-
-#### 2. Ad-hoc via SSM
-
-> **EC2 box only, history:** the instance was destroyed on 2026-12-13 (Daatan/platform#76). While
-> it was fenced, this was never to be sent while the GCE VM was live: a deploy restarts
-> `oracle-api` and re-installs the sidecar timers, which would have started a second writer of the
-> VM's ledgers ("The EC2 fence" above). The GCE equivalent is a manual run of
-> `deploy-oracle-gce.yml` (see "Rollback" below).
-
-When you want to deploy from a laptop with AWS creds:
-
-```bash
-aws ssm send-command \
-  --region eu-central-1 \
-  --instance-ids i-00ac444b94c5ff9b2 \
-  --document-name AWS-RunShellScript \
-  --comment "manual deploy" \
-  --parameters 'commands=["sudo -u ubuntu bash /home/ubuntu/oracle-api/infra/deploy_oracle.sh"]' \
-  --output text --query 'Command.CommandId'
-# then:
-aws ssm get-command-invocation --region eu-central-1 \
-  --instance-id i-00ac444b94c5ff9b2 --command-id <CMD_ID>
-```
-
-This is exactly what the GH Actions workflow does internally; it's the canonical way to reach the box.
-
-For an interactive shell on the box, use `aws ssm start-session --region eu-central-1 --target i-00ac444b94c5ff9b2`. There is no SSH path: the instance has no key pair, and access is SSM only (workspace rule).
+For a shell on the box: `gcloud compute ssh oracul --project daatan --zone europe-west3-a --tunnel-through-iap`.
 
 ## Why the split?
 
@@ -567,30 +626,6 @@ Before this split, a single checkout at `/home/ubuntu/truthmachine/` served both
 
 Separating the two checkouts removes the class of problem. The pipeline's messy branch state is now irrelevant to deploys.
 
-## One-time migration (historical)
-
-Completed on 2026-04-17 via SSM on `i-00ac444b94c5ff9b2`: `/home/ubuntu/oracle-api/` checkout created, `uv sync --frozen` completed, unit file swapped, service restarted, `/health` green. Old unit backed up to `/etc/systemd/system/oracle-api.service.pre-migration.bak`. If the box is ever rebuilt from scratch, the commands are below. They are for an EC2 box over SSM only: never send them to the fenced box while the GCE VM is live, since the last steps restart `oracle-api`. A rebuilt GCE VM is set up with `infra/gce_bootstrap.sh` ("GCE standby" above).
-
-<details>
-<summary>Migration runbook (re-run only on a fresh box)</summary>
-
-```bash
-# Run locally with AWS creds loaded:
-aws ssm send-command --region eu-central-1 --instance-ids i-00ac444b94c5ff9b2 \
-  --document-name AWS-RunShellScript --comment "oracle-api initial setup" \
-  --parameters 'commands=[
-    "set -eu",
-    "sudo -u ubuntu git clone https://github.com/Daatan/retro.git /home/ubuntu/oracle-api",
-    "cd /home/ubuntu/oracle-api/api && sudo -u ubuntu /home/ubuntu/.local/bin/uv sync --frozen",
-    "sudo cp /home/ubuntu/oracle-api/infra/oracle-api.service /etc/systemd/system/oracle-api.service",
-    "sudo systemctl daemon-reload",
-    "sudo systemctl restart oracle-api",
-    "sleep 3 && curl -s http://127.0.0.1:8001/health"
-  ]'
-```
-
-</details>
-
 ## Rollback
 
 Three options, in order of preference:
@@ -598,51 +633,9 @@ Three options, in order of preference:
 1. **Via GH Actions**: Actions → **Deploy Oracle API to GCE** (`deploy-oracle-gce.yml`) → Run workflow from `main` → set `ref` to the last known-good SHA. On the active VM it runs `deploy_oracle.sh <sha>` over IAP, the same path as a normal deploy.
 2. **By hand on the VM, over IAP**: the same remote command the workflow's active step runs,
    `gcloud compute ssh oracul --project daatan --zone europe-west3-a --tunnel-through-iap --command 'sudo -u ubuntu bash /home/ubuntu/oracle-api/infra/deploy_oracle.sh <prev-sha>'`.
-   > **Historical (AWS era):** this option used to be an `aws ssm send-command` of the same script
-   > to the EC2 box, which was destroyed on 2026-12-13 (Daatan/platform#76).
 3. **Hard-reset on the box** (the GCE VM, over IAP): `sudo systemctl restart oracle-api` (2-5s 502 window) — the escape hatch when the service is wedged. Note the deploy script already auto-escalates to a full restart when a reload isn't durably healthy (see the health gate above), so this is rarely needed by hand.
 
 A deploy that fails the functional probe on every attempt rolls itself back (deploy flow, step 6); one that fails `/health` does not, it stays red for a by-hand rollback.
-
-## GitHub Actions → AWS auth
-
-> **History: the EC2 path.** This section is the auth of `deploy-oracle.yml`, which was
-> dispatch-only after the cutover and was deleted with the EC2 box on 2026-12-13
-> (Daatan/platform#76). The live deploy, `deploy-oracle-gce.yml`, uses Workload Identity
-> Federation to Google Cloud as `gha-retro` and involves no AWS ("GCE standby" above).
-
-The `deploy-oracle.yml` workflow used OIDC, not static AWS keys. It read three repository variables (not secrets; these aren't sensitive):
-
-| Name | Purpose | Default |
-|------|---------|---------|
-| `AWS_DEPLOY_ROLE_ARN` | IAM role the workflow assumes | **required, no default** |
-| `AWS_REGION` | Region for SSM calls | `eu-central-1` |
-| `ORACLE_INSTANCE_ID` | EC2 instance ID to target | `i-00ac444b94c5ff9b2` |
-
-### One-time IAM setup
-
-The IAM role must have a trust policy that allows GitHub's OIDC provider to assume it from this repo's `main` branch, and a permissions policy that allows `ssm:SendCommand` on the target instance (with the `AWS-RunShellScript` document) plus `ssm:GetCommandInvocation` / `ssm:ListCommandInvocations` / `ssm:ListCommands` (on `Resource: "*"` — a command id is only known after `SendCommand` returns). A minimal setup:
-
-```bash
-# 1. Register GitHub's OIDC provider (once per AWS account; skip if already present).
-aws iam create-open-id-connect-provider \
-  --url https://token.actions.githubusercontent.com \
-  --client-id-list sts.amazonaws.com \
-  --thumbprint-list 6938fd4d98bab03faadb97b34396831e3780aea1
-
-# 2. Create the role with a scoped trust policy (see infra/iam/gha-deploy-oracle-trust.json).
-aws iam create-role --role-name gha-deploy-oracle \
-  --assume-role-policy-document file://infra/iam/gha-deploy-oracle-trust.json
-
-# 3. Attach an inline policy allowing only SSM calls against the oracle instance.
-aws iam put-role-policy --role-name gha-deploy-oracle \
-  --policy-name ssm-deploy --policy-document file://infra/iam/gha-deploy-oracle-policy.json
-
-# 4. Add the ARN as a repo variable.
-gh variable set AWS_DEPLOY_ROLE_ARN --body "arn:aws:iam::<account-id>:role/gha-deploy-oracle"
-```
-
-Example policy documents live under `infra/iam/`.
 
 ## Cutting a release
 

@@ -105,6 +105,24 @@ def _outcomes(resp) -> list[str]:
     return [a.outcome for a in resp.debug.per_article]
 
 
+async def test_the_card_call_gets_the_stage_overrides(monkeypatch):
+    """retro#1225: the cap and thinking level a Gemini card needs reach the call."""
+    seen: list[dict] = []
+    _patch(monkeypatch, card=None)
+
+    async def fake_derive(question, criteria, **kw):
+        seen.append(kw)
+        return None
+
+    monkeypatch.setattr(forecaster, "derive_subject_card", fake_derive)
+    await _run(n_articles=1)
+    monkeypatch.setattr(api_settings, "subject_gate_max_tokens", 2000)
+    monkeypatch.setattr(api_settings, "subject_gate_reasoning_effort", "low")
+    forecaster.forecast_cache.clear()
+    await _run(n_articles=1)
+    assert [(k["max_tokens"], k["reasoning_effort"]) for k in seen] == [(None, None), (2000, "low")]
+
+
 class TestShadowDefault:
     def test_ships_in_shadow(self):
         assert api_settings.subject_gate_enabled is True

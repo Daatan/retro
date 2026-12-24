@@ -459,7 +459,9 @@ is that check, and it is deterministic where it matters.
    surface forms in English, Hebrew, Russian and Arabic (`subject_gate_languages`), and
    cached under `data_dir/subject_card_cache` (`subject_gate_cache_enabled` / `subject_gate_cache_path`;
    call timeout `subject_gate_timeout_seconds`, 20, its default from the `subject_card` role in
-   `pipeline/models.yaml`) (`subject_card_store.py`, keyed on prompt
+   `pipeline/models.yaml`; a Gemini card needs a larger cap and a thinking level,
+   `subject_gate_max_tokens` / `subject_gate_reasoning_effort`, both unset: the role's own
+   call, retro#1225) (`subject_card_store.py`, keyed on prompt
    version + model + question + criteria). Option B of the 2026-09-07 dilemma: retro-only, no
    daatan schema change; a curated daatan-side field is the deferred Option A. An empty card
    (the question names nobody: "the next PM serves less than a full term") is a real,

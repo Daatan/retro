@@ -53,6 +53,7 @@ NOT_SECRET: frozenset[str] = frozenset({
     "extractor_max_tokens",  # a token count
     "premise_verifier_max_tokens",  # a token count
     "settlement_verifier_max_tokens",  # a token count
+    "subject_gate_max_tokens",  # a token count
 })
 
 _URL_USERINFO = re.compile(r"(?i)\b([a-z][a-z0-9+.\-]*://)[^/@\s\"]+@")

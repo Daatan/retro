@@ -10,7 +10,7 @@ Templates for AWS IAM policies referenced by the infra. They are not applied aut
 
 ## 1. GitHub Actions → AWS (OIDC, used by `deploy-oracle.yml`, the EC2 deploy workflow, deleted with the box)
 
-See setup in [`docs/ORACLE_DEPLOY.md`](../../docs/ORACLE_DEPLOY.md#one-time-iam-setup). Set the resulting role ARN as the `AWS_DEPLOY_ROLE_ARN` repo variable.
+The setup steps are in [the old deploy page](https://github.com/Daatan/retro/blob/4042cf354e/docs/ORACLE_DEPLOY.md#one-time-iam-setup). Set the resulting role ARN as the `AWS_DEPLOY_ROLE_ARN` repo variable.
 
 | File | Purpose |
 |------|---------|
@@ -31,7 +31,7 @@ Inline policy for the existing `truthmachine-ec2-role`. Grants read-only access 
 
 **Search-provider keys moved off this namespace to SSM Parameter Store per docs#122** — see
 `/retro/prod/secrets/*` in section 4 below and `docs/ARCHITECTURE.md`'s Required Secrets
-table. What's left under `daatan/*` is `openrouter-api-key` and `github-pat`.
+table. The last two entries under `daatan/*`, `openrouter-api-key` and `github-pat`, no longer exist (retro#1093).
 `daatan/oracle-api-key` was a dead reference (the live secret was `openclaw/oracle-api-key`)
 — `pipeline/src/tm/duel_report.py` then read the unified `/daatan/shared/secrets/ORACLE_API_KEY`
 SSM parameter instead (docs#122 group 3; see section 4's SSM resource list). Since

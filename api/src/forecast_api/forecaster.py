@@ -3159,6 +3159,8 @@ async def _run_forecast_inner(
                 req.question, req.resolution_criteria,
                 model=subject_model, languages=settings.subject_gate_languages,
                 timeout_s=settings.subject_gate_timeout_seconds,
+                max_tokens=settings.subject_gate_max_tokens,
+                reasoning_effort=settings.subject_gate_reasoning_effort or None,
             )
             if subject_card is not None:
                 logger.info(

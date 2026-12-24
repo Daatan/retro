@@ -14,6 +14,7 @@ from forecast_api.subject_card import (
     gate_enforced_here,
 )
 from forecast_api.subject_card_store import get_subject_card, put_subject_card, subject_card_key
+from tm.model_roles import role_params
 from tm.models import ArticleCard, ArticleCardActor
 
 WALLA = (
@@ -190,6 +191,20 @@ class TestSubjectCardModel:
         assert card == SubjectCard(actors=[])
         assert "QUESTION: Q?" in seen["prompt"] and "RESOLUTION CRITERIA: criteria" in seen["prompt"]
         assert "English, Hebrew" in seen["prompt"]
+
+    async def test_derive_adds_the_overrides_only_when_set(self, monkeypatch):
+        """retro#1225: unset, the call is the `subject_card` role's own."""
+        seen: list[dict] = []
+
+        async def fake(model, response_model, prompt, *, timeout, **params):
+            seen.append(params)
+            return SubjectCard(actors=[]), {}
+        monkeypatch.setattr(sc, "complete_structured", fake)
+        await derive_subject_card("Q?", None, model="m", languages="English")
+        await derive_subject_card("Q?", None, model="m", languages="English",
+                                  max_tokens=2000, reasoning_effort="low")
+        base = role_params("subject_card")
+        assert seen == [base, {**base, "max_tokens": 2000, "reasoning_effort": "low"}]
 
     async def test_derive_empty_question_is_none(self):
         assert await derive_subject_card("", None, model="m", languages="x") is None

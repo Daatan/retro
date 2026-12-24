@@ -910,6 +910,10 @@ class ApiSettings(BaseSettings):
     # bites under `subject_gate_enforce`, like every other fire. Kill switch.
     subject_gate_pushed_fail_closed: bool = True
     subject_gate_model: Optional[str] = None
+    # retro#1225: as the settlement verifier's two, for a Gemini subject card. Gemini 3.8 Flash
+    # had 23 of 184 cards cut off at the role's 900 tokens; a missing card skips the gate.
+    subject_gate_max_tokens: Optional[int] = None
+    subject_gate_reasoning_effort: str = ""
     subject_gate_timeout_seconds: int = Field(default_factory=default_timeout_s("subject_card"))
     # Scripts the pool actually carries (Hebrew, Russian, Arabic sources next to English);
     # the card lists surface forms in each so the deterministic route works cross-script.

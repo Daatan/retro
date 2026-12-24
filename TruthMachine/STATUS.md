@@ -51,7 +51,7 @@ The pipeline loop (`infra/ec2_run.sh`) runs continuously: it sleeps 300s between
 | daatan secrets (`ORACLE_URL` + `ORACLE_API_KEY`) | ✅ In Google Secret Manager, project `daatan` (`daatan-env-{prod,staging}`); in AWS Secrets Manager before daatan moved to Google Cloud |
 | daatan integration (`oracle.ts` wired into context + express guess routes) | ✅ Live in daatan v1.9.0 |
 | Search provider expansion (BrightData + Nimbleway + ScrapingBee) | ✅ Live (2026-04-28) — 6 paid providers + DDG; ScrapingBee removed 2026-09-22 (#843), never served a search |
-| Secrets Manager read permission (`daatan-secrets-read` on `truthmachine-ec2-role`) | ✅ Applied |
+| Secrets Manager read permission (`daatan-secrets-read` on `truthmachine-ec2-role`) | Gone: the role is deleted with the EC2 box (Daatan/platform#76); keys come from Google Secret Manager `oracul-env` |
 
 ### Duel: TruthMachine vs Polymarket
 

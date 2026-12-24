@@ -4,18 +4,15 @@
 > `oracul` (project `daatan`) since 2026-12-05 (Daatan/platform#72). `aws_instance.oracle`, its
 > Elastic IP and the DLM snapshot policy were removed from the code; the sections below that
 > describe them are history. What this stack still manages: the Cognito pool of the MCP server
-> (`cognito.tf`) and one Bedrock extractor alarm (`monitoring.tf`). The Route53 records for
+> (`cognito.tf`). The Route53 records for
 > `oracle.` and `bayes.daatan.com` (`eip.tf`) were removed with the zone (Daatan/platform#76).
 >
 > - **DNS is Cloud DNS only.** Since the name-server switch on 2026-12-14 (Daatan/platform#75)
 >   Cloud DNS serves `daatan.com`; the `oracle` and `bayes` records are in Daatan/platform
 >   `gcp/dns.tf`. The Route53 zone was deleted in December 2026 (Daatan/platform#76).
-> - **The Bedrock alarm watches nothing.** The extractor left Bedrock on 2026-12-03
->   (Daatan/platform#69) and runs Gemini 3.8 Flash on Vertex AI since 2026-12-13 (retro#1180), so
->   `retro-extractor-invocation-client-errors` cannot fire on a prod call. Its sibling, the
->   zero-invocations alarm, sat in ALARM for that reason and was destroyed on 2026-12-20
->   (Daatan/platform#76). The live extractor-silence alert is Daatan/platform `gcp/monitoring.tf`
->   `oracul-extractor-vertex-invocations-zero`.
+> - **No CloudWatch alarm is left.** The extractor left Bedrock on 2026-12-03 (Daatan/platform#69),
+>   so both Bedrock alarms were deleted (Daatan/platform#76). The live extractor-silence alert is
+>   Daatan/platform `gcp/monitoring.tf` `oracul-extractor-vertex-invocations-zero`.
 
 ## State
 - Backend: S3 `daatan-terraform-state`, key `retro/terraform.tfstate`, region `eu-central-1`.
@@ -30,12 +27,6 @@
 - `cognito.tf` — the Oracul MCP Cognito user pool, domain, resource server, Google IdP and
   the `claude` / `m2m` app clients (see `docs/ORACLE_MCP.md`). Reads the Google OAuth client
   from SSM `/retro/prod/secrets/COGNITO_GOOGLE_OAUTH`; `plan` fails if that parameter is missing.
-- `monitoring.tf` — the Bedrock extractor CloudWatch alarm `extractor_invocation_client_errors`,
-  notifying an existing SNS topic looked up by name (its sibling `extractor_invocations_zero` was
-  destroyed on 2026-12-20, Daatan/platform#76). It keys on `var.extractor_model_id` (`variables.tf`), which
-  names Haiku 5.5 on Bedrock (`us.anthropic.claude-haiku-5-5`) since retro#1010, applied
-  2026-10-21 (retro#1008). No extractor call has gone to Bedrock since 2026-12-03, so there is no
-  Bedrock model id left to follow: see the note at the top.
 - `backup.tf` — daily DLM snapshots of the box (03:00 UTC, keep 7) plus the DLM execution
   role (Daatan/platform#42). Targets the **instance** by its `Name = truthmachine-pipeline`
   tag, because the root volume carries no tags — keep that tag on any rebuild.

@@ -53,6 +53,7 @@ NOT_SECRET: frozenset[str] = frozenset({
     "extractor_max_tokens",  # a token count
     "premise_verifier_max_tokens",  # a token count
     "settlement_verifier_max_tokens",  # a token count
+    "settlement_row_verifier_max_tokens",  # a token count
     "subject_gate_max_tokens",  # a token count
 })
 

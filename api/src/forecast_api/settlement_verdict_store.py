@@ -93,7 +93,10 @@ async def get_verdict(path: Path, key: str) -> Optional[dict]:
 
 async def put_verdict(
     path: Path, key: str, *, settles: bool, reason: str, model: str, agree: int, samples: int,
+    answer: Optional[str] = None,
 ) -> None:
+    """``answer``: the row reader's word (yes / early / no, retro#1197), which a boolean cannot
+    hold. Absent on the set-level gate's entries."""
     entry = {
         "settles": settles,
         "reason": reason,
@@ -102,6 +105,8 @@ async def put_verdict(
         "samples": samples,
         "recorded_at": datetime.now(timezone.utc).isoformat(),
     }
+    if answer is not None:
+        entry["answer"] = answer
     try:
         await asyncio.to_thread(_get_store(path).set, key, entry)
     except Exception:  # noqa: BLE001 - fail open, never break pinning

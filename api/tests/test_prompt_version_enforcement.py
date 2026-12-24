@@ -11,7 +11,13 @@ import pytest
 from tm import aggregator
 from tm.llm import rendered_response_schema
 
-from forecast_api import forecaster, premise_verifier, settlement_verifier, subject_card
+from forecast_api import (
+    forecaster,
+    premise_verifier,
+    settlement_row_reader,
+    settlement_verifier,
+    subject_card,
+)
 
 LOCK_PATH = Path(__file__).resolve().parents[2] / "docs" / "prompt_versions.lock.json"
 
@@ -219,6 +225,8 @@ def test_every_appended_block_is_locked():
 OTHER_PROMPTS = {
     "settlement_verifier": (
         settlement_verifier.SETTLEMENT_VERIFIER_PROMPT_VERSION, settlement_verifier.PROMPT_PREFIX),
+    "settlement_row_reader": (
+        settlement_row_reader.SETTLEMENT_ROW_READER_PROMPT_VERSION, settlement_row_reader.PROMPT_PREFIX),
     "premise_verifier": (premise_verifier.PREMISE_VERIFIER_PROMPT_VERSION, premise_verifier.PROMPT_PREFIX),
     "subject_card": (subject_card.SUBJECT_CARD_PROMPT_VERSION, subject_card.PROMPT),
     "aggregator": (aggregator.AGGREGATOR_PROMPT_VERSION, aggregator.AGGREGATOR_PROMPT),

@@ -247,7 +247,8 @@ from .gatekeeper_shadow import fire_gatekeeper_shadow
 from .jev_alt import fire_jev_class_alt, fire_jev_gate_alt
 from .jev_class import apply_jev_classes, fire_jev_class_shadow, jev_evidence_classes
 from .jev_shadow import (current_provider, evaluate_jev_gate, fire_jev_pass1, fire_jev_shadow, jev_pass1,
-                         pass1_status, question_fingerprint, script_of, simplify_question)
+                         pass1_status, question_fingerprint, resolve_provider, score_scale,
+                         script_of, simplify_question)
 from .subject_card import (
     SUBJECT_CARD_PROMPT_VERSION,
     SubjectCard,
@@ -1983,7 +1984,8 @@ def _log_jev_gate(
     max_noul = pass1.get("max_noul")
     q8 = question_fingerprint(question)
     if settings.pool_shadow_a_enabled:
-        put_max_noul(settings.resolved_pool_shadow_a_path, url, q8, max_noul)
+        put_max_noul(settings.resolved_pool_shadow_a_path, url, q8, max_noul,
+                     resolve_provider().name)
     logger.info(
         "event=jev_gate would_skip=%s enforce=%s max_noul=%s threshold=%.2f n_preds=%s "
         "status=%s late=%s script=%s language=%s n_sents=%d jev_ms=%s q8=%s url=%s prediction_id=%s "
@@ -3781,17 +3783,24 @@ def _log_pool_shadow_a(
     valve_weights, age_adjusted_weights, pool_kwargs,
 ) -> None:
     """Log-only (retro#955): the pooled mean with Jev's pass-1 `max_noul` as the relevance of
-    every row that has one (Nova's score elsewhere), next to the live mean. Compares the
+    every row that has one (Nova's score elsewhere), next to the live mean. Only values on the
+    live provider's scale are used (retro#1214): Jev and Gemini Decision 1 score differently, so
+    a row last scored on the other scale counts as uncovered and is reported as `n_other`. Lines
+    logged before that change have no `scale=` and may mix the two. Compares the
     pre-settlement-gate aggregate on both sides, calls `aggregate_pool` directly and so adds no
     LLM call, no settlement-gate rerun and no second set of per-row log lines. Never raises."""
     try:
         q8 = question_fingerprint(req.question or "")
         if not q8:
             return
-        vals = [get_max_noul(settings.resolved_pool_shadow_a_path, s.url, q8) for s in sources]
+        scale = score_scale(resolve_provider().name)
+        stored = [get_max_noul(settings.resolved_pool_shadow_a_path, s.url, q8) for s in sources]
+        vals = [v[0] if v is not None and score_scale(v[1]) == scale else None for v in stored]
+        n_other = sum(v is not None and score_scale(v[1]) != scale for v in stored)
         n_cov = sum(v is not None for v in vals)
         if n_cov == 0:
-            logger.info("event=pool_shadow_a q8=%s n=%d n_cov=0", q8, len(sources))
+            logger.info("event=pool_shadow_a q8=%s n=%d n_cov=0 scale=%s n_other=%d",
+                        q8, len(sources), scale, n_other)
             return
         out: dict[str, float | None] = {}
         for name, curve in (("a", lambda x: x * x), ("a_x", lambda x: x)):
@@ -3813,9 +3822,10 @@ def _log_pool_shadow_a(
             out[name] = r.mean if r is not None and r.insufficient_reason is None else None
         fmt = lambda v: f"{v:.4f}" if v is not None else "none"
         logger.info(
-            "event=pool_shadow_a q8=%s n=%d n_cov=%d live=%s a=%s a_x=%s",
+            "event=pool_shadow_a q8=%s n=%d n_cov=%d live=%s a=%s a_x=%s scale=%s n_other=%d",
             q8, len(sources), n_cov,
             fmt(live.mean if live.insufficient_reason is None else None), fmt(out["a"]), fmt(out["a_x"]),
+            scale, n_other,
         )
     except Exception:  # noqa: BLE001 - shadow must never break the recompute
         logger.warning("event=pool_shadow_a_error", exc_info=True)

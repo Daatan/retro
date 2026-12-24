@@ -126,6 +126,12 @@ class JevProvider:
     calibrated: bool
 
 
+def score_scale(provider_name: str) -> str:
+    """Which `max_noul` scale a provider scores on (retro#1214). The same model behind another
+    host is one scale; `custom` is the legacy settings, which name Jev."""
+    return "jev" if provider_name in ("typesafe", "openrouter", "custom") else provider_name
+
+
 _CF_URL = "https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/run/@cf/cloudflare/"
 # Cloudflare's REST API wraps the body in {"success", "result"} and caps a request at 64 questions.
 _CF_MAX_QUESTIONS = 64

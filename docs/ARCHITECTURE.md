@@ -119,7 +119,7 @@ retro/
 │   ├── metaculus-sync.{service,timer} + install_metaculus_timer.sh             # sidecar timer (re-installed by deploy_oracle.sh)
 │   ├── polymarket-paper.{service,timer} + install_polymarket_paper_timer.sh    # sidecar timer (re-installed by deploy_oracle.sh)
 │   ├── manifold-paper.{service,timer} + install_manifold_paper_timer.sh        # retired sidecar (retro#918): the installer now disables the timer
-│   ├── iam/                     # IAM policy templates (GH Actions OIDC, S3 snapshots) — see infra/iam/README.md
+│   ├── iam/                     # history: the EC2 box's IAM roles, deleted — see infra/iam/README.md
 │   └── nginx/                   # Nginx configs (oracle.daatan.com + bayes.daatan.com vhosts, base/SSL configs)
 ├── bayesoracle/                 # BayesOracle (bayes.daatan.com) + GitHub Pages viewers
 ├── metaculus/                   # Metaculus tournament sync bot (see metaculus/README.md)
@@ -643,10 +643,9 @@ sudo systemctl restart truthmachine
 `deploy-oracle-gce.yml` involves no AWS. History: the EC2 deploy workflow `deploy-oracle.yml`
 (OIDC to AWS, `aws ssm send-command` to the old box; dispatch-only and fenced after the
 2026-12-05 cutover) was deleted with the box (Daatan/platform#76); never re-add it. Its OIDC auth
-used an IAM role whose ARN was stored as the `AWS_DEPLOY_ROLE_ARN` repo variable, scoped to GH
+used the IAM role `gha-deploy-oracle` (deleted, Daatan/platform#76), scoped to GH
 runs from this repo on `main` and to `ssm:SendCommand` on the one oracle instance with the
-`AWS-RunShellScript` document only. The templates are in `infra/iam/` — see
-[`infra/iam/README.md`](../infra/iam/README.md).
+`AWS-RunShellScript` document only. History: [`infra/iam/README.md`](../infra/iam/README.md).
 
 ---
 

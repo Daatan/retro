@@ -213,7 +213,8 @@ DATA_DIR=$PWD/data uv run python -m tm.orchestrator local_file
 
 ```bash
 cd pipeline
-uv sync --extra backtest   # LightGBM is an optional extra; without it the weighted average runs
+# LightGBM is not a dependency (retro#1277): add `--with lightgbm` after `uv run` to use it;
+# without it the weighted average runs
 
 # Specific events
 uv run python -m tm.backtest --events A01 A02 B01 D02 --output data/backtest/

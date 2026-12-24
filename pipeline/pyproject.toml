@@ -25,12 +25,6 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# Offline only: tm/backtest.py's LightGBM leave-one-out path (retro#1116). Nothing the
-# API, the batch loop or a timer runs imports lightgbm; backtest.py falls back to the
-# weighted average without it. `uv sync --extra backtest` in pipeline/ to use it.
-backtest = [
-    "lightgbm>=4.0.0",
-]
 dev = [
     "pytest>=8.0.0",
     "pytest-asyncio>=0.23.0",

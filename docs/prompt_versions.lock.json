@@ -30,6 +30,12 @@
     "hash": "a2d876abe71dbc12",
     "chars": 1782
   },
+  "settlement_row_reader": {
+    "_comment": "retro#1197: settlement_row_reader.PROMPT_PREFIX, the instructions of the second reading of settlement-voting rows (off by default). The question, when it ends, the answer and the articles follow it per call. A plain text call, so no schema.",
+    "version": "v1",
+    "hash": "38149c85c3f57c36",
+    "chars": 847
+  },
   "premise_verifier": {
     "_comment": "retro#1253: premise_verifier.PROMPT_PREFIX. A plain text call, so no schema.",
     "version": "v1",

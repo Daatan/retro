@@ -145,6 +145,7 @@
 "settlement_row_verifier_enabled",
 "settlement_row_verifier_enforce",
 "settlement_row_verifier_max_new",
+"settlement_row_verifier_max_tokens",
 "settlement_semantic_gates",
 "settlement_semantic_gates_enabled",
 "settlement_semantic_gates_fallback_enforce",

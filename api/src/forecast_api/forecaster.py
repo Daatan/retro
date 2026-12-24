@@ -16,7 +16,7 @@ import re
 import time
 from collections import Counter
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Literal, NamedTuple, Optional, Sequence
 from urllib.parse import urlparse
@@ -228,6 +228,14 @@ from .settlement_semantic import (
     apply_gates,
     claim_subject_from_question,
     pin_survives,
+)
+from .settlement_row_reader import (
+    SETTLEMENT_ROW_READER_PROMPT_VERSION,
+    RowAnswer,
+    RowAnswerKind,
+    RowArticle,
+    build_row_prompt,
+    read_settled_rows,
 )
 from .settlement_verifier import (
     SETTLEMENT_VERIFIER_PROMPT_VERSION,
@@ -1288,15 +1296,39 @@ async def _roll_verdict(
     return _Roll(verdict, rolled, len(winner), complete)
 
 
-#: The three outcomes of a row's second reading (retro#1197).
+#: The outcomes of a row's second reading (retro#1197).
 ROW_ACCEPTED: Literal["accepted"] = "accepted"
+ROW_EARLY: Literal["early"] = "early"
 ROW_DISPUTED: Literal["disputed"] = "disputed"
 ROW_UNCHECKED: Literal["unchecked"] = "unchecked"
 
 
 class RowReading(NamedTuple):
-    state: Literal["accepted", "disputed", "unchecked"]
+    state: Literal["accepted", "early", "disputed", "unchecked"]
     reason: str
+
+
+#: The reader's word -> the row's state.
+_ROW_STATES: dict[RowAnswerKind, Literal["accepted", "early", "disputed"]] = {
+    "yes": ROW_ACCEPTED, "early": ROW_EARLY, "no": ROW_DISPUTED,
+}
+#: Rows in one call to the row reader, and how many of them may be rows already read, shown so
+#: that a new article about the same event is judged with the others.
+_ROW_BATCH = 8
+_ROW_CONTEXT = 3
+
+
+def _row_article(
+    outlet: Optional[str], published: Optional[str], claims_detail: Optional[list[ClaimDetail]],
+) -> Optional[RowArticle]:
+    """A pool row for the row reader; None when it has no settled claim to read (a legacy row)."""
+    votes = _settlement_votes(outlet, claims_detail)
+    if not votes:
+        return None
+    return RowArticle(
+        outlet=outlet, published=published, votes=tuple(votes),
+        other_claims=tuple(c.claim for c in (claims_detail or []) if not c.settled),
+    )
 
 
 def _row_vote_stands(i: int, stance: float, pool_kwargs: dict[str, Any]) -> bool:
@@ -1322,7 +1354,7 @@ async def _second_read_settled_rows(
     question: Optional[str],
     stances: Sequence[float],
     settled_flags: Sequence[bool],
-    votes_for_index: Callable[[int], list[SettlementVote]],
+    article_for_index: Callable[[int], Optional[RowArticle]],
     pool_kwargs: dict[str, Any],
     urls: Sequence[Optional[str]],
 ) -> tuple[list[bool], dict[int, RowReading]]:
@@ -1330,29 +1362,31 @@ async def _second_read_settled_rows(
     retro#1223's fixes B and D as one mechanism; Mark, 2026-12-14).
 
     Runs before the pool is aggregated, on both paths, while
-    ``settlement_row_verifier_enabled`` is on. Each row is asked about on its own: the
-    set-level gate's question, prompt, model and samples, with the row's settled claims as the
-    only facts and the row's own direction as the answer. So one convincing vote can no longer
-    carry a meaningless one past ``settlement_min_sources`` (the Brent pin), and a stray vote is
-    caught when it arrives rather than only when a pin would fire (the maariv and meduza votes
-    that blocked correct pins).
+    ``settlement_row_verifier_enabled`` is on. It has its own prompt (``settlement_row_reader``)
+    and the set-level gate's model and number of samples. Rows that point the same way and carry
+    the same event date are read together, up to ``_ROW_BATCH`` per call, so articles about one
+    event get one answer; each row is still answered, remembered and acted on by itself. So one
+    convincing vote cannot carry a meaningless one past ``settlement_min_sources`` (the Brent
+    pin), and a stray vote is caught when it arrives rather than only when a pin would fire.
 
-    The verdict store makes this a one-time cost per row: a remembered verdict is reused on
-    every later recompute, so in practice a row is read when it first reaches a pool.
+    The verdict store makes this a one-time cost per row, asked again once when the question's
+    deadline passes.
 
     Outcomes, per row:
-    - **accepted**: a decided YES. The vote stands.
-    - **disputed**: a decided NO. This includes a row whose stance the reader would not dispute
-      but which, in its reading, does not settle the question (maariv 1397510: +0.95 settled,
-      a Gemini re-read +0.71…+0.78 unsettled). With ``enforce`` the vote is cleared; the row's
-      stance still counts as ordinary evidence, like a set-level veto.
-    - **unchecked**: no claim detail (a legacy row), an errored or tied roll, a roll degraded
-      by a timeout, or no budget left this request. Nothing is remembered and nothing changes:
-      the vote stands, and a pin resting on it still goes through the set-level gate.
+    - **accepted**: the row's event decides the question the row's way. The vote stands.
+    - **early**: the event happened and points the row's way, but the answer can still change.
+      With ``enforce`` the vote is cleared and nothing else: no stance cap, and a caller should
+      show and score the row as usual.
+    - **disputed**: another event, a plan, or the other answer. With ``enforce`` the vote is
+      cleared; the stance still counts as ordinary evidence, capped if
+      ``settlement_row_verifier_cap_disputed`` is on.
+    - **unchecked**: no claim detail (a legacy row), a failed, partial or tied reading, or no
+      budget left this request. Nothing is remembered and nothing changes: the vote stands, and
+      a pin resting on it still goes through the set-level gate.
 
     Rows that revalidation will demote anyway are not asked about. Returns the settled flags
-    to aggregate with (disputed votes cleared only under ``enforce``) and the readings by row
-    index. Never raises: a failure here leaves the flags as they came in.
+    to aggregate with (early and disputed votes cleared only under ``enforce``) and the readings
+    by row index. Never raises: a failure here leaves the flags as they came in.
     """
     flags = list(settled_flags)
     if not grouped(settings).settlement.settlement_row_verifier_enabled or not question or not any(flags):
@@ -1360,11 +1394,48 @@ async def _second_read_settled_rows(
     try:
         return await _second_read_settled_rows_unguarded(
             question=question, stances=stances, flags=flags,
-            votes_for_index=votes_for_index, pool_kwargs=pool_kwargs, urls=urls,
+            article_for_index=article_for_index, pool_kwargs=pool_kwargs, urls=urls,
         )
     except Exception:  # noqa: BLE001 - a second reading must never break a forecast
         logger.exception("event=settlement_row_readings outcome=error question=%s", _question_hash(question))
         return list(settled_flags), {}
+
+
+async def _stored_row_answer(key: str) -> Optional[RowAnswer]:
+    if not grouped(settings).settlement.settlement_verdict_cache_enabled:
+        return None
+    entry = await get_verdict(settings.resolved_settlement_verdict_cache_path, key)
+    kind = (entry or {}).get("answer")
+    return RowAnswer(kind, str((entry or {}).get("reason") or "")) if kind in _ROW_STATES else None
+
+
+async def _roll_rows(
+    question: str, articles: Sequence[RowArticle], *, answer: str, deadline: Optional[str],
+    ended: bool, model: str, samples: int,
+) -> list[tuple[Optional[RowAnswer], int, int]]:
+    """Read ``articles`` ``samples`` times. Per article: the answer a strict majority gave, or
+    None if any sample left it unread or no answer has a majority; then the size of the largest
+    camp and how many samples answered."""
+    st = grouped(settings).settlement
+    rolls = await asyncio.gather(*(
+        read_settled_rows(
+            question, articles, answer=answer, deadline=deadline, ended=ended, model=model,
+            timeout_s=st.settlement_verifier_timeout_seconds,
+            max_tokens=st.settlement_row_verifier_max_tokens,
+            reasoning_effort=st.settlement_verifier_reasoning_effort or None,
+        )
+        for _ in range(samples)
+    ))
+    out: list[tuple[Optional[RowAnswer], int, int]] = []
+    for n in range(len(articles)):
+        given = [r[n] for r in rolls if n in r]
+        if not given:
+            out.append((None, 0, 0))
+            continue
+        kind, agree = Counter(a.answer for a in given).most_common(1)[0]
+        decided = len(given) == samples and agree * 2 > samples
+        out.append((next(a for a in given if a.answer == kind) if decided else None, agree, len(given)))
+    return out
 
 
 async def _second_read_settled_rows_unguarded(
@@ -1372,7 +1443,7 @@ async def _second_read_settled_rows_unguarded(
     question: str,
     stances: Sequence[float],
     flags: list[bool],
-    votes_for_index: Callable[[int], list[SettlementVote]],
+    article_for_index: Callable[[int], Optional[RowArticle]],
     pool_kwargs: dict[str, Any],
     urls: Sequence[Optional[str]],
 ) -> tuple[list[bool], dict[int, RowReading]]:
@@ -1383,6 +1454,11 @@ async def _second_read_settled_rows_unguarded(
     samples = max(1, st.settlement_verifier_votes)
     budget = max(0, st.settlement_row_verifier_max_new)
     published = pool_kwargs.get("published_dates") or ()
+    event_dates = pool_kwargs.get("settlement_event_dates") or ()
+    deadline = pool_kwargs.get("claim_deadline")
+    today = pool_kwargs.get("today") or datetime.now(timezone.utc).date().isoformat()
+    ended = bool(deadline) and str(deadline)[:10] < str(today)[:10]
+    fingerprint = _settlement_config_fingerprint()
     # Newest first, so a row that has just arrived is never the one left without budget.
     candidates = sorted(
         (i for i, f in enumerate(flags) if f and _row_vote_stands(i, stances[i], pool_kwargs)),
@@ -1391,41 +1467,72 @@ async def _second_read_settled_rows_unguarded(
     )
 
     readings: dict[int, RowReading] = {}
-    new: list[tuple[int, list[SettlementVote], str, str]] = []
+    articles: dict[int, RowArticle] = {}
+    keys: dict[int, str] = {}
+    # Rows about one event: same direction, same event date. (new rows, rows already read)
+    events: dict[tuple[str, str], tuple[list[int], list[int]]] = {}
+    new = 0
     for i in candidates:
-        votes = votes_for_index(i)
-        if not votes:
+        article = article_for_index(i)
+        if article is None:
             readings[i] = RowReading(ROW_UNCHECKED, "no_claim_detail")
             continue
+        articles[i] = article
         answer = "YES" if stances[i] >= 0 else "NO"
-        prompt_text = build_prompt(question, votes, answer=answer)
-        stored, _carried = await _stored_verdict(prompt_text, model=model, samples=samples)
+        # A row is remembered under the prompt that shows it alone, whatever it was read with.
+        keys[i] = verdict_key(
+            build_row_prompt(question, [article], answer=answer, deadline=deadline, ended=ended),
+            model=model, samples=samples, config_fingerprint=fingerprint,
+        )
+        event_date = event_dates[i] if i < len(event_dates) else None
+        fresh, read = events.setdefault((answer, event_date or f"row {i}"), ([], []))
+        stored = await _stored_row_answer(keys[i])
         if stored is not None:
-            readings[i] = RowReading(ROW_ACCEPTED if stored.settles else ROW_DISPUTED, stored.reason)
-        elif len(new) < budget:
-            new.append((i, votes, answer, prompt_text))
+            readings[i] = RowReading(_ROW_STATES[stored.answer], stored.reason)
+            read.append(i)
+        elif new < budget:
+            new += 1
+            fresh.append(i)
         else:
             readings[i] = RowReading(ROW_UNCHECKED, "budget")
 
-    rolls = await asyncio.gather(*(
-        _roll_verdict(question, votes, prompt_text=prompt_text, answer=answer, model=model, samples=samples)
-        for _i, votes, answer, prompt_text in new
-    ))
-    for (i, _votes, answer, prompt_text), roll in zip(new, rolls):
-        if roll.complete:
-            reading = RowReading(ROW_ACCEPTED if roll.verdict.settles else ROW_DISPUTED, roll.verdict.reason)
-        else:
-            reading = RowReading(ROW_UNCHECKED, f"undecided: {roll.verdict.reason}")
-        readings[i] = reading
-        # One line per NEW decision only: a remembered verdict is not re-logged on every
-        # recompute (the semantic gates' log needed deduping for exactly that, retro#691).
-        logger.warning(
-            "event=settlement_row_reading state=%s enforced=%s samples=%d agree=%d answer=%s "
-            "stance=%+.2f question=%s prompt=%s url=%s reason=%r",
-            reading.state, enforce and reading.state == ROW_DISPUTED, roll.rolled, roll.agree,
-            answer, stances[i], _question_hash(question), _prompt_fingerprint(prompt_text),
-            urls[i] if i < len(urls) else None, reading.reason[:200],
+    batches: list[tuple[str, list[int], list[int]]] = []
+    for (answer, _date), (fresh, read) in events.items():
+        size = _ROW_BATCH - min(_ROW_CONTEXT, len(read))
+        batches.extend(
+            (answer, fresh[k:k + size], read[:_ROW_CONTEXT]) for k in range(0, len(fresh), size)
         )
+    rolled = await asyncio.gather(*(
+        _roll_rows(
+            question, [articles[i] for i in fresh + context], answer=answer, deadline=deadline,
+            ended=ended, model=model, samples=samples,
+        )
+        for answer, fresh, context in batches
+    ))
+    for (answer, fresh, context), results in zip(batches, rolled):
+        for i, (row_answer, agree, answered) in zip(fresh, results):
+            if row_answer is None:
+                readings[i] = RowReading(
+                    ROW_UNCHECKED, f"undecided: {agree} of {samples} samples agree, {answered} answered",
+                )
+            else:
+                readings[i] = RowReading(_ROW_STATES[row_answer.answer], row_answer.reason)
+                if st.settlement_verdict_cache_enabled:
+                    await put_verdict(
+                        settings.resolved_settlement_verdict_cache_path, keys[i],
+                        settles=row_answer.answer == "yes", answer=row_answer.answer,
+                        reason=row_answer.reason, model=model, agree=agree, samples=samples,
+                    )
+            # One line per NEW decision only: a remembered verdict is not re-logged on every
+            # recompute (the semantic gates' log needed deduping for exactly that, retro#691).
+            logger.warning(
+                "event=settlement_row_reading state=%s enforced=%s samples=%d agree=%d answer=%s "
+                "stance=%+.2f version=%s together=%d question=%s row=%s url=%s reason=%r",
+                readings[i].state, enforce and readings[i].state in (ROW_EARLY, ROW_DISPUTED),
+                samples, agree, answer, stances[i], SETTLEMENT_ROW_READER_PROMPT_VERSION,
+                len(fresh) + len(context), _question_hash(question), keys[i][:12],
+                urls[i] if i < len(urls) else None, readings[i].reason[:200],
+            )
 
     states = Counter(r.state for r in readings.values())
     cap = (
@@ -1433,14 +1540,14 @@ async def _second_read_settled_rows_unguarded(
         if enforce and st.settlement_row_verifier_cap_disputed else "off"
     )
     logger.warning(
-        "event=settlement_row_readings rows=%d accepted=%d disputed=%d unchecked=%d new=%d "
+        "event=settlement_row_readings rows=%d accepted=%d early=%d disputed=%d unchecked=%d new=%d "
         "enforce=%s cap=%s question=%s",
-        len(readings), states[ROW_ACCEPTED], states[ROW_DISPUTED], states[ROW_UNCHECKED],
-        len(new), enforce, cap, _question_hash(question),
+        len(readings), states[ROW_ACCEPTED], states[ROW_EARLY], states[ROW_DISPUTED],
+        states[ROW_UNCHECKED], new, enforce, cap, _question_hash(question),
     )
     if enforce:
         for i, reading in readings.items():
-            if reading.state == ROW_DISPUTED:
+            if reading.state in (ROW_EARLY, ROW_DISPUTED):
                 flags[i] = False
     return flags, readings
 
@@ -1452,7 +1559,7 @@ def _cap_disputed_stances(
     ``settlement_row_verifier_cap_disputed``, a disputed row's stance is clamped to
     ±``settlement_row_verifier_disputed_cap`` (0.3, a precursor's cap) before pooling. It keeps
     its direction and its weight; it no longer decides an unpinned pool on its own. Rows that are
-    accepted or unchecked are untouched, and so is the stance the row carries in the response."""
+    accepted, early or unchecked are untouched, and so is the stance the row carries in the response."""
     out = list(stances)
     st = grouped(settings).settlement
     if not (st.settlement_row_verifier_enforce and st.settlement_row_verifier_cap_disputed):
@@ -3478,11 +3585,15 @@ async def _run_forecast_inner(
     def _live_votes(i: int) -> list[SettlementVote]:
         return _settlement_votes(source_signals[i].source_name, source_signals[i].claims_detail)
 
+    def _live_article(i: int) -> Optional[RowArticle]:
+        s = source_signals[i]
+        return _row_article(s.source_name, s.published_date, s.claims_detail)
+
     # retro#1197: the second reading of every settlement-voting row, before anything below
     # reads the flags. Off by default; with enforce, a disputed row's vote is cleared here.
     all_settled, settlement_readings = await _second_read_settled_rows(
         question=req.question, stances=all_stances, settled_flags=all_settled,
-        votes_for_index=_live_votes, pool_kwargs=_pool_kwargs,
+        article_for_index=_live_article, pool_kwargs=_pool_kwargs,
         urls=[s.url for s in source_signals],
     )
     all_stances = _cap_disputed_stances(all_stances, settlement_readings)
@@ -4162,12 +4273,16 @@ async def run_pool_aggregate(req: PoolAggregateRequest) -> PoolAggregateResponse
     def _pool_votes(i: int) -> list[SettlementVote]:
         return _settlement_votes(sources[i].outlet or sources[i].url, sources[i].claims_detail)
 
+    def _pool_article(i: int) -> Optional[RowArticle]:
+        s = sources[i]
+        return _row_article(s.outlet or s.url, s.published_date, s.claims_detail)
+
     # retro#1197: recompute-path twin of the live path's second reading. This is the path
     # daatan publishes from, so it is where a newly pushed row is first read.
     source_urls = [s.url for s in sources]
     settled_flags, settlement_readings = await _second_read_settled_rows(
         question=req.question, stances=stances, settled_flags=settled_flags,
-        votes_for_index=_pool_votes, pool_kwargs=_pool_kwargs, urls=source_urls,
+        article_for_index=_pool_article, pool_kwargs=_pool_kwargs, urls=source_urls,
     )
     stances = _cap_disputed_stances(stances, settlement_readings)
     readings_out = _settlement_readings_out(settlement_readings, source_urls)

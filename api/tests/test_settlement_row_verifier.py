@@ -1,9 +1,10 @@
 """The second reading of settlement-voting rows (retro#1197; retro#1223 fixes B and D).
 
-Mark's decision, 2026-12-14: every row that casts a settlement vote is read a second time, on
-its own, before the pool is aggregated. A row the second reader does not accept is "disputed":
-its vote is not counted, both readings are kept, and the caller is told by URL so it can show the
-row as neutral and leave it out of scoring.
+Mark's decision, 2026-12-14: every row that casts a settlement vote is read a second time
+before the pool is aggregated. A row that does not decide the question is "disputed": its vote is
+not counted, both readings are kept, and the caller is told by URL so it can show the row as
+neutral and leave it out of scoring. A row that is right but too early is "early": it loses its
+vote and nothing else.
 
 What this suite pins:
 
@@ -36,6 +37,12 @@ from forecast_api.models import (
     ForecastRequest,
     PoolAggregateRequest,
     PoolSourceInput,
+)
+from forecast_api.settlement_row_reader import (
+    RowAnswer,
+    RowArticle,
+    build_row_prompt,
+    parse_row_answers,
 )
 from forecast_api.settlement_verifier import SettlementVote, Verdict
 
@@ -112,14 +119,33 @@ def _brent_pool(question: str) -> PoolAggregateRequest:
 class _Call:
     votes: list[SettlementVote]
     answer: Optional[str]
+    row: bool = False
 
 
 @dataclass
 class _Reader:
-    """Stands in for `verify_settlement`. A call with one vote is a row reading (every fixture
-    row carries one settled claim); a call with more is the set-level gate."""
-    decide: Callable[[list[SettlementVote], int], Verdict]
+    """Stands in for both model calls: `verify_settlement` (the set-level gate) and
+    `read_settled_rows`, where each article of a batch is recorded as its own call. A "yes" or
+    "no" from the row reader is written as the Verdict the set-level gate would give; `early`
+    is a RowAnswer, and an errored Verdict leaves the article unread."""
+    decide: Callable[[list[SettlementVote], int], Verdict | RowAnswer]
     calls: list[_Call] = field(default_factory=list)
+    batches: list[list[RowArticle]] = field(default_factory=list)
+    ended: list[bool] = field(default_factory=list)
+
+    async def read_rows(self, question, articles, *, answer, deadline, ended, **kwargs):
+        self.batches.append(list(articles))
+        self.ended.append(ended)
+        out = {}
+        for i, article in enumerate(articles):
+            self.calls.append(_Call(list(article.votes), answer, row=True))
+            got = self.decide(list(article.votes), len(self.calls))
+            if isinstance(got, Verdict):
+                if got.errored:
+                    continue
+                got = RowAnswer("yes" if got.settles else "no", got.reason)
+            out[i] = got
+        return out
 
     async def __call__(self, question, votes, **kwargs):
         self.calls.append(_Call(list(votes), kwargs.get("answer")))
@@ -127,11 +153,11 @@ class _Reader:
 
     @property
     def row_calls(self) -> list[_Call]:
-        return [c for c in self.calls if len(c.votes) == 1]
+        return [c for c in self.calls if c.row]
 
     @property
     def set_calls(self) -> list[_Call]:
-        return [c for c in self.calls if len(c.votes) > 1]
+        return [c for c in self.calls if not c.row]
 
 
 def _stray_disputed(votes: list[SettlementVote], _n: int) -> Verdict:
@@ -143,6 +169,7 @@ def _stray_disputed(votes: list[SettlementVote], _n: int) -> Verdict:
 def _reader(monkeypatch, decide=_stray_disputed) -> _Reader:
     reader = _Reader(decide)
     monkeypatch.setattr(forecaster, "verify_settlement", reader)
+    monkeypatch.setattr(forecaster, "read_settled_rows", reader.read_rows)
     return reader
 
 
@@ -178,6 +205,7 @@ class TestShippedDefaults:
         assert fields["settlement_row_verifier_max_new"].default == 10
         assert fields["settlement_row_verifier_cap_disputed"].default is False
         assert fields["settlement_row_verifier_disputed_cap"].default == 0.3
+        assert fields["settlement_row_verifier_max_tokens"].default == 4000
 
 
 class TestOffAndShadow:
@@ -392,7 +420,7 @@ class TestUnchecked:
         assert len(reader.set_calls) == 1, "the pin rests on unchecked votes, so the set gate runs"
 
         second = await forecaster.run_pool_aggregate(_request(question, rows))
-        assert len(reader.row_calls) == 2
+        assert [len(b) for b in reader.batches] == [1, 2], "one new row, beside the one already read"
         assert _readings(second)[rows[1].url][0] == "accepted"
         assert _readings(second)[rows[0].url] == ("unchecked", "budget")
 
@@ -417,7 +445,7 @@ class TestUnchecked:
 
         async def broken(*args, **kwargs):
             raise RuntimeError("store unreadable")
-        monkeypatch.setattr(forecaster, "_stored_verdict", broken)
+        monkeypatch.setattr(forecaster, "_stored_row_answer", broken)
         with caplog.at_level(logging.ERROR, logger=forecaster.logger.name):
             resp = await forecaster.run_pool_aggregate(_conflict_pool(question))
         assert resp.model_dump() == baseline.model_dump()
@@ -492,6 +520,124 @@ class TestDisputedStanceCap:
         resp = await forecaster.run_pool_aggregate(_spurs_pool(question))
         assert _readings(resp)["https://row-9.example.test/story"][0] == "accepted"
         assert resp.mean == pytest.approx(uncapped.mean)
+
+
+def _early(votes, n):
+    return RowAnswer("early", "it can still change")
+
+
+class TestEarly:
+    """Right but too early: 116 of the 150 rows the first reader disputed on 2026-12-15."""
+
+    async def test_an_early_row_loses_its_vote_and_nothing_else(self, monkeypatch):
+        """The disputed-row cap is on, and an early row keeps its full stance: the pool gives the
+        number it gives when the same rows never claimed to settle anything."""
+        monkeypatch.setattr(api_settings, "settlement_row_verifier_cap_disputed", True)
+        question = "[row-early] Will the accord be in force at the end of the year?"
+        _reader(monkeypatch, _early)
+        rows = [_row(i, c, q, stance=0.95) for i, (c, q) in enumerate(_YES_ROWS)]
+        resp = await forecaster.run_pool_aggregate(_request(question, rows))
+        assert resp.settled is False
+        assert {s for s, _ in _readings(resp).values()} == {"early"}
+
+        _off(monkeypatch)
+        plain = [_row(i, c, q, stance=0.95, settled=False) for i, (c, q) in enumerate(_YES_ROWS)]
+        reference = await forecaster.run_pool_aggregate(_request(question, plain))
+        assert resp.mean == pytest.approx(reference.mean)
+
+    async def test_early_is_remembered_as_early(self, monkeypatch):
+        question = "[row-early-store] Will the accord pass?"
+        reader = _reader(monkeypatch, _early)
+        pool = _request(question, [_row(0, *_YES_ROWS[0], stance=0.95)])
+        await forecaster.run_pool_aggregate(pool)
+        reader.decide = lambda votes, n: Verdict(settles=True, reason="a re-roll")
+        again = await forecaster.run_pool_aggregate(pool)
+        assert len(reader.row_calls) == 1
+        assert _readings(again)["https://row-0.example.test/story"] == ("early", "it can still change")
+
+    async def test_an_early_row_is_read_again_once_the_question_has_ended(self, monkeypatch):
+        question = "[row-early-ended] Will the accord be in force?"
+        reader = _reader(monkeypatch, _early)
+        rows = [_row(0, *_YES_ROWS[0], stance=0.95)]
+
+        async def at(day: str):
+            return await forecaster.run_pool_aggregate(PoolAggregateRequest(
+                question=question, sources=rows, claim_deadline=_days_ago(3), as_of=day,
+            ))
+        await at(_days_ago(3))
+        assert reader.ended == [False], "the deadline day itself is not over"
+        reader.decide = lambda votes, n: Verdict(settles=True, reason="final now")
+        after = await at(_days_ago(1))
+        assert reader.ended == [False, True]
+        assert _readings(after)["https://row-0.example.test/story"][0] == "accepted"
+
+
+class TestReadTogether:
+    async def test_rows_about_one_event_share_a_call_and_directions_do_not(self, monkeypatch):
+        reader = _reader(monkeypatch)
+        rows = [_row(i, c, q, stance=0.95) for i, (c, q) in enumerate(_YES_ROWS)]
+        rows.append(_row(5, *_NO_ROWS[0], stance=-0.95))
+        rows.append(_row(6, *_NO_ROWS[1], stance=-0.95, event=_days_ago(9)))
+        await forecaster.run_pool_aggregate(_request("[row-together] Will the accord pass?", rows))
+        assert sorted(len(b) for b in reader.batches) == [1, 1, 3]
+
+    async def test_a_late_row_is_read_with_earlier_ones_and_only_it_is_decided(self, monkeypatch):
+        question = "[row-late] Will the accord pass?"
+        reader = _reader(monkeypatch)
+        rows = [_row(i, c, q, stance=0.95) for i, (c, q) in enumerate(_YES_ROWS)]
+        await forecaster.run_pool_aggregate(_request(question, rows[:2]))
+        reader.batches.clear()
+        reader.decide = lambda votes, n: Verdict(settles=False, reason="second time")
+        resp = await forecaster.run_pool_aggregate(_request(question, rows))
+        assert [len(b) for b in reader.batches] == [3]
+        assert reader.batches[0][0].votes[0].claim == f"{_YES_ROWS[2][0]}."
+        assert {u: s for u, (s, _) in _readings(resp).items()} == {
+            rows[0].url: "accepted", rows[1].url: "accepted", rows[2].url: "disputed",
+        }
+
+
+class TestPromptAndReply:
+    def test_the_prompt_shows_dates_and_the_rows_other_claims(self):
+        article = RowArticle(
+            "Example Post", "2026-12-10",
+            (SettlementVote(None, "The vote passed.", "It passed 58 to 50.", "2026-12-09"),),
+            ("The party left the coalition.",),
+        )
+        text = build_row_prompt(
+            "Will it pass?", [article], answer="YES", deadline="2026-12-31T23:59:59Z", ended=False,
+        )
+        assert text.endswith(
+            "QUESTION: Will it pass?\nQUESTION ENDS: 2026-12-31 (not yet)\nANSWER: YES\n\n"
+            "ARTICLE 1 (Example Post, published 2026-12-10)\n"
+            "- The vote passed. [2026-12-09]\n"
+            '  quote: "It passed 58 to 50."\n'
+            "- also says: The party left the coalition."
+        )
+        assert "QUESTION ENDS: no date" in build_row_prompt(
+            "Will it pass?", [article], answer="YES", deadline=None, ended=False,
+        )
+
+    @pytest.mark.parametrize("text", ["", "no json", "{broken", '{"articles": 3}', '{"other": []}'])
+    def test_a_bad_reply_reads_nothing(self, text):
+        assert parse_row_answers(text, 2) == {}
+
+    def test_only_clear_answers_count(self):
+        got = parse_row_answers(
+            'Here: {"articles": [{"n": 1, "answer": "Early", "reason": "r"}, {"n": 2, "answer": "maybe"},'
+            ' {"n": 3, "answer": "yes"}, {"n": 3, "answer": "no"}, {"n": 9, "answer": "yes"}, 5]}', 3,
+        )
+        assert got == {0: RowAnswer("early", "r")}
+
+    async def test_a_failed_call_reads_nothing(self, monkeypatch):
+        from forecast_api import settlement_row_reader
+
+        async def down(*args, **kwargs):
+            raise TimeoutError("down")
+        monkeypatch.setattr(settlement_row_reader, "complete_text_once", down)
+        article = RowArticle(None, None, (SettlementVote(None, "c", None, None),))
+        assert await settlement_row_reader.read_settled_rows(
+            "q", [article], answer="YES", deadline=None, ended=False, model="m", timeout_s=1,
+        ) == {}
 
 
 class TestLivePath:

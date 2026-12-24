@@ -876,27 +876,36 @@ again, on its own. `settlement_row_verifier_enabled` / `_enforce` (both default 
 `stages.py` stage `settlement_row_verifier`):
 
 - **Who is read:** every row with `settled=true` whose vote revalidation would not demote anyway,
-  on both `/forecast` and `/pool/aggregate`, before the pool is aggregated. One row per call.
-- **What is asked:** the §2.1 verifier itself: same prompt, model
-  (`settlement_verifier_model`, else `judge_model`), samples (`settlement_verifier_votes`) and
-  verdict store. The facts are that row's settled claims (claim and quote, not the article
-  body); the answer is the row's own direction (`YES` for stance ≥ 0). So a row is disputed
-  when its facts do not settle the question its way, even if nobody disputes its stance (the
-  maariv addendum: compare the settled bit, not only the sign).
-- **Three outcomes.** *accepted*: a decided YES. *disputed*: a decided NO; with `enforce` its
-  `settled` flag is cleared before aggregation, so it casts no settlement vote, while its stance
-  still counts as ordinary evidence (a demotion, like a set-level veto). *unchecked*: no
-  `claims_detail`, an errored, tied or timeout-degraded roll, or this request's budget spent.
-  Only a complete decision (every sample answered, strict majority) is stored and acted on;
-  unchecked rows keep their vote, nothing is stored, and the next recompute reads them again.
+  on both `/forecast` and `/pool/aggregate`, before the pool is aggregated.
+- **What is asked** (own prompt since 2026-12-24, `settlement_row_reader.py`; the first version
+  used the set-level gate's): does the event this article reports decide the question the row's
+  way (`YES` for stance ≥ 0)? The reader sees the row's settled claims with quotes and event
+  dates, up to 4 of its other claims, its publication date, and whether the question's deadline
+  has passed. Model, samples and store are the set-level gate's (`settlement_verifier_model`,
+  else `judge_model`; `settlement_verifier_votes`; the verdict store).
+- **Read together:** rows with the same direction and the same event date share a call, up to 8
+  rows, and the prompt asks for one answer per event. A row that arrives later is shown with up
+  to 3 rows of its event that were already read; only the new row is decided. The shared answer
+  is asked for, not enforced in code, so a late row can still differ from the earlier ones.
+- **Four outcomes.** *accepted*: it decides the question. *early*: it happened and points the
+  row's way, but the answer can still change; with `enforce` the row loses its settlement vote
+  and nothing else (no stance cap, shown and scored as usual). *disputed*: another event, a plan,
+  or the other answer; with `enforce` its `settled` flag is cleared before aggregation, while its
+  stance still counts as ordinary evidence. *unchecked*: no `claims_detail`, a failed, partial or
+  tied reading, or this request's budget spent. Only a complete decision (every sample answered
+  for that row, strict majority) is stored and acted on; unchecked rows keep their vote, nothing
+  is stored, and the next recompute reads them again.
+- **Remembered** under the prompt that shows the row alone, so a verdict does not depend on which
+  rows it was read with. The prompt says "not yet" or "has passed", not today's date: a row is
+  read once, and once more when the deadline passes.
 - **No double gate.** With `enforce`, a pin whose every vote was accepted takes no new
   set-level roll (`event=settlement_verifier outcome=skipped reason=rows_verified`). A verdict the
   store already holds for that exact vote-set still stands, so a remembered set-level veto
   (including one carried over from the previous verifier model) is never bypassed. A pin resting
   on any unchecked vote goes through the set-level gate exactly as before, fail-open included.
-- **Budget:** `settlement_row_verifier_max_new` (default 10) new row verdicts per request, all
-  in flight at once, newest rows first. Remembered verdicts are free, so a row costs its
-  samples once, when it first reaches a pool. Expected volume: about 5 new rows on a normal
+- **Budget:** `settlement_row_verifier_max_new` (default 10) new rows per request, all calls in
+  flight at once, newest rows first. Remembered verdicts are free. One call may answer for up to
+  8 rows, so its output cap is its own: `settlement_row_verifier_max_tokens` (4000). Expected volume: about 5 new rows on a normal
   day, up to about 150 on a burst day (Mark's estimate in retro#1197).
 - **Wallet:** whatever the verifier runs on. In prod that is the hand-synced drop-in
   `infra/oracle-api.service.d/verifiers-gemini.conf` (Gemini 3.8 Flash on Vertex, GCP credit,
@@ -909,13 +918,16 @@ again, on its own. `settlement_row_verifier_enabled` / `_enforce` (both default 
   readings, show a disputed row as a neutral dot, leave it out of source and author scoring) is
   separate work.
 - **Logs:** one `event=settlement_row_reading state= enforced= samples= agree= answer= stance=
-  question= prompt= url= reason=` line per new decision (remembered verdicts are not re-logged),
-  plus one `event=settlement_row_readings rows= accepted= disputed= unchecked= new= enforce=`
+  version= together= question= row= url= reason=` line per new decision (remembered verdicts are not re-logged),
+  plus one `event=settlement_row_readings rows= accepted= early= disputed= unchecked= new= enforce=`
   summary per request that read anything.
-- **What the reader sees:** the row's settled claims and their quotes, not the article body.
-  The maariv row was caught by a full re-read of the article; whether claim and quote are
-  enough is what the shadow day must show (the maariv and Brent rows have to come back
-  disputed).
+- **Measured (offline, Gemini 3.8 Flash `low`, 3 samples).** On the 2026-12-15 shadow day the
+  first version disputed 150 of 232 rows; read by hand, 116 were right but early and 11 had too
+  short a quote. The current one, on the same rows: all 116 come back early and all 11
+  accepted; of the 14 that were wrong, 11 lose their vote (8 disputed, 3 early) and 3 are accepted
+  (a resignation "due in part to" the cause the question names). No event has two different
+  answers (2 had). With articles arriving one at a time, 2 of 232 answers change. The prompt was
+  adjusted once on these same rows, so a fresh day is still needed before any switch. `ENFORCE` stays off (Mark, 2026-12-17).
 - **Disputed stance cap (Mark's choice B, 2026-12-15).** Dropping the vote does not stop a
   disputed row from moving an unpinned pool through its stance: the Spurs pool went 60 → 13
   on one NBA Cup row, and with the vote dropped it stays at 13. `settlement_row_verifier_cap_

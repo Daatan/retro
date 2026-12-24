@@ -171,7 +171,20 @@ jobs:
         run: uv sync --frozen --extra dev
 
       - name: Run unit tests
-        run: uv run pytest tests/ -v --tb=short
+        # Coverage (retro#1220) is a report, never a gate: no --cov-fail-under. The other
+        # projects are small and do not carry pytest-cov.
+        env:
+          COV: ${{ matrix.project == 'api' && '--cov=forecast_api --cov-branch --cov-report=' || matrix.project == 'pipeline' && '--cov=tm --cov-branch --cov-report=' || '' }}
+        run: uv run pytest tests/ -v --tb=short $COV
+
+      - name: Coverage report (non-blocking)
+        if: matrix.project == 'api' || matrix.project == 'pipeline'
+        continue-on-error: true
+        run: |
+          {
+            echo "### Coverage: ${{ matrix.project }}"
+            uv run coverage report --format=markdown --sort=cover
+          } >> "$GITHUB_STEP_SUMMARY"
 
   ruff-baseline:
     # Informational only (retro#963): prints per-rule counts with ruff's default rules so there

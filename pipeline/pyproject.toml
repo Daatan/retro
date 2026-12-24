@@ -34,6 +34,7 @@ backtest = [
 dev = [
     "pytest>=8.0.0",
     "pytest-asyncio>=0.23.0",
+    "pytest-cov>=6.0.0",  # coverage report in CI, never a gate (retro#1220)
     "mypy==2.4.1",  # type-check gate (retro#977); pinned like ruff, a bump changes the error set
     "pytest-mock>=3.12.0",
 ]

@@ -208,7 +208,7 @@ async def ingest_cell(
         art_date = _parse_date_from_url(url, start_dt.strftime("%Y-%m-%d"))
 
         article = {
-            "headline": url.split("/")[-1].replace("-", " ").strip("/"),
+            "headline": url.rstrip("/").split("/")[-1].replace("-", " "),
             "text": text,
             "published_at": art_date,
             "estimated_date": not bool(_parse_date_from_url(url, "")),

@@ -67,3 +67,7 @@ manifold_paper/.venv/
 
 # Last healthy Oracle deploy, written on the box by infra/deploy_oracle.sh (retro#1110).
 /.deployed_sha
+
+# Test tooling (retro#1220)
+.coverage
+.hypothesis/

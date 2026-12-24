@@ -3475,7 +3475,6 @@ requires-dist = [
     { name = "google-cloud-bigquery", specifier = ">=3.0.0" },
     { name = "httpx", specifier = ">=0.27.0" },
     { name = "instructor", specifier = ">=1.17.0,<2" },
-    { name = "lightgbm", marker = "extra == 'backtest'", specifier = ">=4.0.0" },
     { name = "litellm", specifier = ">=1.50.0" },
     { name = "mypy", marker = "extra == 'dev'", specifier = "==2.4.1" },
     { name = "numpy", specifier = ">=1.26.0" },
@@ -3491,7 +3490,7 @@ requires-dist = [
     { name = "rich", specifier = ">=13.0.0" },
     { name = "trafilatura", specifier = ">=2.0.0" },
 ]
-provides-extras = ["backtest", "dev"]
+provides-extras = ["dev"]
 
 [[package]]
 name = "typer"

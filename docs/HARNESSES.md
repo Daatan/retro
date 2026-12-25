@@ -13,7 +13,7 @@ run costs, and what data it needs. "Free" means no model call and no network.
 | The code after the extractor: a guard in `tm/extractor.py`, the chain in `tm/guards.py` | `cd pipeline && uv run python scripts/extractor_replay.py run --steps` (below) | Free, seconds | 700 recorded responses, in the repo |
 | Where `settled` is decided | `api/scripts/ab_settled_decision.py` ([`SETTLED_DECISION_AB.md`](./SETTLED_DECISION_AB.md)) | Paid model calls | Labelled settlement pairs |
 | A settlement gate written as code | `api/scripts/backtest_settlement_semantic.py` | Free | A settlement export (`api/scripts/settlement_backtest_export.sql`) |
-| The settlement verifier (the model gate on a pin) | `api/scripts/replay_settlement_verifier.py` | Paid model calls | Stored pins |
+| The settlement verifier (the model gate on a pin) | `api/scripts/replay_settlement_verifier.py` (production's model and settings, majority of three) | Paid model calls | Stored pins |
 | The source-strata balance | `api/scripts/measure_source_strata_782.py` | Free | A production dump |
 | The gatekeeper prompt or model | `pipeline/eval_gatekeeper.py` | Paid model calls | Cases in the script |
 | The extractor's stability or its adjacent-event behaviour | `pipeline/eval_extractor_stability.py`, `pipeline/eval_extractor_adjacent_events.py` | Paid model calls | Cases in the script |
@@ -63,6 +63,11 @@ To record again after a prompt or model change: run every case file with
 `ab_extractor_prompt.py run`, then `extractor_replay.py build <results files>
 --prompt-version vNN --recorded YYYY-MM-DD`. `build` takes the committed cases only, so no
 article text can reach this public repo.
+
+The settlement verifier is left without a recording on purpose. The code after its answer
+is a majority vote and the removal of a pin, which `tests/test_settlement_verifier.py` and
+`tests/test_settlement_row_verifier.py` already hold; its errors are the model's own, and
+a recording cannot show those.
 
 ## The pool corpus and `pool_whatif.py`
 

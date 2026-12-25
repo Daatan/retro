@@ -10,6 +10,7 @@ run costs, and what data it needs. "Free" means no model call and no network.
 | Pool arithmetic or a pool setting, against the cases people complained about | `cd api && uv run python scripts/pool_whatif.py run --corpus tests/fixtures/pool_corpus/reference_cases.jsonl.gz --set NAME=VALUE` (see "The reference cases" below) | Free, about 1 s | Four real pools frozen at the moment of the complaint, in the repo |
 | Anything that should leave published numbers where they are | `cd api && uv run python scripts/scan_outlier_estimates.py score dump.jsonl` ([`OUTLIER_SCAN.md`](./OUTLIER_SCAN.md)) | Free, minutes | A fresh production dump |
 | The extractor prompt or model | `pipeline/scripts/ab_extractor_prompt.py` ([`AB_HARNESS.md`](./AB_HARNESS.md)) | Paid model calls | The fixed case sample in `pipeline/scripts/ab_cases/` |
+| The code after the extractor: a guard in `tm/extractor.py`, the chain in `tm/guards.py` | `cd pipeline && uv run python scripts/extractor_replay.py run --steps` (below) | Free, seconds | 700 recorded responses, in the repo |
 | Where `settled` is decided | `api/scripts/ab_settled_decision.py` ([`SETTLED_DECISION_AB.md`](./SETTLED_DECISION_AB.md)) | Paid model calls | Labelled settlement pairs |
 | A settlement gate written as code | `api/scripts/backtest_settlement_semantic.py` | Free | A settlement export (`api/scripts/settlement_backtest_export.sql`) |
 | The settlement verifier (the model gate on a pin) | `api/scripts/replay_settlement_verifier.py` | Paid model calls | Stored pins |
@@ -19,8 +20,46 @@ run costs, and what data it needs. "Free" means no model call and no network.
 | Source scoring (Brier, ELO) | `pipeline/src/tm/backtest.py` ([`../pipeline/BACKTEST.md`](../pipeline/BACKTEST.md)) | Free | The atlas data in `data/` |
 
 No harness exists yet for the premise verifier, the subject card, query distill or
-event decomposition, and no model response is recorded anywhere, so every prompt
-check is a paid run (retro#1218, "Also found").
+event decomposition. Model responses are recorded for the extractor only (below);
+for the other stages every check of the code after the model is a paid run
+(retro#1218, "Also found").
+
+## The recorded extractor responses and `extractor_replay.py`
+
+`pipeline/tests/fixtures/extractor_responses/responses.jsonl.gz` holds what the live
+extractor (Gemini 3.8 Flash at `low`, prompt v20) answered on the 63 cases of
+`pipeline/scripts/ab_cases/` on 2026-12-22: 700 responses, 1,024 claims. Beside each
+claim is what the guard chain changed in it when the file was last stamped.
+
+```bash
+cd pipeline
+uv run python scripts/extractor_replay.py run --steps            # today's code against the stamp
+uv run python scripts/extractor_replay.py run --responses X.json # any A/B results file, kept outside git
+uv run python scripts/extractor_replay.py rebaseline             # after an intended change; put the output in the PR
+```
+
+`run` also counts the responses that meet the case's expected answer, as the model gave
+them and after the chain. The A/B harness scores only the first, so a guard that spoils a
+right answer is visible here and not there. On 2026-12-25 both numbers were 637 of 700.
+`tests/test_extractor_replay.py` fails when a claim moves or a case's text is edited.
+
+Limits:
+
+- **It cannot test a prompt or a model.** A changed prompt needs new answers, which is a
+  paid run. The recording checks what the code makes of the answers already given.
+- **Five guards change something here**: the precursor, decider-intent and
+  interested-party stance caps, anchor provenance and the settlement event date
+  (`--steps` lists them). The other steps are held by their unit tests only.
+- **The cases have no URL, claim direction, archetype or creation date.** The guards that
+  read them do nothing, `enforce_deadline_arithmetic` among them.
+- **The recording is the parsed answer, not the raw text**, so the JSON repair and the
+  retries in `tm/llm.py` are not replayed.
+- **It stops after the chain**: no Jev class correction, subject gate or pool.
+
+To record again after a prompt or model change: run every case file with
+`ab_extractor_prompt.py run`, then `extractor_replay.py build <results files>
+--prompt-version vNN --recorded YYYY-MM-DD`. `build` takes the committed cases only, so no
+article text can reach this public repo.
 
 ## The pool corpus and `pool_whatif.py`
 

@@ -200,6 +200,9 @@ resource "aws_cognito_user_pool_client" "claude" {
 
   explicit_auth_flows = ["ALLOW_REFRESH_TOKEN_AUTH", "ALLOW_USER_SRP_AUTH"]
 
+  # One generic answer for every failed sign-in or password reset.
+  prevent_user_existence_errors = "ENABLED"
+
   depends_on = [aws_cognito_resource_server.oracle_mcp, aws_cognito_identity_provider.google]
 }
 

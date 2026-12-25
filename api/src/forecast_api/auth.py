@@ -54,12 +54,20 @@ def _named_keys(raw: str) -> tuple[tuple[str, ApiKeyClient], ...]:
         return ()
 
 
+def _same_key(given: str, expected: str) -> bool:
+    """Constant-time, so response timing can't leak how much of a key matched.
+
+    Compared as bytes: on ``str``, ``compare_digest`` raises TypeError for any non-ASCII
+    character, so such a header was answered 500 instead of 401 (retro#1082).
+    """
+    return hmac.compare_digest(given.encode(), expected.encode())
+
+
 async def verify_api_key(x_api_key: str = Header(...)) -> ApiKeyClient:
-    # Constant-time compare so response timing can't leak the key prefix length.
-    if hmac.compare_digest(x_api_key, settings.oracle_api_key):
+    if _same_key(x_api_key, settings.oracle_api_key):
         return _DEFAULT_CLIENT
     for key, client in _named_keys(settings.oracle_api_keys):
-        if hmac.compare_digest(x_api_key, key):
+        if _same_key(x_api_key, key):
             return client
     raise HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,

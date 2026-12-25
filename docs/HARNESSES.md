@@ -41,6 +41,9 @@ uv run python scripts/extractor_replay.py rebaseline             # after an inte
 `run` also counts the responses that meet the case's expected answer, as the model gave
 them and after the chain. The A/B harness scores only the first, so a guard that spoils a
 right answer is visible here and not there. On 2026-12-25 both numbers were 637 of 700.
+Of the other 63, 60 returned no claim at all (six cases, all ten responses each: an office
+title used in passing, a headline with no news of the question). That is no vote, not a
+wrong one, but `expect` counts it as unmet.
 `tests/test_extractor_replay.py` fails when a claim moves or a case's text is edited.
 
 Limits:

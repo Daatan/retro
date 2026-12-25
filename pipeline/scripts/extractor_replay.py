@@ -213,6 +213,10 @@ def cmd_run(args: argparse.Namespace) -> int:
     raw, after, total = (sum(col) for col in zip(*met.values()))
     print(f"\nresponses that meet the case's expected answer: {raw} of {total} as the model gave them, "
           f"{after} after the chain")
+    silent = sum(
+        not run for r in records for run in r.runs if "no_predictions" not in cases[r.case_id].expect
+    )
+    print(f"  of those that do not, {silent} returned no claim at all: no vote, not a wrong one")
     for case_id, (n_raw, n_after, n) in met.items():
         if n_raw != n_after:
             print(f"  {case_id}: {n_raw} -> {n_after} of {n}")

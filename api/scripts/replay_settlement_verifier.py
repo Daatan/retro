@@ -19,23 +19,61 @@ after claims_detail shipped (F1/retro#364), and the gate is measurably weaker
 without it, so the script reports quote coverage alongside the verdicts: a
 replay over summary-only rows is a LOWER BOUND on live behaviour.
 
+Each pin is decided by the live code: the model, token cap and thinking level of the
+drop-in that runs in production, ``settlement_verifier_votes`` samples, their majority
+(``forecaster._roll_verdict``). Nothing is read from or written to the verdict store.
+Where the outcome is known, the script also counts how many right pins were kept and how
+many wrong ones refused.
+
     uv run python scripts/replay_settlement_verifier.py pins.json [--model M] [--concurrency N]
+
+Paid: three calls per pin.
 """
 from __future__ import annotations
 
 import argparse
 import asyncio
 import json
+import os
 import sys
 from collections import Counter
 from pathlib import Path
+from typing import Optional
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+_ROOT = Path(__file__).resolve().parents[2]
+DROPIN = _ROOT / "infra" / "oracle-api.service.d" / "verifiers-gemini.conf"
 
-from forecast_api.settlement_verifier import SettlementVote, verify_settlement  # noqa: E402
+
+def live_settings(path: Path = DROPIN) -> dict[str, str]:
+    """The verifier's settings in production. They live in a drop-in, not in the code's
+    defaults, so without this a replay measures a model nobody runs (retro#1218)."""
+    pairs = (
+        line.removeprefix("Environment=").split("=", 1)
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if line.startswith("Environment=SETTLEMENT_VERIFIER_")
+    )
+    return {name: value for name, value in pairs}
 
 
-async def _one(case: dict, model: str, timeout_s: int, sem: asyncio.Semaphore) -> dict:
+# Before the import below: settings are read once, at import time.
+for _name, _value in live_settings().items():
+    os.environ.setdefault(_name, _value)
+os.environ.setdefault("ORACLE_API_KEY", "dummy")
+
+sys.path.insert(0, str(_ROOT / "api" / "src"))
+
+from forecast_api import forecaster  # noqa: E402
+from forecast_api.config import settings  # noqa: E402
+from forecast_api.settlement_verifier import SettlementVote, build_prompt  # noqa: E402
+
+
+def pin_was_right(status: Optional[str], answer: str) -> Optional[bool]:
+    """Whether the published answer matched the outcome; None while the outcome is open."""
+    outcome = {"RESOLVED_CORRECT": "YES", "RESOLVED_WRONG": "NO"}.get(status or "")
+    return None if outcome is None else outcome == answer
+
+
+async def _one(case: dict, model: str, sem: asyncio.Semaphore) -> dict:
     votes = [
         SettlementVote(outlet=v.get("o"), claim=c.get("claim") or "",
                        quote=c.get("quote"), event_date=v.get("d"))
@@ -45,41 +83,39 @@ async def _one(case: dict, model: str, timeout_s: int, sem: asyncio.Semaphore) -
     # `m` is the published mean on the daatan 0-100 scale; >= 50 is a YES pin.
     answer = "YES" if float(case.get("m") or 0) >= 50 else "NO"
     async with sem:
-        verdict = await verify_settlement(
-            case["q"], votes, model=model, timeout_s=timeout_s, answer=answer,
+        roll = await forecaster._roll_verdict(
+            case["q"], votes, prompt_text=build_prompt(case["q"], votes, answer=answer),
+            answer=answer, model=model, samples=max(1, settings.settlement_verifier_votes),
         )
     return {
         "q": case["q"],
         "status": case.get("status"),
         "answer": answer,
+        "right": pin_was_right(case.get("status"), answer),
         "n_votes": len(votes),
         "has_quotes": any(v.quote for v in votes),
-        "settles": verdict.settles,
-        "errored": verdict.errored,
-        "reason": verdict.reason,
+        "settles": roll.verdict.settles,
+        "errored": roll.verdict.errored,
+        "agree": roll.agree,
+        "samples": roll.rolled,
+        "reason": roll.verdict.reason,
     }
 
 
-async def main() -> int:
+async def main(argv: Optional[list[str]] = None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("cases", type=Path)
-    # Must match what the live gate resolves to, or the replay measures a
-    # different model than production runs: settlement_verifier_model is unset,
-    # so the gate follows `judge_model` (api config.py, retro#911), which is this
-    # id. It no longer follows extractor_model, which is Haiku 5.5.
-    # The `eu.` inference profile this defaulted to does not exist in the
-    # account — every call returned "The provided model identifier is invalid",
-    # and because the gate fails open that surfaced as a clean all-`errored`
-    # table rather than as a failure. Hence the guard at the end of main().
-    ap.add_argument("--model", default="bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0")
-    ap.add_argument("--concurrency", type=int, default=4)
-    ap.add_argument("--timeout", type=int, default=30)
+    ap.add_argument("--model", default=settings.settlement_verifier_model,
+                    help="default: the live verifier (%(default)s)")
+    ap.add_argument("--concurrency", type=int, default=4, help="pins at a time")
     ap.add_argument("--json-out", type=Path)
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
 
     cases = json.loads(args.cases.read_text(encoding="utf-8"))
+    # A replay must neither reuse nor plant a remembered verdict.
+    settings.settlement_verdict_cache_enabled = False
     sem = asyncio.Semaphore(args.concurrency)
-    results = await asyncio.gather(*[_one(c, args.model, args.timeout, sem) for c in cases])
+    results = await asyncio.gather(*[_one(c, args.model, sem) for c in cases])
 
     by_status: dict[str, Counter] = {}
     for r in results:
@@ -92,6 +128,13 @@ async def main() -> int:
     print(f"{'status':<18}{'keep':>6}{'veto':>6}{'error':>7}")
     for status, counts in sorted(by_status.items()):
         print(f"{status:<18}{counts['KEEP']:>6}{counts['VETO']:>6}{counts['ERRORED']:>7}")
+
+    known = [r for r in results if r["right"] is not None and not r["errored"]]
+    if known:
+        good = [r for r in known if r["right"]]
+        bad = [r for r in known if not r["right"]]
+        print(f"\nknown outcome: kept {sum(r['settles'] for r in good)} of {len(good)} right pins, "
+              f"refused {sum(not r['settles'] for r in bad)} of {len(bad)} wrong ones")
 
     print("\nvetoed:")
     for r in results:
@@ -108,7 +151,7 @@ async def main() -> int:
     errored = sum(1 for r in results if r["errored"])
     if results and errored == len(results):
         print(f"\nEVERY call errored ({errored}/{len(results)}) — this is NOT a replay result. "
-              f"Check the model id and Bedrock credentials; the gate fails open, so the "
+              f"Check the model id and the Vertex credentials; the gate fails open, so the "
               f"table above shows no vetoes for the same reason it shows no keeps.",
               file=sys.stderr)
         return 1

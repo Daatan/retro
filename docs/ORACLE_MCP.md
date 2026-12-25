@@ -165,17 +165,16 @@ The Cognito user pool itself is provisioned in `terraform/cognito.tf`.
 ## Provisioning runbook (first-time enablement)
 
 > **Since 2026-12-05 the Oracul runs on the GCE VM `oracul`** (Daatan/platform#72). The box steps
-> below targeted the EC2 box `i-00ac444b94c5ff9b2` over SSM; that box was destroyed on 2026-12-13
-> (Daatan/platform#76), so its instance id and the SSM commands are history. The AWS-side steps
-> (Cognito, the SSM parameter `terraform/cognito.tf` reads) still apply. To redo the box steps, run
-> the same shell commands on the VM over IAP:
+> below were first run on an EC2 box, destroyed on 2026-12-13 (Daatan/platform#76), and are now
+> written for the VM. The AWS-side steps (Cognito, the SSM parameter `terraform/cognito.tf` reads)
+> still apply. To reach the VM:
 > `gcloud compute ssh oracul --project daatan --zone europe-west3-a --tunnel-through-iap`.
 > A rebuild writes the VM's `.env` from GCP Secret Manager `oracul-env` (`infra/gce_bootstrap.sh`),
 > so a lasting `.env` change belongs there too.
 
 End-to-end steps to flip `/mcp` from inert 404 to live. All AWS work is
-`eu-central-1`, account `272007598366`; the Oracul box (`i-00ac444b94c5ff9b2`) is
-**SSM-only, no SSH**.
+`eu-central-1`, account `272007598366`; the Oracul runs on
+the GCE VM `oracul`, reached over IAP (above).
 
 ### 1. Google federation (self-service trader sign-in) — OFF since retro#1080
 
@@ -237,42 +236,23 @@ terraform output -raw cognito_hosted_ui_domain
 terraform output -raw cognito_m2m_client_secret     # sensitive (M2M only)
 ```
 
-### 3. Set the env on the box + restart (SSM)
+### 3. Set the env on the VM + restart
 
-`systemd` only re-reads `EnvironmentFile` on **restart**, not on the deploy's SIGHUP
-reload — so this needs a real `restart` (one-time ~2–5s 502 window). SSM runs as
-root; the `chown` keeps `.env` owned by `ubuntu`.
+Five settings, none of them secret. Take the values from `terraform/`:
 
-```bash
-# from terraform/
-POOL_ID=$(terraform output -raw cognito_user_pool_id)
-CLIENT_IDS=$(terraform output -raw cognito_allowed_client_ids)
-HOSTED_UI=$(terraform output -raw cognito_hosted_ui_domain)   # DCR façade (human login)
-CLAUDE_CID=$(terraform output -raw cognito_claude_client_id)  # DCR façade (human login)
+| Name in `.env` | Value |
+|---|---|
+| `COGNITO_USER_POOL_ID` | `terraform output -raw cognito_user_pool_id` |
+| `COGNITO_ALLOWED_CLIENT_IDS` | `terraform output -raw cognito_allowed_client_ids` |
+| `MCP_RESOURCE_URL` | `https://oracle.daatan.com/mcp` |
+| `COGNITO_HOSTED_UI_DOMAIN` | `terraform output -raw cognito_hosted_ui_domain` (DCR façade, human login) |
+| `COGNITO_CLAUDE_CLIENT_ID` | `terraform output -raw cognito_claude_client_id` (DCR façade, human login) |
 
-CMD_ID=$(aws ssm send-command \
-  --region eu-central-1 \
-  --instance-ids i-00ac444b94c5ff9b2 \
-  --document-name AWS-RunShellScript \
-  --comment "enable Oracul MCP: Cognito env + restart" \
-  --parameters "{\"commands\":[
-    \"sed -i '/^COGNITO_USER_POOL_ID=/d;/^COGNITO_ALLOWED_CLIENT_IDS=/d;/^MCP_RESOURCE_URL=/d;/^COGNITO_HOSTED_UI_DOMAIN=/d;/^COGNITO_CLAUDE_CLIENT_ID=/d' /home/ubuntu/truthmachine/.env\",
-    \"echo COGNITO_USER_POOL_ID=$POOL_ID >> /home/ubuntu/truthmachine/.env\",
-    \"echo COGNITO_ALLOWED_CLIENT_IDS=$CLIENT_IDS >> /home/ubuntu/truthmachine/.env\",
-    \"echo MCP_RESOURCE_URL=https://oracle.daatan.com/mcp >> /home/ubuntu/truthmachine/.env\",
-    \"echo COGNITO_HOSTED_UI_DOMAIN=$HOSTED_UI >> /home/ubuntu/truthmachine/.env\",
-    \"echo COGNITO_CLAUDE_CLIENT_ID=$CLAUDE_CID >> /home/ubuntu/truthmachine/.env\",
-    \"chown ubuntu:ubuntu /home/ubuntu/truthmachine/.env\",
-    \"systemctl restart oracle-api\",
-    \"sleep 4\",
-    \"curl -s -o /dev/null -w health:%{http_code} http://127.0.0.1:8001/health\"
-  ]}" \
-  --query 'Command.CommandId' --output text)
-
-aws ssm get-command-invocation --region eu-central-1 \
-  --instance-id i-00ac444b94c5ff9b2 --command-id "$CMD_ID" \
-  --query '{Status:Status, Out:StandardOutputContent, Err:StandardErrorContent}'
-```
+Set them the way [ORACLE_DEPLOY.md](./ORACLE_DEPLOY.md), "Changing `.env` on the live VM",
+describes: first a new version of Secret Manager `oracul-env`, then the VM's `.env`, then a
+`restart` of `oracle-api` (a few seconds of 502; the deploy's reload does not re-read the file).
+The original commands wrote to the EC2 box over SSM and were removed with it; they are in the git
+history of this file.
 
 ### 4. Verify
 

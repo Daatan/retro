@@ -99,7 +99,7 @@ grep 'event=effective_config ' /home/ubuntu/truthmachine/oracle_log.txt | tail -
 
 | Drop-in | Sets | Issue |
 |---|---|---|
-| `extractor-model.conf` | `EXTRACTOR_MODEL` = Haiku 5.5 on Bedrock. An explicit pin; the shared default is the same model on Vertex AI since retro#1102 step 5, and `vertex-claude-extractor.conf` overrides this file. Haiku 4.5 until retro#921; the rollback line is in the file. | retro#921 |
+| `extractor-model.conf` | No effect while `vertex-claude-extractor.conf` is installed: that file sorts later and sets Gemini 3.8 Flash. This one pins `EXTRACTOR_MODEL` to Haiku 5.5 on Bedrock, which the VM cannot call (no Bedrock grant), so deleting the Vertex file is not a rollback; use the rollback line inside that file. | retro#921 |
 | `precursor-match-enabled.conf` | `PRECURSOR_MATCH_ENABLED=true` | retro#608 |
 | `retry-relaxed-search-enabled.conf` | `RETRY_RELAXED_SEARCH_ENABLED=true` | retro#621 |
 | `jev-shadow-enabled.conf` | `JEV_SHADOW_ENABLED=true`. **Parked, not live:** off on the box since 2026-11-23 10:35 UTC (Mark's call 2026-11-19, cost). The file sits in `/etc/systemd/system/oracle-api.service.d.parked/` as `jev-shadow-enabled.conf.off-20261119`; `stage_modes` reads `jev_shadow=off`. Only pass 2 stopped: the skip-gate's pass 1 and the `evidence_class` corrector keep running. To re-enable, move the file back, daemon-reload, restart. Rows already logged stay (retro#942). | retro#840, retro#849 |
@@ -264,7 +264,7 @@ restart applies all of it:
 
 Then check `event=jev_provider name=gemini-decision source=env calibrated=True`, and `event=jev_gate`
 lines with `threshold=0.15 enforce=True`. A content-filter refusal on the live gate fails open,
-like any error: Haiku extracts the article and the line says `status=blocked`. The watchdog counts
+like any error: the extractor reads the article and the line says `status=blocked`. The watchdog counts
 those as neither ok nor error. Decision 1 refused 8 of 55 Hebrew political articles on the offline
 bench, and none in the first live hour. Rollback: `JEV_PROVIDER=openrouter` in both places,
 `JEV_GATE_THRESHOLD=0.07`, restart. The OpenRouter key stays in `oracul-env` for that.

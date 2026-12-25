@@ -115,6 +115,8 @@ def test_relevance_returns_502_when_the_model_call_fails():
     with patch("forecast_api.main.check_is_prediction", new=AsyncMock(side_effect=RuntimeError("bedrock down"))):
         r = client.post("/relevance", json=BODY, headers=HEADERS)
     assert r.status_code == 502
+    # retro#1082: the provider's error text goes to the log, not to the caller.
+    assert r.json() == {"detail": "Relevance check failed"}
 
 
 def test_relevance_requires_the_api_key():

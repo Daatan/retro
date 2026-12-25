@@ -584,7 +584,8 @@ async def relevance(
             )
     except Exception as exc:  # noqa: BLE001 - logged, fail-open
         logger.warning("relevance check failed claim=%.60s err=%s", body.claim, exc)
-        return JSONResponse({"detail": f"Relevance check failed: {exc}"}, status_code=502)
+        # The provider's error text names projects, models and routes: log only (retro#1082).
+        return JSONResponse({"detail": "Relevance check failed"}, status_code=502)
     return RelevanceResponse(
         is_prediction=out.is_prediction,
         relevance_score=out.relevance_score,
@@ -675,7 +676,7 @@ async def llm_proxy(
         )
     except Exception as exc:  # noqa: BLE001 - logged, fail-open
         logger.warning("llm proxy failed model=%s err=%s", model, exc)
-        return JSONResponse({"detail": f"LLM call failed: {exc}"}, status_code=502)
+        return JSONResponse({"detail": "LLM call failed"}, status_code=502)  # see /relevance
     return LlmResponse(content=content, model=model, token_usage=TokenUsage.from_usages([usage]))
 
 

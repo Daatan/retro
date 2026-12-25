@@ -30,6 +30,19 @@ class TestLlmProxyDeniedToCappedClients:
             r = client.post("/llm", json=self.BODY, headers={"x-api-key": "test-key"})
         assert r.status_code == 200
 
+    def test_provider_error_text_is_not_returned(self):
+        """retro#1082: it names projects and models, so it goes to the log only."""
+        boom = AsyncMock(side_effect=RuntimeError("project secret-project-1 denied"))
+        with patch("forecast_api.main.complete_text_once_with_usage", new=boom):
+            r = client.post("/llm", json=self.BODY, headers={"x-api-key": "test-key"})
+        assert r.status_code == 502
+        assert r.json() == {"detail": "LLM call failed"}
+
+    def test_non_ascii_key_is_401_not_500(self):
+        """retro#1082: compare_digest raises on a non-ASCII str."""
+        r = client.post("/llm", json=self.BODY, headers={"x-api-key": "kl\u00fc\u00e9".encode()})
+        assert r.status_code == 401
+
     def test_proxy_keeps_the_model_default_thinking(self):
         """retro#1101: the Haiku 5.x thinking-off default is for the fixed-cap internal judges;
         the raw proxy leaves the caller's model on its own default."""

@@ -704,14 +704,14 @@ async def fetch_url(request: Request, body: FetchUrlRequest):
 async def pm_paper(
     request: Request,
     format: str = Query(default="json", pattern="^(json|md)$", description="json (default) or md for a Markdown scorecard"),
+    _: ApiKeyClient = Depends(verify_api_key),
 ):
     """
     Scorecard of the Polymarket **paper**-trading bot (retro#620): Oracle
     probability vs market price per tracked market, notional positions marked
     to the latest price, and Brier of Oracle vs market on resolved markets.
     Rebuilt from the on-box JSONL ledger on every call; no Polymarket call is
-    made here. Public and read-only — there is nothing to protect: no funds,
-    no orders, no credentials, hypothetical positions only.
+    made here. Read-only, and needs a key: it carries Polymarket prices.
     """
     report = await asyncio.to_thread(build_pm_paper_report, settings.resolved_polymarket_paper_ledger_dir)
     if format == "md":
@@ -724,6 +724,7 @@ async def pm_paper(
 async def manifold_paper(
     request: Request,
     format: str = Query(default="json", pattern="^(json|md)$", description="json (default) or md for a Markdown scorecard"),
+    _: ApiKeyClient = Depends(verify_api_key),
 ):
     """
     Calibration scorecard of the Manifold **paper** bot (retro#918): Oracle
@@ -731,7 +732,7 @@ async def manifold_paper(
     of both on resolved YES/NO markets (same snapshot), a bootstrap CI on the
     Brier difference, a reliability table, and the pre-registered pass bar.
     Rebuilt from the on-box JSONL ledger on every call; no Manifold call is made
-    here. Public and read-only: no account, no bets, no credentials.
+    here. Read-only, and needs a key, like `/pm/paper`.
     """
     report = await asyncio.to_thread(build_manifold_paper_report, settings.resolved_manifold_paper_ledger_dir)
     if format == "md":

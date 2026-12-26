@@ -7,7 +7,7 @@ the two disagree by more than 10 points. Positions are held to resolution and
 never closed early. Nothing is ever sent to Polymarket.
 
 Why: none of the "make money with the Oracle" ideas can be judged until the
-Oracle has a public, externally-priced track record. This produces one, on a
+Oracle has an externally-priced track record. This produces one, on a
 fixed date, at a cost of about $30 in LLM calls.
 
 ## No trading, by design
@@ -18,7 +18,7 @@ fixed date, at a cost of about $30 in LLM calls.
   `infra/tests/test_polymarket_paper_timer.sh` fails if a web3/signing/CLOB
   dependency is added to `pyproject.toml` (it checks dependencies, not keys).
 * Every trade row is stamped `"paper": true`.
-* The report is public (`GET /pm/paper`) because there is nothing to protect.
+* The report (`GET /pm/paper`) needs an Oracul key, because it carries Polymarket prices.
 
 Flipping this into real trading is a separate decision with its own issue;
 this project must not grow that capability incrementally.
@@ -117,8 +117,8 @@ $0.60/day, **about $30 for the 42 days to the election**. Gamma is free.
 ## Reading the scorecard
 
 ```
-curl -s https://oracle.daatan.com/pm/paper?format=md
-curl -s https://oracle.daatan.com/pm/paper | jq .summary
+curl -s -H "x-api-key: $ORACLE_API_KEY" https://oracle.daatan.com/pm/paper?format=md
+curl -s -H "x-api-key: $ORACLE_API_KEY" https://oracle.daatan.com/pm/paper | jq .summary
 ```
 
 Two views, both from the same ledger:

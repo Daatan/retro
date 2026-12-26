@@ -126,10 +126,13 @@ def test_route_serves_json_and_markdown(tmp_path, monkeypatch):
 
     _write(tmp_path, "snapshots.jsonl", [_snap("1", "2026-09-16T00:00:00+00:00", 0.40, oracle=0.70)])
     monkeypatch.setattr(type(settings), "resolved_polymarket_paper_ledger_dir", property(lambda self: tmp_path))
+    key = {"x-api-key": "test-key"}
     with TestClient(api_main.app) as client:
-        r = client.get("/pm/paper")
+        assert client.get("/pm/paper", headers={"x-api-key": "wrong"}).status_code == 401
+        assert client.get("/pm/paper").status_code == 422  # no header, as on every keyed route
+        r = client.get("/pm/paper", headers=key)
         assert r.status_code == 200 and r.json()["summary"]["n_markets"] == 1
-        r = client.get("/pm/paper", params={"format": "md"})
+        r = client.get("/pm/paper", params={"format": "md"}, headers=key)
         assert r.status_code == 200 and r.headers["content-type"].startswith("text/markdown")
         assert "| Q1 | 0.400 | 0.700 | — | 0.300 | open |" in r.text
-        assert client.get("/pm/paper", params={"format": "xml"}).status_code == 422
+        assert client.get("/pm/paper", params={"format": "xml"}, headers=key).status_code == 422

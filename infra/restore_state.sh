@@ -2,7 +2,7 @@
 # restore_state.sh — pull the newest snapshots/state-*.tgz (see
 # snapshot_state.sh) back onto a fresh box.
 #
-# Called from ec2_bootstrap.sh next to restore_atlas.sh. Per-item and
+# Called from gce_cutover.sh next to restore_atlas.sh. Per-item and
 # non-clobbering: each top-level entry in the tarball is restored only if it
 # does not already exist locally, so running this on a healthy box is a no-op
 # and a half-populated box only gets the missing pieces.

@@ -92,8 +92,7 @@ retro/
 │   ├── atlas/                   # Atlas link files: atlas/{event_id}/{source_id}/entry_*.json
 │   └── progress.json            # Cell status: done/pending/no_predictions/failed (+ failed_attempts; parked after 3, retro#959)
 ├── infra/
-│   ├── ec2_bootstrap.sh         # One-time EC2 setup script (incl. restore_atlas before service start)
-│   ├── ec2_run.sh               # Continuous pipeline loop (runs on EC2; snapshots atlas at tail of cycle)
+│   ├── ec2_run.sh               # Continuous pipeline loop (runs on the Oracul VM under the old name; snapshots the atlas)
 │   ├── tests/                   # shell tests run in CI: ec2_run guards (retro#557), the three sidecar timers,
 │   │                            # oracle-series cron, settlement_report, state snapshot
 │   ├── logrotate/truthmachine   # logrotate rule for pipeline_log.txt (installed by hand, see file header)
@@ -111,7 +110,6 @@ retro/
 │   ├── logs.sh                  # Tail the Oracul's pipeline/oracle logs over IAP
 │   ├── oracul_remote.sh         # Sourced by both: run one command on the VM as ubuntu
 │   ├── settlement_report.py     # Runs ON the Oracul box: settlement shadow gates vs verifier
-│   ├── check_keys.sh            # Legacy: key health over SSM on the EC2 box, which is destroyed (2026-12-13); nothing reads the SSM copies since Daatan/platform#108
 │   ├── remote_stats.sh          # Runs ON the Oracul box: pipeline progress stats for monitor.sh
 │   ├── oracle-api.service       # systemd unit for the Oracle API (gunicorn + uvicorn workers)
 │   ├── truthmachine.service     # systemd unit for the pipeline batch process
@@ -541,8 +539,8 @@ a stale `last_cycle_ok_at` means dead or refusing to sync; a stale
 `data/atlas/` and `data/vault2/` (~14 MB of expensive-to-regenerate LLM output)
 are not in git. `infra/snapshot_atlas.sh` tars them to
 `gs://oracul-atlas-snapshots-654644841675/` (S3 until retro#1264) at the tail of
-every pipeline cycle. `infra/restore_atlas.sh` runs from `ec2_bootstrap.sh` between data-dir
-creation and service start, restoring `latest.tgz` if `data/atlas/` is empty.
+every pipeline cycle. `infra/restore_atlas.sh` runs from the `restore` phase of
+`infra/gce_cutover.sh` (or by hand), restoring `latest.tgz` if `data/atlas/` is empty.
 30-day per-cycle retention gives point-in-time recovery. Full design in [`docs/ATLAS_SNAPSHOTS.md`](ATLAS_SNAPSHOTS.md).
 
 ### Required Secrets
@@ -577,37 +575,24 @@ live when the `.env` is rewritten and the services restart (restart, not reload)
 > holds the old copies of these keys, and `/daatan/shared/secrets/ORACLE_API_KEY` the shared one.
 > No code reads them since Daatan/platform#108. The EC2 box took several keys from them at run
 > time; it was destroyed on 2026-12-13 (Daatan/platform#76), and with it the EC2 rollback
-> (`deploy-oracle.yml` is deleted). `/retro/prod/secrets/SERPER_API_KEY` is still read by
-> `ec2_bootstrap.sh` (→ `SERPERDEV_KEY`, `gnews_ingest.py` URL resolution only), an EC2-only script.
+> (`deploy-oracle.yml` is deleted).
 
 No secret is read from AWS Secrets Manager. The two entries this page used to list,
-`daatan/openrouter-api-key` and `daatan/github-pat`, no longer exist (retro#1093). Only
-`infra/ec2_bootstrap.sh`, a script for the destroyed EC2 box, still asks for them. The batch loop's
+`daatan/openrouter-api-key` and `daatan/github-pat`, no longer exist (retro#1093). The batch loop's
 push credential on the VM is set up by hand (`docs/ORACLE_DEPLOY.md`, "The cutover").
 
-> **A missing secret does not fail loudly here.** `_secret()` returns `None` on a miss and the provider is then treated as *not configured* and skipped — no exception, only a WARNING line (summarised by `_log_unresolved_secrets()`, one `event=search_secret_missing secret=…` line per key), so the search chain just gets quieter. After adding or renaming any provider secret, check its name in the VM's `.env` and grep `oracle_log.txt` for `event=search_secret_missing` after the restart. `infra/check_keys.sh` is legacy: it tests only the SSM copies, over SSM on the destroyed EC2 box.
+> **A missing secret does not fail loudly here.** `_secret()` returns `None` on a miss and the provider is then treated as *not configured* and skipped — no exception, only a WARNING line (summarised by `_log_unresolved_secrets()`, one `event=search_secret_missing secret=…` line per key), so the search chain just gets quieter. After adding or renaming any provider secret, check its name in the VM's `.env` and grep `oracle_log.txt` for `event=search_secret_missing` after the restart.
 
-### Bootstrap on an existing EC2 instance
+### The batch loop service
 
-> **EC2 only, and history: the EC2 box `i-00ac444b94c5ff9b2` was destroyed on 2026-12-13
-> (Daatan/platform#76). Never run this on any machine while the GCE VM is live.**
-> Its last step starts `truthmachine.service` (below), a second batch writer next to the VM's: two
-> writers of the same ledgers overwrite each other. The live Oracul is the GCE VM `oracul` since
-> 2026-12-05 (Daatan/platform#72). A rebuilt VM is set up with `infra/gce_bootstrap.sh` and
-> `infra/gce_cutover.sh` (`docs/ORACLE_DEPLOY.md`, "GCE standby").
-
-```bash
-# On the instance (via SSM session):
-curl -sSL https://raw.githubusercontent.com/Daatan/retro/main/infra/ec2_bootstrap.sh | bash
-```
-
-The bootstrap's last step installs, enables and starts `truthmachine.service`
-(`infra/truthmachine.service`), which runs `infra/ec2_run.sh` as the pipeline loop and appends
-its output to `~/truthmachine/pipeline_log.txt`. There is no separate start step.
+`truthmachine.service` (`infra/truthmachine.service`) runs `infra/ec2_run.sh` as the pipeline
+loop and appends its output to `~/truthmachine/pipeline_log.txt`. The script's name is from the
+EC2 time; it runs on the GCE VM `oracul`. A rebuilt VM is set up with `infra/gce_bootstrap.sh`
+and `infra/gce_cutover.sh` (`docs/ORACLE_DEPLOY.md`, "GCE standby").
 
 Each cycle starts by handing back to `ubuntu` any entry under `~/truthmachine` it does not own
 (`ensure_tree_ownership`, retro#1118, the same scan as `deploy_oracle.sh`'s step 0), so a file
-left by a root SSM command cannot break the loop's own git or uv. If the `sudo -n chown -R` does
+left by a root command cannot break the loop's own git or uv. If the `sudo -n chown -R` does
 not take, the cycle is skipped (`ERROR: ownership: … skipping this cycle`) and the loop sleeps
 its interval; it never exits. The heartbeat's `last_cycle_ok_at` stops advancing, as for a
 refused sync. The check also runs once at startup, before `.env` is sourced.

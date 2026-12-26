@@ -461,3 +461,6 @@ Wire shapes: `ClaimDetail` and `SourceSignal` in `api/src/forecast_api/models.py
 questions of this kind that came true (a value outside the range is dropped, never a 422). No estimate, response field or
 cache key reads any of the three; `test_claims_detail.py` pins the recompute with and without them. Reading `title` as
 cluster text would move published numbers, so it needs its own decision and movement report.
+
+**`GET /leaderboard/matrix`** (Daatan/daatan#1644 item 2.7). A stub: it returns `{"columns": [], "count": 0}` until Phase 3
+(retro#678) computes the per-source columns. A null statistic means "not computed". Same API key as the other leaderboard reads.

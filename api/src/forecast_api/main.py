@@ -59,7 +59,7 @@ from .limiter import limiter
 from .model_allowlist import check_request_model
 from .mcp_auth import SCOPE_FORECAST, SCOPE_READ
 from .mcp_server import build_mcp
-from .models import ForecastRequest, ForecastResponse, FetchUrlRequest, FetchUrlResponse, IngestResolutionRequest, IngestResolutionResponse, UningestResolutionResponse, LlmRequest, LlmResponse, PoolAggregateRequest, PoolAggregateResponse, RelevanceRequest, RelevanceResponse, SearchRequest, SearchResponse, SearchHealthResponse, SettlementPinReportResponse, TokenUsage, VersionResponse
+from .models import ForecastRequest, ForecastResponse, FetchUrlRequest, FetchUrlResponse, IngestResolutionRequest, IngestResolutionResponse, LeaderboardMatrixResponse, UningestResolutionResponse, LlmRequest, LlmResponse, PoolAggregateRequest, PoolAggregateResponse, RelevanceRequest, RelevanceResponse, SearchRequest, SearchResponse, SearchHealthResponse, SettlementPinReportResponse, TokenUsage, VersionResponse
 from .searcher import run_search, run_search_health
 from .v2_playground import V2ForecastRequest, V2JobCreated, get_job, start_job
 
@@ -434,6 +434,17 @@ async def leaderboard_author_shadow_resolutions(_: ApiKeyClient = Depends(verify
     """
     data = await asyncio.to_thread(load_expert_resolutions, settings.resolved_resolution_author_leaderboard_path)
     return {"resolutions": data, "count": len(data)}
+
+
+@app.get("/leaderboard/matrix", response_model=LeaderboardMatrixResponse, tags=["Meta"])
+async def leaderboard_matrix(_: ApiKeyClient = Depends(verify_api_key)):
+    """
+    Per-source-column statistics over the reception matrix (Daatan/daatan#1644
+    item 2.7). A null-safe stub: it returns no columns until Phase 3 (retro#678)
+    computes them. It reads no ledger and nothing in the estimate reads it. The
+    author lane keeps its own endpoint, GET /leaderboard/author-shadow.
+    """
+    return LeaderboardMatrixResponse()
 
 
 @app.get("/leaderboard/settlement-pin-report", response_model=SettlementPinReportResponse, tags=["Meta"])

@@ -846,12 +846,13 @@ def derive_settlement_event_date(
 
 def _cluster_text_of(s) -> Optional[str]:
     """The text one row is clustered on, from either a live ``SourceSignal`` or a
-    caller-supplied ``PoolSourceInput`` — both carry ``claims_detail`` and a title-ish
-    fallback, and both MUST resolve identically or a recompute would re-cluster what the
-    live path already clustered (retro#404's band-table argument, applied to text)."""
-    return cluster_text_for_claims(
-        getattr(s, "claims_detail", None), getattr(s, "title", None),
-    )
+    caller-supplied ``PoolSourceInput`` — both carry ``claims_detail``, and both MUST
+    resolve identically or a recompute would re-cluster what the live path already
+    clustered (retro#404's band-table argument, applied to text).
+
+    ``PoolSourceInput.title`` is deliberately not passed as the fallback: it would
+    cluster and dedupe rows that vote at full weight today, and move published numbers."""
+    return cluster_text_for_claims(getattr(s, "claims_detail", None))
 
 
 def _event_key_of(s) -> Optional[str]:
@@ -4171,8 +4172,8 @@ async def run_pool_aggregate(req: PoolAggregateRequest) -> PoolAggregateResponse
     # the pooled arrays — mirrors the /forecast path's Step 1b (this file, above)
     # so a wire story re-hosted across aggregators can't triple its weight here
     # either (retro#458 Phase 3; this path previously had zero dedup coverage).
-    # `PoolSourceInput` carries no title field (see `_cluster_text_of`'s
-    # docstring), so `title_of` reuses the same claims_detail-derived text the
+    # `PoolSourceInput.title` is not read here (see `_cluster_text_of`'s
+    # docstring): `title_of` reuses the same claims_detail-derived text the
     # clustering call below already computes for each row — the closest analog
     # this model has, and reusing it keeps a single source of truth. It is NOT
     # backed by `outlet`: an outlet name alone can exceed `_MIN_CLUSTER_TOKENS`

@@ -491,17 +491,17 @@ def cluster_text_for_claims(
     extractor thought the article said, the quote is what it actually said, and
     echo is visible in both.
 
-    **``claims_detail`` is the only text either caller can supply today.** Neither
-    ``SourceSignal`` nor ``PoolSourceInput`` carries a title, so both call sites pass
-    ``fallback=None`` and a row without ``claims_detail`` is unclusterable — it stays a
+    **``claims_detail`` is the only text either caller supplies today.** ``SourceSignal``
+    carries no title, and ``PoolSourceInput.title`` is carried but deliberately not passed
+    (it would move published numbers), so both call sites pass ``fallback=None`` and a row without ``claims_detail`` is unclusterable — it stays a
     singleton at full weight. That is the safe direction (missing text can never *cost* a
     source its vote), but it does bound what ``event=evidence_clusters`` can currently
     observe: rows extracted before ``claims_detail`` existed contribute nothing to the
     measurement, and coverage grows only as the pool re-extracts.
 
-    ``fallback`` is kept as the seam for that fix — adding a title to those models is the
-    one change that would make legacy rows clusterable — but it is inert until something
-    actually supplies one.
+    ``fallback`` is kept as the seam for that fix — passing the title is the one change
+    that would make legacy rows clusterable — but it is inert until something actually
+    supplies one.
     """
     if not claims_detail:
         return fallback

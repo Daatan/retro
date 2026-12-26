@@ -453,3 +453,11 @@ and the history file; they are not restated here. "Stored only" = put on the wir
 
 `grounds` is no longer elicited (withdrawn in extractor v14, retro#774); the wire field on `ClaimDetail` and `SourceSignal` remains for stored values.
 Wire shapes: `ClaimDetail` and `SourceSignal` in `api/src/forecast_api/models.py`; the per-article reduction is `reduce_article()` in `api/src/forecast_api/forecaster.py`.
+
+## 5. Requests and reads that change nothing yet
+
+**`title`, `consensus_view`, `base_rate`** (Daatan/daatan#1644). `/pool/aggregate` rows may carry `title` and
+`consensus_view`; `/forecast` and `/pool/aggregate` requests may carry `base_rate` [0, 1], the caller's share of resolved
+questions of this kind that came true (a value outside the range is dropped, never a 422). No estimate, response field or
+cache key reads any of the three; `test_claims_detail.py` pins the recompute with and without them. Reading `title` as
+cluster text would move published numbers, so it needs its own decision and movement report.

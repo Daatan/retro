@@ -248,16 +248,21 @@ class TestClusterTextForClaims:
         assert cluster_text_for_claims(None, "A Headline") == "A Headline"
         assert cluster_text_for_claims([], "A Headline") == "A Headline"
 
-    def test_no_caller_can_supply_a_title_today(self):
+    def test_no_weight_site_reads_a_title_today(self):
         # Pins the documented coverage bound: claims_detail is the ONLY cluster text
-        # either weight site can supply, so rows without it are unclusterable and
+        # either weight site supplies, so rows without it are unclusterable and
         # event=evidence_clusters under-reports real echo (read counts as a lower bound).
-        # If this fails someone added a title — pass it as `fallback` at BOTH call sites
-        # and update ORACLE_VARIABLES.md, which states this bound explicitly.
+        # PoolSourceInput.title exists (daatan#1644 item 2.4) but is carried only: reading
+        # it moves published numbers, and then ORACLE_VARIABLES.md changes with it.
+        from forecast_api.forecaster import _cluster_text_of
         from forecast_api.models import PoolSourceInput, SourceSignal
 
         assert "title" not in SourceSignal.model_fields
-        assert "title" not in PoolSourceInput.model_fields
+        row = PoolSourceInput(
+            stance=0.1, certainty=0.5, credibility_weight=1.0, relevance_score=1.0,
+            title="A headline long enough to be clustered on its own",
+        )
+        assert _cluster_text_of(row) is None
 
     def test_reads_objects_and_dicts_identically(self):
         # /forecast passes ClaimDetail objects, /pool/aggregate passes parsed models —

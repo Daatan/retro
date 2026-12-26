@@ -269,9 +269,9 @@ async def bayes_nodes(
 @app.post("/v2/forecast", response_model=V2JobCreated, status_code=202, tags=["V2"])
 @limiter.limit("5/minute")
 async def v2_forecast(request: Request, body: V2ForecastRequest, client: ApiKeyClient = Depends(verify_api_key)):  # request: required by slowapi
-    check_request_model(body.decompose_model, route="v2_forecast", client=client)
     """Oracle 2.0 playground (retro#595): start a traced query-path run and
     return its job id. Poll ``GET /v2/jobs/{id}`` for the growing trace."""
+    check_request_model(body.decompose_model, route="v2_forecast", client=client)
     job = start_job(body)
     return V2JobCreated(job_id=job["id"], status=job["status"])
 

@@ -2,9 +2,8 @@
 # restore_atlas.sh — pull the most recent atlas+vault2 snapshot from the snapshot
 # store (infra/snapshot_store.sh: Google Cloud Storage since retro#1264).
 #
-# Called from ec2_bootstrap.sh between data-dir creation and service start,
-# so a replaced EC2 instance can resume with prior state instead of starting
-# the 910-cell matrix from scratch.
+# Called from gce_cutover.sh's restore phase (or by hand), so a rebuilt VM can
+# resume with prior state instead of starting the 910-cell matrix from scratch.
 #
 # Safety: NEVER clobbers an already-populated atlas. If data/atlas/ has any
 # entry_*.json files, restore is a no-op. This means running this script on

@@ -92,8 +92,7 @@ retro/
 │   ├── atlas/                   # Atlas link files: atlas/{event_id}/{source_id}/entry_*.json
 │   └── progress.json            # Cell status: done/pending/no_predictions/failed (+ failed_attempts; parked after 3, retro#959)
 ├── infra/
-│   ├── ec2_bootstrap.sh         # One-time EC2 setup script (incl. restore_atlas before service start)
-│   ├── ec2_run.sh               # Continuous pipeline loop (runs on EC2; snapshots atlas at tail of cycle)
+│   ├── ec2_run.sh               # Continuous pipeline loop (runs on the Oracul VM under the old name; snapshots the atlas)
 │   ├── tests/                   # shell tests run in CI: ec2_run guards (retro#557), the three sidecar timers,
 │   │                            # oracle-series cron, settlement_report, state snapshot
 │   ├── logrotate/truthmachine   # logrotate rule for pipeline_log.txt (installed by hand, see file header)
@@ -111,7 +110,6 @@ retro/
 │   ├── logs.sh                  # Tail the Oracul's pipeline/oracle logs over IAP
 │   ├── oracul_remote.sh         # Sourced by both: run one command on the VM as ubuntu
 │   ├── settlement_report.py     # Runs ON the Oracul box: settlement shadow gates vs verifier
-│   ├── check_keys.sh            # Legacy: key health over SSM on the EC2 box, which is destroyed (2026-12-13); nothing reads the SSM copies since Daatan/platform#108
 │   ├── remote_stats.sh          # Runs ON the Oracul box: pipeline progress stats for monitor.sh
 │   ├── oracle-api.service       # systemd unit for the Oracle API (gunicorn + uvicorn workers)
 │   ├── truthmachine.service     # systemd unit for the pipeline batch process
@@ -126,7 +124,7 @@ retro/
 ├── polymarket_paper/            # Polymarket paper-trading scoreboard (retro#620)
 ├── manifold_paper/              # Manifold paper bot: read-only calibration scorecard (retro#918)
 ├── studies/                     # Retro case studies, published to GitHub Pages
-├── terraform/                   # Cognito, Bedrock alarms (state key retro/); the EC2 box, EIP and Route53 records left it in Daatan/platform#76
+├── terraform/                   # Cognito (state key retro/); the Bedrock alarms, EC2 box, EIP and Route53 records left it in Daatan/platform#76
 ├── docs/                        # Architecture, Oracul API/deploy/MCP/variables references
 ├── case-studies/                # Interactive case study pages
 ├── .github/workflows/
@@ -191,21 +189,21 @@ Used to compute per-category source accuracy scores for the forecasting model.
   "author": "...",
   "article_date": "2024-04-13",
   "event_date": "2024-04-14",
-  "extractor_model": "bedrock/us.anthropic.claude-haiku-5-5",
-  "gatekeeper_model": "bedrock/us.amazon.nova-micro-v1:0",
+  "extractor_model": "vertex_ai/gemini-3.8-flash",
+  "gatekeeper_model": "vertex_ai/gemini-3.5-flash-lite",
   "gatekeeper_reason": "Article directly predicts an imminent Iranian missile strike on Israel.",
   "predictions": [...]
 }
 ```
 
-### Vault Extraction (`data/vault2/extractions/{hash}_{event}_v1.json`)
+### Vault Extraction (`data/vault2/extractions/{hash}_{event}_v5.json`)
 ```json
 {
   "status": "done",
   "extraction": { "predictions": [...] },
-  "prompt_version": "v1",
-  "extractor_model": "bedrock/us.anthropic.claude-haiku-5-5",
-  "gatekeeper_model": "bedrock/us.amazon.nova-micro-v1:0",
+  "prompt_version": "v5",
+  "extractor_model": "vertex_ai/gemini-3.8-flash",
+  "gatekeeper_model": "vertex_ai/gemini-3.5-flash-lite",
   "gatekeeper_reason": "...",
   "run_date": "2026-04-14T12:00:00"
 }
@@ -227,7 +225,7 @@ Consumers globbing `vault2/extractions/` must filter markers via
 ### Prediction (extracted by LLM)
 Each prediction has: `quote`, `claim`, `stance` (−1 to +1, event probability), `claim_strength` (named `certainty` before Oracle 1.5 Phase 1, retro#680; the old name is still emitted as a wire alias), `settled` (bool — true when the source reports the outcome as an accomplished fact, not a prediction; the prompt explicitly excludes historical background such as a past removal/ban, see #244), and `quantitative_estimate` (optional [0,1] — an explicit modeled probability, poll number, or market price the source cites for the event itself; carries the quantitative-anchor weight premium).
 
-Also requested, EXPERIMENTAL/shadow (Phase 2 of the author-scoring redesign — none of these fields pools, i.e. no aggregation step reads them; `fact_signal` and its facets are nonetheless consumed at EXTRACTION time, see below): `fact_signal` (−1 to +1, what the reported facts alone imply, un-fused from the author's framing), `event_actors` / `event_target` (the fact's actor-target dyad, for cross-checking against the claim), `is_occurrence` (is the reported fact the event itself, or only a precursor), `verified` (independently reported vs. merely claimed by an interested party), `event_date` / `event_date_reference` (resolved absolute date + the article's original relative expression), and — since Oracle 1.5 Phase 1 (retro#681) — `reader_confidence` `{level, trap}`, which is about the extractor rather than the article: how confident it is in its OWN reading of the span, as against `claim_strength`, which is the source's commitment to the claim. The two were one field until retro#680. Unlike `fact_signal`, `reader_confidence` is shadow in the strict sense — nothing reads it, at extraction time or after. Also requested and **live** (not shadow): `evidence_class` (reported_fact / cited_probability / cited_share / reporting / opinion — S2, see `docs/ORACLE_VARIABLES.md` §5), which keys the class weight in the Stage 3 pool weight; on `/forecast` Jev can replace it (`jev_class.py`, retro#851). Full field docs: `PredictionExtraction` in `pipeline/src/tm/models.py`.
+Also requested, EXPERIMENTAL/shadow (Phase 2 of the author-scoring redesign — none of these fields pools, i.e. no aggregation step reads them; `fact_signal` and its facets are nonetheless consumed at EXTRACTION time, see below): `fact_signal` (−1 to +1, what the reported facts alone imply, un-fused from the author's framing), `event_actors` / `event_target` (the fact's actor-target dyad, for cross-checking against the claim), `is_occurrence` (is the reported fact the event itself, or only a precursor), `verified` (independently reported vs. merely claimed by an interested party), `event_date` / `event_date_reference` (resolved absolute date + the article's original relative expression), and — since Oracle 1.5 Phase 1 (retro#681) — `reader_confidence` `{level, trap}`, which is about the extractor rather than the article: how confident it is in its OWN reading of the span, as against `claim_strength`, which is the source's commitment to the claim. The two were one field until retro#680. Unlike `fact_signal`, `reader_confidence` is shadow in the strict sense — nothing reads it, at extraction time or after. Also requested and **live** (not shadow): `evidence_class` (reported_fact / cited_probability / cited_share / reporting / opinion — S2, see `docs/ORACLE_VARIABLES_HISTORY.md` §5), which keys the class weight in the Stage 3 pool weight; on `/forecast` Jev can replace it (`jev_class.py`, retro#851). Full field docs: `PredictionExtraction` in `pipeline/src/tm/models.py`.
 
 **"Shadow" does not mean inert.** `fact_signal` was accepted as a **diagnostic/guardrail lane, not a
 pricing lane in waiting** (retro#533, 2026-08-15 — corr(stance, fact_signal) 0.905 on precursor rows,
@@ -236,7 +234,7 @@ bearing inside the `enforce_*` chain that runs before fusion: `enforce_precursor
 |`fact_signal`| to `fact_signal_precursor_cap` (0.3) when `is_occurrence=false` (retro#367), and
 `is_occurrence` + `facet` key `enforce_decider_intent_stance_cap`, which clamps **`stance` itself** —
 a live-estimate effect (retro#518). `verified` likewise keys both interested-party clamps
-(retro#368/#378). Per-field status and the re-opening bar live in `docs/ORACLE_VARIABLES.md`.
+(retro#368/#378). Per-field status and the re-opening bar live in `docs/ORACLE_VARIABLES_HISTORY.md`.
 
 Older atlas entries also carry: `sentiment`, `specificity`, `hedge_ratio`, `conditionality`, `magnitude`, `time_horizon`, `prediction_type`, `source_authority` (these fields were dropped from the extractor prompt in PR #102 to reduce latency; retained as Optional for backward compatibility).
 
@@ -358,7 +356,7 @@ git push → GitHub Actions → GitHub Pages
 | Extractor | Gemini 3.8 Flash (`vertex_ai/gemini-3.8-flash`), thinking level `low` (`extractor_reasoning_effort`), `extractor_max_tokens` 32000, since 2026-12-13 (retro#1180). Before that: Claude Haiku 5.5 (`vertex_ai/claude-haiku-5-5@default`; the Bedrock id until retro#1102 step 5), adaptive thinking on (`extractor_thinking`), `extractor_max_tokens` 8000, from retro#921 (2026-10-19); then Haiku 4.5 from retro#778 (2026-09-08); batch was on Nova Lite. | Structured extraction of up to 5 predictions per article (14 requested fields — see "Prediction (extracted by LLM)" above) |
 | Article Aggregator | `aggregator_model` = `vertex_ai/claude-haiku-4-5@20251001` (the registry id since retro#1102 step 5; `bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0` before). Its own knob since retro#911, so the extractor can move alone. | Collapses high-spread (>0.4) predictions within a single article into one editorial signal |
 | Keywords | `bedrock/us.amazon.nova-micro-v1:0` (`gatekeeper_model`) | One-time: generate search keywords per event (via `tm.llm`) |
-| Jev skip-gate + shadow + `evidence_class` corrector (live lane only) | TypeSafe System One, Jev 1.13; or Google's Gemini Decision 1, which answers the same typed judgments. The requested model depends on the provider: `gemini-decision-1` under `gemini-decision` (prod since the retro#1188 switch), `typesafe/jev-1.13` under the `openrouter` preset (prod before it), `jev-1.13.0` under `typesafe`, and `jev_model` only on the legacy path (retro#863/#901/#1188; `api/src/forecast_api/jev_shadow.py`, not Bedrock, not LiteLLM) | Typed judgments, no generation: one `noul` per sentence. Shadow extraction next to Haiku (retro#840, `JEV_SHADOW_ENABLED`) and, since retro#850, a skip-gate in front of the extractor — `max_noul` predicts an empty Haiku extraction at AUC 0.93; `JEV_GATE_ENABLED` logs the verdict, `JEV_GATE_ENFORCE` skips the call when set (committed `jev-gate-enforce.conf`, threshold 0.15 on Decision 1's scale, 0.07 on Jev's; the live value is the `event=stage_modes` startup line); `JEV_GATE_AB_ENABLED` (retro#849) logs a second pass 1 on a core-event rewrite of the question. The shadow's pass 2 also logs Jev's `evidence_class` (retro#851) and, on Haiku-settled claims, an `event_date` picked from code-found candidates (`jev_dates.py`, retro#873). Since retro#851, `jev_class.py` re-reads each claim's quote with the whole article and picks its `evidence_class`: `JEV_CLASS_ENABLED` logs `event=jev_class`, `JEV_CLASS_ENFORCE` replaces Haiku's class before anchor provenance and the class weights (fail-open to Haiku's, `jev_class_timeout_seconds` 1.5). `JEV_ALT_ENABLED` (retro#1188, `jev_alt.py`) sends the gate's and the corrector's requests to a second provider too (default Gemini Decision 1), log-only. All default off; see the drop-ins in `docs/ORACLE_DEPLOY.md`. Provider and key: `JEV_PROVIDER` from the env, else the legacy `JEV_SHADOW_API_URL`/`JEV_MODEL` settings with `TYPESAFE_API_KEY`; each provider reads its key from its own env var only (Daatan/platform#108 removed the SSM fallback, retro#1195). Prod goes through Gemini Decision 1 (`GEMINI_DECISION_API_KEY`) since retro#1188, before that through OpenRouter (`OPENROUTER_JEV_API_KEY`), while `TYPESAFE_API_KEY` is the direct-TypeSafe key. A non-empty `TYPESAFE_API_KEY` env var outranks the provider's key and is sent to whichever provider is active (prod leaves it unset). See `docs/ORACLE_VARIABLES.md` 2026-09-22 onward. |
+| Jev skip-gate + shadow + `evidence_class` corrector (live lane only) | TypeSafe System One, Jev 1.13; or Google's Gemini Decision 1, which answers the same typed judgments. The requested model depends on the provider: `gemini-decision-1` under `gemini-decision` (prod since the retro#1188 switch), `typesafe/jev-1.13` under the `openrouter` preset (prod before it), `jev-1.13.0` under `typesafe`, and `jev_model` only on the legacy path (retro#863/#901/#1188; `api/src/forecast_api/jev_shadow.py`, not Bedrock, not LiteLLM) | Typed judgments, no generation: one `noul` per sentence. Shadow extraction next to Haiku (retro#840, `JEV_SHADOW_ENABLED`) and, since retro#850, a skip-gate in front of the extractor — `max_noul` predicts an empty Haiku extraction at AUC 0.93; `JEV_GATE_ENABLED` logs the verdict, `JEV_GATE_ENFORCE` skips the call when set (committed `jev-gate-enforce.conf`, threshold 0.15 on Decision 1's scale, 0.07 on Jev's; the live value is the `event=stage_modes` startup line); `JEV_GATE_AB_ENABLED` (retro#849) logs a second pass 1 on a core-event rewrite of the question. The shadow's pass 2 also logs Jev's `evidence_class` (retro#851) and, on Haiku-settled claims, an `event_date` picked from code-found candidates (`jev_dates.py`, retro#873). Since retro#851, `jev_class.py` re-reads each claim's quote with the whole article and picks its `evidence_class`: `JEV_CLASS_ENABLED` logs `event=jev_class`, `JEV_CLASS_ENFORCE` replaces Haiku's class before anchor provenance and the class weights (fail-open to Haiku's, `jev_class_timeout_seconds` 1.5). `JEV_ALT_ENABLED` (retro#1188, `jev_alt.py`) sends the gate's and the corrector's requests to a second provider too (default Gemini Decision 1), log-only. All default off; see the drop-ins in `docs/ORACLE_DEPLOY.md`. Provider and key: `JEV_PROVIDER` from the env, else the legacy `JEV_SHADOW_API_URL`/`JEV_MODEL` settings with `TYPESAFE_API_KEY`; each provider reads its key from its own env var only (Daatan/platform#108 removed the SSM fallback, retro#1195). Prod goes through Gemini Decision 1 (`GEMINI_DECISION_API_KEY`) since retro#1188, before that through OpenRouter (`OPENROUTER_JEV_API_KEY`), while `TYPESAFE_API_KEY` is the direct-TypeSafe key. A non-empty `TYPESAFE_API_KEY` env var outranks the provider's key and is sent to whichever provider is active (prod leaves it unset). See `docs/ORACLE_VARIABLES_HISTORY.md`, 2026-09-22 onward. |
 
 The code defaults are the roles of `pipeline/models.yaml` (the model registry, retro#1102; `tm/model_roles.py` names the setting each role is the default of). Since step 5 of retro#1102 the extractor, aggregator and judge roles hold the Vertex AI ids prod runs; the gatekeeper, `jev_gate_ab` and `calibrate_edges` roles are still AWS Bedrock ids. Prod still sets most of them with drop-ins (Daatan/platform#69, the AWS exit; `docs/ORACLE_DEPLOY.md`). Every Claude role (extractor, aggregator, judge, daatan's Sonnet second opinion) runs on Vertex AI since 2026-12-03. Since then the move to Google models (Daatan/platform#112) took the extractor to Gemini 3.8 Flash on 2026-12-13 (retro#1180), and on 2026-12-14 the settlement and premise verifiers to Gemini 3.8 Flash (`verifiers-gemini.conf`, retro#1225; the subject card followed on 2026-12-24) and daatan's second opinion to Gemini 3.1 Pro preview (`REQUEST_MODEL_MAP` in `vertex-claude-sonnet.conf`, Daatan/daatan#2542). Query distillation and the batch gatekeeper run on Gemini 3.5 Flash-Lite since 2026-12-04, and `/forecast`'s live gatekeeper since 2026-12-13 (`gatekeeper-vertex-forecast.conf`, after a log-only shadow from 2026-12-04 whose drop-in is now parked); the gatekeeper role's registry default is still Nova Micro. `/relevance` has been on Vertex Gemini since 2026-10-30 (drop-in `relevance-model-vertex.conf`, retro#1038; a WIF credential on the EC2 box before 2026-12-05, the VM's own service account on GCE). Its `short_form` calls can be billed at Vertex Flex PayGo with a standard-tier fallback: `RELEVANCE_FLEX_ENABLED`, code default off, drop-in `relevance-flex.conf` (retro#1098). Those calls can also cite a Vertex explicit context cache holding the fixed part of their prompt (v4-sf2): `RELEVANCE_CACHE_ENABLED`, code default off, drop-in `relevance-cache.conf`, `tm/vertex_cache.py` (retro#1099). Override via env vars in `pipeline/src/tm/config.py`. The API-side judge stages are settlement verifier, subject gate, premise verifier, event decomposition, v2 and `/llm`. They fall back to `judge_model` (Haiku 4.5 on Vertex AI), not to the extractor (retro#911); in prod the two verifiers set their own model (Gemini 3.8 Flash, above) and the subject card is pinned to Haiku 4.5 (`SUBJECT_GATE_MODEL`, same drop-in). `/relevance` and query distillation have their own `RELEVANCE_MODEL` / `QUERY_DISTILL_MODEL`; unset, they use the gatekeeper's model. Each of these call sites, and the batch and `/forecast` gates, also has its own stage role in `models.yaml` under `judge` or `gatekeeper` (retro#1102 step 3a, `STAGE_PARENT` in `tm/model_roles.py`); nothing reads a stage role's model until step 7, so it equals its parent's. The call params (`max_tokens`, `temperature`, the `timeout`) of the judge and gatekeeper stages (for the gatekeeper's shared call line, its caller names the role: batch, `/forecast` or `/relevance`), the aggregator, the Jev gate A/B rewrite, calibrate_edges and the extractor are read from their roles' `params` and `timeout_ms` (step 3b, `PARAM_ROLES`; a `/relevance` Flex attempt keeps its own timeout setting); a value that has a setting (the stage timeouts, `extractor_max_tokens`) takes its default from the role, and the env still wins. `extractor_thinking` stays a setting: the registry has no thinking flag. The full list is in `docs/EXTRACTOR_MODEL_SURVEY.md` ("Model choices elsewhere"). The `model_api_base` and `model_api_key` settings allow routing through any LiteLLM-compatible provider (OpenRouter, etc.).
 
@@ -541,8 +539,8 @@ a stale `last_cycle_ok_at` means dead or refusing to sync; a stale
 `data/atlas/` and `data/vault2/` (~14 MB of expensive-to-regenerate LLM output)
 are not in git. `infra/snapshot_atlas.sh` tars them to
 `gs://oracul-atlas-snapshots-654644841675/` (S3 until retro#1264) at the tail of
-every pipeline cycle. `infra/restore_atlas.sh` runs from `ec2_bootstrap.sh` between data-dir
-creation and service start, restoring `latest.tgz` if `data/atlas/` is empty.
+every pipeline cycle. `infra/restore_atlas.sh` runs from the `restore` phase of
+`infra/gce_cutover.sh` (or by hand), restoring `latest.tgz` if `data/atlas/` is empty.
 30-day per-cycle retention gives point-in-time recovery. Full design in [`docs/ATLAS_SNAPSHOTS.md`](ATLAS_SNAPSHOTS.md).
 
 ### Required Secrets
@@ -577,37 +575,24 @@ live when the `.env` is rewritten and the services restart (restart, not reload)
 > holds the old copies of these keys, and `/daatan/shared/secrets/ORACLE_API_KEY` the shared one.
 > No code reads them since Daatan/platform#108. The EC2 box took several keys from them at run
 > time; it was destroyed on 2026-12-13 (Daatan/platform#76), and with it the EC2 rollback
-> (`deploy-oracle.yml` is deleted). `/retro/prod/secrets/SERPER_API_KEY` is still read by
-> `ec2_bootstrap.sh` (→ `SERPERDEV_KEY`, `gnews_ingest.py` URL resolution only), an EC2-only script.
+> (`deploy-oracle.yml` is deleted).
 
 No secret is read from AWS Secrets Manager. The two entries this page used to list,
-`daatan/openrouter-api-key` and `daatan/github-pat`, no longer exist (retro#1093). Only
-`infra/ec2_bootstrap.sh`, a script for the destroyed EC2 box, still asks for them. The batch loop's
+`daatan/openrouter-api-key` and `daatan/github-pat`, no longer exist (retro#1093). The batch loop's
 push credential on the VM is set up by hand (`docs/ORACLE_DEPLOY.md`, "The cutover").
 
-> **A missing secret does not fail loudly here.** `_secret()` returns `None` on a miss and the provider is then treated as *not configured* and skipped — no exception, only a WARNING line (summarised by `_log_unresolved_secrets()`, one `event=search_secret_missing secret=…` line per key), so the search chain just gets quieter. After adding or renaming any provider secret, check its name in the VM's `.env` and grep `oracle_log.txt` for `event=search_secret_missing` after the restart. `infra/check_keys.sh` is legacy: it tests only the SSM copies, over SSM on the destroyed EC2 box.
+> **A missing secret does not fail loudly here.** `_secret()` returns `None` on a miss and the provider is then treated as *not configured* and skipped — no exception, only a WARNING line (summarised by `_log_unresolved_secrets()`, one `event=search_secret_missing secret=…` line per key), so the search chain just gets quieter. After adding or renaming any provider secret, check its name in the VM's `.env` and grep `oracle_log.txt` for `event=search_secret_missing` after the restart.
 
-### Bootstrap on an existing EC2 instance
+### The batch loop service
 
-> **EC2 only, and history: the EC2 box `i-00ac444b94c5ff9b2` was destroyed on 2026-12-13
-> (Daatan/platform#76). Never run this on any machine while the GCE VM is live.**
-> Its last step starts `truthmachine.service` (below), a second batch writer next to the VM's: two
-> writers of the same ledgers overwrite each other. The live Oracul is the GCE VM `oracul` since
-> 2026-12-05 (Daatan/platform#72). A rebuilt VM is set up with `infra/gce_bootstrap.sh` and
-> `infra/gce_cutover.sh` (`docs/ORACLE_DEPLOY.md`, "GCE standby").
-
-```bash
-# On the instance (via SSM session):
-curl -sSL https://raw.githubusercontent.com/Daatan/retro/main/infra/ec2_bootstrap.sh | bash
-```
-
-The bootstrap's last step installs, enables and starts `truthmachine.service`
-(`infra/truthmachine.service`), which runs `infra/ec2_run.sh` as the pipeline loop and appends
-its output to `~/truthmachine/pipeline_log.txt`. There is no separate start step.
+`truthmachine.service` (`infra/truthmachine.service`) runs `infra/ec2_run.sh` as the pipeline
+loop and appends its output to `~/truthmachine/pipeline_log.txt`. The script's name is from the
+EC2 time; it runs on the GCE VM `oracul`. A rebuilt VM is set up with `infra/gce_bootstrap.sh`
+and `infra/gce_cutover.sh` (`docs/ORACLE_DEPLOY.md`, "GCE standby").
 
 Each cycle starts by handing back to `ubuntu` any entry under `~/truthmachine` it does not own
 (`ensure_tree_ownership`, retro#1118, the same scan as `deploy_oracle.sh`'s step 0), so a file
-left by a root SSM command cannot break the loop's own git or uv. If the `sudo -n chown -R` does
+left by a root command cannot break the loop's own git or uv. If the `sudo -n chown -R` does
 not take, the cycle is skipped (`ERROR: ownership: … skipping this cycle`) and the loop sleeps
 its interval; it never exits. The heartbeat's `last_cycle_ok_at` stops advancing, as for a
 refused sync. The check also runs once at startup, before `.env` is sourced.
@@ -807,14 +792,14 @@ with a `reason` (e.g. `no_search_results`, `all_articles_off_topic`,
 2. `extractor.extract_predictions()` — LLM extraction: `stance`, `claim_strength`, `claim`, etc.
 
 **Stage 3 — Weight by Source Credibility**
-1. `leaderboard.get_credibility_weight(source_id)` — OpenSkill conservative score (μ − 3σ) from `leaderboard.json`. That vault is **legacy**: nothing in production has regenerated it since 2026-03-28, so it returns a neutral 1.0 for almost every live source. Setting `RESOLUTION_SHADOW_CREDIBILITY_ENABLED=true` switches this to a shrunk **Brier** score over real daatan resolutions (`resolution_leaderboard.json`) instead — off by default, on in production through the drop-in `resolution-shadow-credibility.conf` (retro#1263), see [ORACLE_VARIABLES.md](ORACLE_VARIABLES.md) §9 for why Brier and not the vault's μ − 3σ transform
-2. `weight = credibility × class_weight[evidence_class] × recency × relevance_weight(relevance)` per prediction (S2 cutover; `class_weight` keyed by the extractor's `evidence_class` — `cited_probability` carries the old ×4 anchor premium, `reported_fact`/`cited_share`/`reporting`/`opinion` fill out the rest of the lookup table; unclassified claims fall back to their own `certainty`) (see [ORACLE_VARIABLES.md](ORACLE_VARIABLES.md) for the audit of these knobs). **`relevance_weight` is a band lookup, not an exponent (retro#394)**: the gatekeeper emits four band edge labels rather than a gradient — zero mass in (0.60, 0.70) across 84,254 judgments, and 51.9% of live voting rows at exactly 0.70 — so squaring it was arithmetic on a categorical value. `RELEVANCE_BAND_WEIGHTS` is initialised to `band²`, so the numbers are unchanged; the table is the place to change them once outcome data can justify it
+1. `leaderboard.get_credibility_weight(source_id)` — OpenSkill conservative score (μ − 3σ) from `leaderboard.json`. That vault is **legacy**: nothing in production has regenerated it since 2026-03-28, so it returns a neutral 1.0 for almost every live source. Setting `RESOLUTION_SHADOW_CREDIBILITY_ENABLED=true` switches this to a shrunk **Brier** score over real daatan resolutions (`resolution_leaderboard.json`) instead — off by default, on in production through the drop-in `resolution-shadow-credibility.conf` (retro#1263), see [ORACLE_VARIABLES_HISTORY.md](ORACLE_VARIABLES_HISTORY.md) §9 for why Brier and not the vault's μ − 3σ transform
+2. `weight = credibility × class_weight[evidence_class] × recency × relevance_weight(relevance)` per prediction (S2 cutover; `class_weight` keyed by the extractor's `evidence_class` — `cited_probability` carries the old ×4 anchor premium, `reported_fact`/`cited_share`/`reporting`/`opinion` fill out the rest of the lookup table; unclassified claims fall back to their own `certainty`) (see [ORACLE_VARIABLES_HISTORY.md](ORACLE_VARIABLES_HISTORY.md) for the audit of these knobs). **`relevance_weight` is a band lookup, not an exponent (retro#394)**: the gatekeeper emits four band edge labels rather than a gradient — zero mass in (0.60, 0.70) across 84,254 judgments, and 51.9% of live voting rows at exactly 0.70 — so squaring it was arithmetic on a categorical value. `RELEVANCE_BAND_WEIGHTS` is initialised to `band²`, so the numbers are unchanged; the table is the place to change them once outcome data can justify it
 
 **Stage 4 — Aggregate → Distribution** (`aggregation.aggregate_pool`, wrapping `pool_sources`)
 1. Each source's stance is converted to a probability, clamped to `[0.01, 0.99]`, and the sources are pooled in **log-odds (logit) space** — a weighted *mean* of log-odds (a logarithmic opinion pool), using the Stage 3 weights. The result is converted back to `{ mean, std, ci_low, ci_high }` on the stance scale. The interval's standard error divides by Kish's **effective** sample size `(Σw)²/Σw²`, not the row count — equal weights give exactly `n`, a pool one row dominates gives `1`, so near-weightless rows cannot buy precision they do not contribute (F16, retro#365; measured median `n_eff/n` on live pools is 0.50). Because that interval measures between-source *disagreement* only, a unanimous pool would otherwise publish a zero-width band; `widen_ci_for_unresolved_dispersion` floors it at `1.96·pool_dispersion_floor/√min(n_eff, k)`, so the floor decays with corroboration and never narrows a band that already has real dispersion in it. The `k = Σ min(wᵢ, decisiveness_floor)/decisiveness_floor` term (retro#382) closes the gap Kish leaves open: `n_eff` is exactly the row count for *equal* weights, so N identical low-mass rows — the funnel's fan-out shape — would otherwise buy an N-row-tight floor on one row's worth of evidence mass.
 2. Convert to probability: `p = (mean + 1) / 2`
-3. **Settlement override** — when ≥ `settlement_min_sources` (2) independent sources report the outcome as an accomplished fact, the estimate is pinned to ±0.94 stance (97/3%) and the response carries `settled: true`. "Independent" is enforced literally since retro#372: the trigger counts distinct story clusters (retro#355's shingle-Jaccard assignment over `claims_detail` text), so N rows echoing one report count once; rows without claim text are singletons and count as themselves. Since #244 a source only counts as settlement-grade when its claim is decisive (`|stance| ≥ settlement_min_claim_stance` and `certainty ≥ settlement_min_claim_certainty`, both 0.9), settled claims skip the stance/certainty realignment step (no retro-fitted odds), and when the caller supplies `claim_direction`/`claim_deadline` an early settlement may only pin in the occurrence direction (arrival → YES, survival → NO) before the deadline. Both request fields are optional and fail-open. Upstream of all of this, a *positive* settlement claim must carry an `event_date` on/before the article's own date or it is demoted at extraction time (`enforce_settlement_event_date` — the Netanyahu false pin, where the sitting coalition "settled" a claim about the *next* election; see [ORACLE_VARIABLES.md](ORACLE_VARIABLES.md)). And the `event_date` both date guards consume is itself audited first: when the article spoke in relative terms ("on Friday"), the extractor also returns the verbatim expression (`event_date_reference`) and `enforce_relative_date_resolution` redoes the calendar arithmetic in Python, overriding a disagreeing model date — LLMs resolve weekdays wrong with confidence (the Knesset incident's "Friday" came back as a Saturday).
-4. `aggregate_pool()` is every step of this stage extracted into one pure function, shared by the live pipeline above **and** `POST /pool/aggregate` — a recompute endpoint that reruns this exact math over a caller-supplied set of already-extracted per-source signals (no search, no LLM), so a recompute over an accumulated evidence pool (retro docs/ORACLE_VARIABLES.md, recompute-over-pool) can never silently drift from what a fresh `/forecast` run would produce. Recency is recomputed fresh against "now" for each source's `published_date`, exactly like the live pipeline. Settlement votes are **revalidated per vote** on every call (`settlement_vote_validity` — anchor date required, claim-window coherence, unanimity instead of majority; `SETTLEMENT_REVALIDATE=false` is the kill switch), so a stale stored `settled` bit can no longer pin an estimate — see ORACLE_VARIABLES.md § aggregation-time revalidation.
+3. **Settlement override** — when ≥ `settlement_min_sources` (2) independent sources report the outcome as an accomplished fact, the estimate is pinned to ±0.94 stance (97/3%) and the response carries `settled: true`. "Independent" is enforced literally since retro#372: the trigger counts distinct story clusters (retro#355's shingle-Jaccard assignment over `claims_detail` text), so N rows echoing one report count once; rows without claim text are singletons and count as themselves. Since #244 a source only counts as settlement-grade when its claim is decisive (`|stance| ≥ settlement_min_claim_stance` and `certainty ≥ settlement_min_claim_certainty`, both 0.9), settled claims skip the stance/certainty realignment step (no retro-fitted odds), and when the caller supplies `claim_direction`/`claim_deadline` an early settlement may only pin in the occurrence direction (arrival → YES, survival → NO) before the deadline. Both request fields are optional and fail-open. Upstream of all of this, a *positive* settlement claim must carry an `event_date` on/before the article's own date or it is demoted at extraction time (`enforce_settlement_event_date` — the Netanyahu false pin, where the sitting coalition "settled" a claim about the *next* election; see [ORACLE_VARIABLES_HISTORY.md](ORACLE_VARIABLES_HISTORY.md)). And the `event_date` both date guards consume is itself audited first: when the article spoke in relative terms ("on Friday"), the extractor also returns the verbatim expression (`event_date_reference`) and `enforce_relative_date_resolution` redoes the calendar arithmetic in Python, overriding a disagreeing model date — LLMs resolve weekdays wrong with confidence (the Knesset incident's "Friday" came back as a Saturday).
+4. `aggregate_pool()` is every step of this stage extracted into one pure function, shared by the live pipeline above **and** `POST /pool/aggregate` — a recompute endpoint that reruns this exact math over a caller-supplied set of already-extracted per-source signals (no search, no LLM), so a recompute over an accumulated evidence pool (retro docs/ORACLE_VARIABLES_HISTORY.md, recompute-over-pool) can never silently drift from what a fresh `/forecast` run would produce. Recency is recomputed fresh against "now" for each source's `published_date`, exactly like the live pipeline. Settlement votes are **revalidated per vote** on every call (`settlement_vote_validity` — anchor date required, claim-window coherence, unanimity instead of majority; `SETTLEMENT_REVALIDATE=false` is the kill switch), so a stale stored `settled` bit can no longer pin an estimate — see ORACLE_VARIABLES_HISTORY.md § aggregation-time revalidation.
 
    The same importability is what lets an offline harness re-score the whole
    stored corpus without touching HTTP: `outlier_scan.py` recomputes every
@@ -859,9 +844,12 @@ with a `reason` (e.g. `no_search_results`, `all_articles_off_topic`,
 > actually justifies (this was the root cause of a real Oracul/market divergence on
 > a 2026 World Cup forecast). `extractor.py`'s prompt carries narrow, symptom-level
 > patches for specific instances of this (numeric-threshold claims, multi-stage
-> bracket events), but the pool itself still has no notion of *shared* narrative
-> across sources. The root-cause fix — correlated-source downweighting — is gated
-> future work; see "Stage C" in [`TEMPORAL_MODEL_PLAN.md`](TEMPORAL_MODEL_PLAN.md).
+> bracket events). The pool discounts one kind of repetition: rows that share an
+> `event_key` (same actor, target and day) are collapsed to the weight of the
+> strongest one (`event_key_dependence_collapse`, on by default, retro#780). It does
+> not recognise a shared *narrative* built from different events, as in the example
+> above. The text-similarity discount (`cluster_downweight_exponent`) is off by
+> default. The broader fix is gated future work; see "Stage C" in [`TEMPORAL_MODEL_PLAN.md`](TEMPORAL_MODEL_PLAN.md).
 
 ### Deferral / insufficient-data
 
@@ -953,17 +941,17 @@ keeps its own base rate rather than overwriting it with a ~50% coin-flip.
 
 ### Deployment (decided 2026-04-14)
 
-**FastAPI microservice in `retro/api/`** — deployed as a second systemd service (`oracle-api.service`) on the retro EC2 alongside the batch pipeline.
+**FastAPI microservice in `retro/api/`** — deployed as a second systemd service (`oracle-api.service`) alongside the batch pipeline, today on the GCE VM `oracul`.
 
 - Imports `tm.gatekeeper`, `tm.extractor`, `tm.web_search` directly — no code ported
 - Reads `leaderboard.json` from the same `data/` directory (refreshed daily; `leaderboard_refresh_seconds` default 86400)
-- Auth: `x-api-key` header + AWS Security Group (daatan SG → port 8001 only)
+- Auth: `x-api-key` header; nginx proxies to the API, which listens on `127.0.0.1:8001` only (`infra/oracle-api.service`)
 - Subdomain: `oracle.daatan.com`
 - Test console: https://daatan.github.io/retro/oracle-test.html
 - Full docs: [Oracle API contract](https://github.com/Daatan/docs/blob/main/oracle-api.md)
 
 **Decisions closed:**
-- Source scores stay in `leaderboard.json` on the retro EC2 (no daatan DB sync needed)
+- Source scores stay in `leaderboard.json` in the pipeline's `data/` directory (no daatan DB sync needed)
 - TypeScript port rejected — pipeline is ~2000 lines of Python ML, porting is months of work
 
 ---

@@ -120,7 +120,7 @@ grep 'event=effective_config ' /home/ubuntu/truthmachine/oracle_log.txt | tail -
 | `query-distill-vertex.conf` | `QUERY_DISTILL_MODEL=vertex_ai/gemini-3.5-flash-lite`: `/forecast`'s search-keyword distillation moves off Nova Micro to `/relevance`'s model. The model only; needs `relevance-model-vertex.conf` for the Vertex variables. The live gatekeeper (`GATEKEEPER_MODEL`) is not touched. **Applied 2026-12-04 08:41 UTC.** | Daatan/platform#69 |
 | `gatekeeper-shadow-vertex.conf` | `GATEKEEPER_SHADOW_MODEL=vertex_ai/gemini-3.5-flash-lite`: a log-only second verdict on every article `/forecast`'s live gate judges itself (`event=gatekeeper_shadow`; disagreements stored under `data_dir/gatekeeper_shadow` for labelling). The model only; needs `relevance-model-vertex.conf`. Live 2026-12-04 10:21 UTC to 2026-12-13; **removed from the host when the live gate moved** (a shadow on the live model compares it with itself). | Daatan/platform#69 |
 | `gatekeeper-vertex-forecast.conf` | `GATEKEEPER_MODEL=vertex_ai/gemini-3.5-flash-lite`: `/forecast`'s live gatekeeper moves off Nova Micro to `/relevance`'s model. The model only; needs `relevance-model-vertex.conf`. Measured first on eight days of live shadow (4,379 pairs, 94.3% agreement) and blind labels on the 255 disagreements (mistakes: Nova 169, Flash-Lite 86). **Live since 2026-12-13** (Mark's go). Rollback: delete the file, daemon-reload, restart. | Daatan/platform#69 |
-| `resolution-shadow-credibility.conf` | `RESOLUTION_SHADOW_CREDIBILITY_ENABLED=true`: per-source credibility from the resolution board (shrunk Brier over real resolutions) instead of the frozen vault (ORACLE_VARIABLES.md §9). Mark's decision 2026-12-21. Needs retro#1270 and retro#1271 live and the VM's board replayed with retro#1271 (check in the file's header). Applied by hand on Mark's go; the time is in retro#1263. Turning it off stops new weights only. | retro#1263 |
+| `resolution-shadow-credibility.conf` | `RESOLUTION_SHADOW_CREDIBILITY_ENABLED=true`: per-source credibility from the resolution board (shrunk Brier over real resolutions) instead of the frozen vault (ORACLE_VARIABLES_HISTORY.md §9). Mark's decision 2026-12-21. Needs retro#1270 and retro#1271 live and the VM's board replayed with retro#1271 (check in the file's header). Applied by hand on Mark's go; the time is in retro#1263. Turning it off stops new weights only. | retro#1263 |
 
 ## Claude on Vertex AI (Daatan/platform#69)
 
@@ -128,7 +128,7 @@ The three `vertex-claude-*.conf` drop-ins above move one Claude role each from B
 model on Vertex AI, with the keyless WIF credential `relevance-model-vertex.conf` already uses. None
 sets `VERTEXAI_LOCATION` (that would move `/relevance`'s Gemini too); they set
 `CLAUDE_VERTEX_LOCATION`, which applies to `vertex_ai/claude-*` calls only
-(`docs/ORACLE_VARIABLES.md`, 2026-12-03). It is one value for the whole process, so all Claude
+(`docs/ORACLE_VARIABLES_HISTORY.md`, 2026-12-03). It is one value for the whole process, so all Claude
 roles on Vertex share one location, and the three files must carry identical Vertex variables (a
 test enforces it; change all three together). Each file's header has its apply, verify and
 rollback steps. Before any of them:

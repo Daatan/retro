@@ -546,6 +546,8 @@ class TestPoolWireIsAdditive:
     def _enrichment(index: int) -> dict:
         return {
             "url": f"https://outlet{index}.example.test/story",
+            "title": "One headline shared by every row in this pool",
+            "consensus_view": "expects_no",
             "source_id": f"outlet{index}.example.test",
             "outlet": f"Outlet {index}",
             "evidence_class": "reported_fact",
@@ -593,7 +595,34 @@ class TestPoolWireIsAdditive:
             claim_deadline="2026-12-31",
             claim_direction="arrival",
         ))
-        assert enriched.model_dump() == bare.model_dump()
+        assert enriched.model_dump_json() == bare.model_dump_json()
+
+    async def test_identical_titles_neither_dedupe_nor_cluster_claimless_rows(self):
+        """Legacy rows have no claims_detail, so a title is the only text they could
+        offer. Sending it must change nothing (retro#408 stays open)."""
+        specs = [
+            self._bare(stance=0.7, credibility_weight=1.4),
+            self._bare(stance=-0.2),
+            self._bare(stance=0.35),
+        ]
+        extra = {
+            "title": "Ministers approve the draft budget after a long overnight session",
+            "consensus_view": "divided",
+        }
+        bare = await forecaster.run_pool_aggregate(PoolAggregateRequest(
+            sources=[PoolSourceInput(**s) for s in specs], base_rate=None,
+        ))
+        enriched = await forecaster.run_pool_aggregate(PoolAggregateRequest(
+            sources=[PoolSourceInput(**s, **extra) for s in specs], base_rate=0.9,
+        ))
+        assert bare.articles_used == 3
+        assert enriched.model_dump_json() == bare.model_dump_json()
+
+    def test_a_bad_base_rate_is_dropped_not_rejected(self):
+        for bad in (-0.1, 1.5, "often", float("nan")):
+            assert PoolAggregateRequest(sources=[], base_rate=bad).base_rate is None
+            assert ForecastRequest(question="Will it happen?", base_rate=bad).base_rate is None
+        assert ForecastRequest(question="Will it happen?", base_rate=0.4).base_rate == 0.4
 
     async def test_settlement_path_is_bit_identical_too(self):
         """The pin is the highest-blast-radius branch in the estimator; a
@@ -620,7 +649,7 @@ class TestPoolWireIsAdditive:
             claim_created_at="2026-07-01",
         ))
         assert bare.settled is True, "fixture must exercise the settlement pin"
-        assert enriched.model_dump() == bare.model_dump()
+        assert enriched.model_dump_json() == bare.model_dump_json()
 
     def test_legacy_eight_field_row_still_validates(self):
         """Callers that never send the new fields must keep working — they are

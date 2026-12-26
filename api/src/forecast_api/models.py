@@ -155,6 +155,26 @@ def _drop_malformed_question_quantity(value: Any, handler: Any) -> Optional["Que
         return None
 
 
+def _drop_malformed_base_rate(value: Any, handler: Any) -> Optional[float]:
+    """Fail open, like ``question_quantity``: nothing reads ``base_rate``, so a bad one
+    must not cost a forecast."""
+    try:
+        rate = handler(value)
+    except ValidationError:
+        rate = float("nan")
+    if rate is None or 0.0 <= rate <= 1.0:
+        return rate
+    logging.getLogger(__name__).warning("event=base_rate_dropped reason=invalid")
+    return None
+
+
+_BASE_RATE_DESCRIPTION = (
+    "Share [0, 1] of the caller's resolved questions of this kind that came true "
+    "(Daatan/daatan#1644 item 2.6). Accepted and not used: it does not reach the "
+    "estimate, the response or the cache key. A value outside [0, 1] is dropped."
+)
+
+
 _QUESTION_QUANTITY_DESCRIPTION = (
     "The question's numeric bar, parsed by the caller from the question text "
     "(daatan#2176): {comparator, value, unit, value_hi?}, the same shape as a claim's "
@@ -246,6 +266,9 @@ class ForecastRequest(BaseModel):
     _question_quantity_fail_open = field_validator("question_quantity", mode="wrap")(
         _drop_malformed_question_quantity
     )
+    base_rate: Optional[float] = Field(default=None, description=_BASE_RATE_DESCRIPTION)
+
+    _base_rate_fail_open = field_validator("base_rate", mode="wrap")(_drop_malformed_base_rate)
     resolution_criteria: Optional[str] = Field(
         default=None,
         description="How the caller's prediction is resolved (retro#353) — rendered to the "
@@ -880,6 +903,8 @@ class PoolSourceInput(BaseModel):
     is_occurrence: Optional[bool] = Field(default=None, description="EXPERIMENTAL shadow — whether the dominant fact IS the event or only a precursor")
     verified: Optional[bool] = Field(default=None, description="EXPERIMENTAL shadow — whether the dominant fact is independently reported or merely claimed by an interested party")
     claims_detail: Optional[list[ClaimDetail]] = Field(default=None, description="The per-claim layer behind this row's scalars (SourceSignal.claims_detail). The canonical payload of this widening: with it a pool row can be re-reduced under a different rule; without it the row's numbers are permanently un-auditable")
+    title: Optional[str] = Field(default=None, description="The article's headline (retro#408). Carried only: nothing reads it, and in particular it is NOT clustering or syndication-dedup text, so a row without claims_detail stays a singleton")
+    consensus_view: Optional[str] = Field(default=None, description="What the article says most others expect (SourceSignal.consensus_view: expects_yes | expects_no | divided), the one schema v3 field that is per article. Plain string so a stored value can never fail the whole request. Carried only")
 
 
 class PoolAggregateRequest(BaseModel):
@@ -904,6 +929,9 @@ class PoolAggregateRequest(BaseModel):
     _question_quantity_fail_open = field_validator("question_quantity", mode="wrap")(
         _drop_malformed_question_quantity
     )
+    base_rate: Optional[float] = Field(default=None, description=_BASE_RATE_DESCRIPTION)
+
+    _base_rate_fail_open = field_validator("base_rate", mode="wrap")(_drop_malformed_base_rate)
     antecedent_query: Optional[str] = Field(
         default=None,
         description="Filter this pool to claims conditional on this antecedent before pooling (retro#573, "

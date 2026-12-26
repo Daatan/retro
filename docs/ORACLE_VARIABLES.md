@@ -697,6 +697,15 @@ every request. Absent `as_of` means wall clock, so live behaviour is unchanged.
 `/pool/aggregate` takes `as_of` too (retro#1150), for replaying stored rows at a past date. It
 does not drop rows published after that date: the caller sends only the rows that existed then.
 
+#### Accepted and not read: `title`, `consensus_view`, `base_rate` (Daatan/daatan#1644)
+
+`/pool/aggregate` rows may carry `title` and `consensus_view`, and both `/forecast` and
+`/pool/aggregate` requests may carry `base_rate` [0, 1] (the caller's share of resolved
+questions of this kind that came true; a value outside the range is dropped, never a 422).
+No estimate, response field or cache key reads any of the three, and
+`test_claims_detail.py` pins the recompute byte for byte with and without them. The schema v3
+per-claim fields already travel inside `claims_detail`.
+
 #### The residual the floor does not close — `verified=null` pins (retro#449)
 
 The floor scores **mass**, not provenance, so a pin carried entirely by claims the extractor
@@ -1087,13 +1096,14 @@ Hormuz-deal wire story plus an identical Trump quote) with zero contradiction or
 fixture-collision risk. Not re-derived after a `claims_detail`-quality change (e.g. the
 `title` fix sketched in retro#408); re-eyeball if one lands.
 
-**Coverage is bounded by `claims_detail` today.** Neither `SourceSignal` nor
-`PoolSourceInput` carries a title, so that field is the only cluster text either caller can
-supply: a row without it is unclusterable and contributes nothing to
+**Coverage is bounded by `claims_detail` today.** `SourceSignal` carries no title, and
+`PoolSourceInput.title` is accepted but not read, so that field is the only cluster text either
+caller supplies: a row without it is unclusterable and contributes nothing to
 `event=evidence_clusters`. Coverage therefore grows only as the pool re-extracts, and the
 measurement currently under-reports how much echo the corpus really holds — read early
-cluster counts as a **lower bound**, not a rate. Adding a title to those two models is the
-one change that would make legacy rows clusterable.
+cluster counts as a **lower bound**, not a rate. Reading the title is the one change that
+would make legacy rows clusterable; it would also move published numbers (those rows would
+start to dedupe and cluster), so it needs its own decision and movement report.
 
 **Both weight sites derive the cluster text through the same `cluster_text_for_claims`**, or a
 recompute would re-cluster rows `/forecast` already clustered — the same failure mode the band

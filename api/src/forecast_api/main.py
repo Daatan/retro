@@ -10,7 +10,7 @@ from slowapi.errors import RateLimitExceeded
 
 from ._build import build_info
 from .batch_heartbeat import read_batch_heartbeat
-from .auth import ApiKeyClient, verify_api_key
+from .auth import MIN_API_KEY_LENGTH, ApiKeyClient, short_key_clients, verify_api_key
 from .bayesoracle import compute_nodes, parse_node_observations
 from .cache import forecast_cache
 from . import config as _api_config
@@ -56,6 +56,7 @@ from tm.llm import complete_text_once_with_usage, log_flex_stats
 from tm.model_roles import API_ROLES, model_config_lines, role_params, role_timeout_s
 from .article_fetch import ArticleFetchError, fetch_and_extract
 from .limiter import limiter
+from .model_allowlist import check_request_model
 from .mcp_auth import SCOPE_FORECAST, SCOPE_READ
 from .mcp_server import build_mcp
 from .models import ForecastRequest, ForecastResponse, FetchUrlRequest, FetchUrlResponse, IngestResolutionRequest, IngestResolutionResponse, UningestResolutionResponse, LlmRequest, LlmResponse, PoolAggregateRequest, PoolAggregateResponse, RelevanceRequest, RelevanceResponse, SearchRequest, SearchResponse, SearchHealthResponse, SettlementPinReportResponse, TokenUsage, VersionResponse
@@ -83,6 +84,12 @@ async def lifespan(app: FastAPI):
     path = settings.resolved_leaderboard_path
     await refresh_cache(path)
     logger.info("Oracul API starting — leaderboard: %d sources, port: %d", leaderboard_size(), settings.port)
+    # retro#1082: a short key is reported by client name only, and never stops the service.
+    try:
+        for name in short_key_clients():
+            logger.warning("event=short_api_key client=%s min_length=%d", name, MIN_API_KEY_LENGTH)
+    except Exception:  # noqa: BLE001 - report-only startup log, fail-open
+        logger.exception("API key check failed")
     # One line stating every shadow-then-promote stage's mode (retro#866). Deliberately
     # here and not on /health, which is unauthenticated: this is the rollout state of
     # the gates, and the log is where the daily audit already looks.
@@ -261,7 +268,8 @@ async def bayes_nodes(
 
 @app.post("/v2/forecast", response_model=V2JobCreated, status_code=202, tags=["V2"])
 @limiter.limit("5/minute")
-async def v2_forecast(request: Request, body: V2ForecastRequest, _: ApiKeyClient = Depends(verify_api_key)):  # request: required by slowapi
+async def v2_forecast(request: Request, body: V2ForecastRequest, client: ApiKeyClient = Depends(verify_api_key)):  # request: required by slowapi
+    check_request_model(body.decompose_model, route="v2_forecast", client=client)
     """Oracle 2.0 playground (retro#595): start a traced query-path run and
     return its job id. Poll ``GET /v2/jobs/{id}`` for the growing trace."""
     job = start_job(body)
@@ -661,7 +669,7 @@ async def llm_proxy(
             {"detail": "This API key is spend-capped and cannot use the raw /llm proxy"},
             status_code=403,
         )
-    model = resolve_request_model(body.model, route="llm") or grouped(settings).extraction.judge_model
+    model = resolve_request_model(body.model, route="llm", client=client) or grouped(settings).extraction.judge_model
     messages = [{"role": m.role, "content": m.content} for m in body.messages]
     try:
         content, usage = await complete_text_once_with_usage(

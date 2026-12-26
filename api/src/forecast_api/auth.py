@@ -27,6 +27,9 @@ class ApiKeyClient:
 
 _DEFAULT_CLIENT = ApiKeyClient(name="default")
 
+# retro#1082: what 24 random bytes give as base64, or 16 as hex. Advisory: startup only warns.
+MIN_API_KEY_LENGTH = 32
+
 
 @lru_cache(maxsize=8)
 def _named_keys(raw: str) -> tuple[tuple[str, ApiKeyClient], ...]:
@@ -61,6 +64,12 @@ def _same_key(given: str, expected: str) -> bool:
     character, so such a header was answered 500 instead of 401 (retro#1082).
     """
     return hmac.compare_digest(given.encode(), expected.encode())
+
+
+def short_key_clients() -> list[str]:
+    """Names of the clients whose configured key is shorter than ``MIN_API_KEY_LENGTH``."""
+    keys = [(settings.oracle_api_key, _DEFAULT_CLIENT), *_named_keys(settings.oracle_api_keys)]
+    return [client.name for key, client in keys if len(key) < MIN_API_KEY_LENGTH]
 
 
 async def verify_api_key(x_api_key: str = Header(...)) -> ApiKeyClient:

@@ -753,6 +753,10 @@ class ApiSettings(BaseSettings):
     # Empty (the default) leaves every request untouched. Set by the vertex-claude-sonnet.conf
     # drop-in, never by a code default. A model not in the map passes through unchanged.
     request_model_map: dict[str, str] = {}
+    # retro#1082: refuse (400) a request-body model on /forecast, /llm and /v2/forecast that the
+    # service is not configured to run, and any model from a spend-capped key. Off (the default)
+    # = log `event=request_model_refused` only. The set is derived: see model_allowlist.py.
+    request_model_allowlist_refuse: bool = False
     # retro#911 — stages that used to share the gatekeeper's model. None = the
     # gatekeeper's (`tm` GATEKEEPER_MODEL, Nova Micro), so unset changes nothing.
     # `relevance_model`: the standalone /relevance endpoint news-indexer's judge calls. Prod

@@ -289,6 +289,11 @@ false, and `/mcp` reverts to inert 404 with the REST API untouched.
   sessions.
 - **No nginx change** — the existing `location /` catch-all proxies `/mcp` and the
   root `.well-known/*`. MCP calls share the per-IP 60 r/min budget.
+- **OAuth route limits** (retro#1082) — on top of nginx's budget the app limits `/register` to
+  20/minute, `/oauth2/authorize` to 30/minute and `/oauth2/token` to 60/minute, per client address
+  and per worker. The address is the real caller's: uvicorn takes it from `X-Forwarded-For` when
+  the peer is local, which is nginx. Setting `FORWARDED_ALLOW_IPS` to something that excludes
+  `127.0.0.1` would put every caller in one bucket.
 - **Transport host allowlist** — the streamable-HTTP transport enforces DNS-rebinding
   protection. Because the app binds `127.0.0.1`, the SDK would otherwise allow only
   localhost and reject nginx-forwarded `Host: oracle.daatan.com` with `421 Invalid

@@ -21,6 +21,7 @@ version heading — see `docs/ORACLE_DEPLOY.md` § Cutting a release.
 ## [Unreleased]
 
 ### Added
+- `title` and `consensus_view` on a `/pool/aggregate` row, and `base_rate` on `/forecast` and `/pool/aggregate` (Daatan/daatan#1644 items 2.4, 2.6). Optional, accepted and read by nothing: no estimate, response or cache key changes.
 - API hardening (retro#1082). A caller-named model on `/forecast`, `/llm` and `/v2/forecast` is checked against what the service is configured to run; `REQUEST_MODEL_ALLOWLIST_REFUSE` (off) turns the log line `event=request_model_refused` into a 400. A configured API key under 32 characters is warned about at startup (`event=short_api_key`). The OAuth routes (`/register`, `/oauth2/authorize`, `/oauth2/token`) are rate limited per client address. `oracle.conf` and `bayes.conf` hide the nginx version and send HSTS (installed by hand, `docs/ORACLE_DEPLOY.md`).
 - Handles for a Gemini subject card (retro#1225, plan Daatan/platform#112): `SUBJECT_GATE_MAX_TOKENS` and `SUBJECT_GATE_REASONING_EFFORT`, as the settlement and premise verifiers have. Added to the role's params only when set; neither is set, so no request changes.
 - `as_of` on `/pool/aggregate` (retro#1150, taken from retro#1147 by Noam Masas): a recompute over stored rows can be dated to a past day, as `/forecast` already could (retro#1077). Recency decay, the evidence window, settlement timing and the glide read it. Absent = wall clock, so nothing live changes; no caller sends it yet.

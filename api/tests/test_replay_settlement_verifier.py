@@ -6,12 +6,14 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from forecast_api import forecaster
 from forecast_api.config import settings
 from forecast_api.settlement_verifier import Verdict
+from tm import llm
 
 _SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "replay_settlement_verifier.py"
 
@@ -78,3 +80,35 @@ def test_the_majority_decides_and_nothing_is_remembered(replay, monkeypatch, tmp
 def test_a_run_where_every_call_failed_is_not_a_result(replay, monkeypatch, tmp_path):
     code, _ = _run(replay, monkeypatch, tmp_path, [Verdict(True, "timeout", errored=True)] * 3)
     assert code == 1
+
+
+def test_a_recording_replays_for_free_and_compares_with_stored_verdicts(
+    replay, monkeypatch, tmp_path, capsys,
+):
+    """retro#1225: a Gemini candidate against the verdicts another model stored."""
+    sent = []
+
+    async def provider(**kwargs):
+        sent.append(kwargs)
+        message = SimpleNamespace(content='{"settles": false, "reason": "not the event"}')
+        return SimpleNamespace(choices=[SimpleNamespace(message=message)], usage=None)
+
+    monkeypatch.setattr(llm.litellm, "acompletion", provider)
+    cases = tmp_path / "pins.json"
+    cases.write_text(json.dumps([{
+        "q": "Will X happen?", "m": 97, "stored": True,
+        "votes": [{"o": "a.com", "d": "2026-01-01", "c": [{"claim": "X happened", "quote": "x"}]}],
+    }]), encoding="utf-8")
+    args = [str(cases), "--model", "vertex_ai/gemini-3.8-flash"]
+
+    assert asyncio.run(replay.main(args)) == 2  # replay is the default: nothing recorded yet
+    assert sent == [] and "no recorded answer" in capsys.readouterr().out
+
+    assert asyncio.run(replay.main([*args, "--record"])) == 0
+    assert len(sent) == 3
+    capsys.readouterr()
+
+    assert asyncio.run(replay.main(args)) == 0
+    assert len(sent) == 3
+    out = capsys.readouterr().out
+    assert "agrees with the stored verdicts: 0 of 1" in out and "keep → veto" in out

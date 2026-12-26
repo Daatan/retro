@@ -14,15 +14,26 @@ off-topic noise (precision drop).
 """
 import os
 import asyncio
+from pathlib import Path
 
 from tm.gatekeeper import PROMPT_PREFIX, PROMPT_SUFFIX
 from tm.models import GatekeeperOutput
 from tm import llm
 
-# What both gates run in prod (drop-ins gatekeeper-vertex-batch.conf and
-# gatekeeper-vertex-forecast.conf). Not settings.gatekeeper_model: off the prod box that is the
-# registry default, Nova Micro, which nothing runs.
-GATE_MODEL = os.environ.get("GATE_MODEL", "vertex_ai/gemini-3.5-flash-lite")
+_DROPIN = (Path(__file__).resolve().parents[1]
+           / "infra" / "oracle-api.service.d" / "gatekeeper-vertex-forecast.conf")
+
+
+def live_gate_model() -> str:
+    """What production runs, from the committed drop-in (the batch lane's sets the same id).
+    Not settings.gatekeeper_model: off the prod box that is the registry default, Nova Micro,
+    which nothing runs."""
+    prefix = "Environment=GATEKEEPER_MODEL="
+    return next(line.removeprefix(prefix) for line in
+                _DROPIN.read_text(encoding="utf-8").splitlines() if line.startswith(prefix))
+
+
+GATE_MODEL = os.environ.get("GATE_MODEL", live_gate_model())
 
 # (claim, article, expected_is_prediction)
 CASES = [

@@ -1,0 +1,8 @@
+[
+  {"id": "same-words-differ", "input": {"question": "Will Orvel Tal resign before 2027?", "market": "Orvel Tal steps down by December 31, 2026?"}, "label": true},
+  {"id": "narrower", "input": {"question": "Will Varnia hold a general election in 2027?", "market": "Will Varnia hold a general election in the first quarter of 2027?"}, "label": false},
+  {"id": "other-threshold", "input": {"question": "Will lithium carbonate exceed 30,000 dollars in 2027?", "market": "Will lithium carbonate exceed 40,000 dollars in 2027?"}, "label": false},
+  {"id": "other-actor", "input": {"question": "Will Kestrel Motors open a plant in Varnia before 2028?", "market": "Will Nimbus Freight open a depot in Varnia before 2028?"}, "label": false},
+  {"id": "same-event", "input": {"question": "Will the Sella Falcons win the 2027 national cup?", "market": "Sella Falcons to win the National Cup 2027?"}, "label": true},
+  {"id": "other-deadline", "input": {"question": "Will Varnia join the currency union before 2028?", "market": "Will Varnia join the currency union before 2035?"}, "label": false}
+]

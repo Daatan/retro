@@ -1,0 +1,8 @@
+[
+  {"id": "plain", "input": {"question": "Will Nimbus Freight file for bankruptcy protection before 1 July 2027?"}, "label": {"must_include": ["Nimbus", "bankruptcy"]}},
+  {"id": "criteria-style", "input": {"question": "This market resolves to Yes if Orvel Tal ceases to be finance minister of Varnia for any reason before 31 December 2026."}, "label": {"must_include": ["Tal", "Varnia"]}},
+  {"id": "threshold", "input": {"question": "Will the price of a tonne of lithium carbonate exceed 30,000 dollars at any point in 2027?"}, "label": {"must_include": ["lithium"]}},
+  {"id": "hebrew", "input": {"question": "האם חברת החשמל תעלה את התעריף לפני סוף 2027?"}, "label": {"must_include": ["electric"]}},
+  {"id": "russian", "input": {"question": "Откроет ли компания Kestrel Motors завод в Варнии до 2028 года?"}, "label": {"must_include": ["Kestrel"]}},
+  {"id": "sports", "input": {"question": "Will the Sella Falcons win the national basketball cup this season?"}, "label": {"must_include": ["Falcons", "cup"]}}
+]

@@ -1,0 +1,10 @@
+[
+  {"id": "one-person", "input": {"question": "Will Orvel Tal resign as finance minister of Varnia before 2027?", "criteria": null}, "label": ["Orvel Tal"]},
+  {"id": "person-and-party", "input": {"question": "Will Dana Merrin's Harbor Party win the most seats in the 2027 Varnia election?", "criteria": "Resolves YES if the Harbor Party, led by Dana Merrin, wins more seats than any other list."}, "label": ["Dana Merrin", "Harbor Party"]},
+  {"id": "company", "input": {"question": "Will Nimbus Freight file for bankruptcy before July 2027?", "criteria": null}, "label": ["Nimbus Freight"]},
+  {"id": "country-as-actor", "input": {"question": "Will Varnia recall its ambassador from Ostmark before 2027?", "criteria": null}, "label": ["Varnia"]},
+  {"id": "country-as-arena", "input": {"question": "Will Kestrel Motors open a plant in Varnia before 2028?", "criteria": null}, "label": ["Kestrel Motors"]},
+  {"id": "nobody", "input": {"question": "Will the next government serve less than its full term?", "criteria": null}, "label": []},
+  {"id": "two-countries", "input": {"question": "Will Varnia and Ostmark sign a ceasefire before 2027?", "criteria": null}, "label": ["Varnia", "Ostmark"]},
+  {"id": "opponent-named", "input": {"question": "Will Dana Merrin concede to Orvel Tal within a day of the mayoral vote?", "criteria": null}, "label": ["Dana Merrin"]}
+]

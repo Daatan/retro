@@ -236,6 +236,23 @@ def credibility_key(source_id: str, source_name: str) -> str:
     return canonical_source(source_name) if settings.resolution_shadow_credibility_enabled else source_id
 
 
+# The constants of get_credibility_weight()'s legacy path.
+#
+# Skill: weight = max(floor, 1 + conservative / scale). Came with the live pipeline
+# (commit 7750acec7, 2026-04-14). The 25 matches the rating prior's mu; why that
+# scale, and why a floor of 0.1, is not recorded.
+_CREDIBILITY_WEIGHT_FLOOR = 0.1
+_CONSERVATIVE_SKILL_SCALE = 25.0
+# ELO/Brier fallback: weight = elo / (base + brier * penalty). Came with the API
+# skeleton (commit 4f169c111, 2026-04-14). The base equals the default ELO, so
+# that rating with a Brier of 0 weighs 1.0; why the penalty is 200, and why a
+# missing Brier reads as 0.25 (the score of always answering 0.5), is not recorded.
+_DEFAULT_ELO = 1200.0
+_DEFAULT_BRIER = 0.25
+_ELO_WEIGHT_BASE = 1200.0
+_ELO_BRIER_PENALTY = 200.0
+
+
 def get_credibility_weight(source_id: str) -> float:
     """
     Per-source credibility multiplier for the aggregation weight. 1.0 is
@@ -271,12 +288,12 @@ def get_credibility_weight(source_id: str) -> float:
     # A real 0.0 score must map to weight 1.0, not fall through to the ELO/Brier path.
     conservative_raw = _conservative_score(entry)
     if conservative_raw is not None:
-        return max(0.1, 1.0 + float(conservative_raw) / 25.0)
+        return max(_CREDIBILITY_WEIGHT_FLOOR, 1.0 + float(conservative_raw) / _CONSERVATIVE_SKILL_SCALE)
 
     # Fallback: ELO / Brier
-    elo = float(entry.get("elo", 1200.0))
-    brier = float(entry.get("brier_score", 0.25))
-    return elo / (1200.0 + brier * 200.0)
+    elo = float(entry.get("elo", _DEFAULT_ELO))
+    brier = float(entry.get("brier_score", _DEFAULT_BRIER))
+    return elo / (_ELO_WEIGHT_BASE + brier * _ELO_BRIER_PENALTY)
 
 
 def leaderboard_size() -> int:

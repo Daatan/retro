@@ -29,7 +29,11 @@ from rich.console import Console
 from rich.table import Table
 
 from .article_fetch import extract_article_text
-from .article_text import BROWSER_HEADERS, extract_article_body
+from .article_text import (
+    BROWSER_HEADERS,
+    MIN_INGEST_CHARS_SHORT,
+    extract_article_body,
+)
 from .models import CellStatus
 from .progress import load_state
 from .utils import existing_articles, save_article, KNOWN_SOURCE_IDS
@@ -50,7 +54,6 @@ _SITEMAP_FALLBACKS = [
     "/sitemaps/news.xml",
 ]
 
-_MIN_ARTICLE_CHARS = 200
 _MAX_ARTICLES_PER_CELL = 10
 _MAX_CANDIDATES = 20
 
@@ -194,14 +197,14 @@ def _fetch_article(url: str, pub_date: datetime, client: httpx.Client) -> Option
             title = meta.title or ""
             author = meta.author or "Unknown"
 
-    if len(text) < _MIN_ARTICLE_CHARS:
+    if len(text) < MIN_INGEST_CHARS_SHORT:
         soup = BeautifulSoup(html, "html.parser")
         title_tag = soup.find("title")
         if not title and title_tag:
             title = title_tag.get_text(strip=True)
         text = extract_article_body(soup)
 
-    if len(text) < _MIN_ARTICLE_CHARS:
+    if len(text) < MIN_INGEST_CHARS_SHORT:
         return None
 
     return {

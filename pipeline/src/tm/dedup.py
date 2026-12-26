@@ -23,7 +23,11 @@ import numpy as np
 
 logger = logging.getLogger(__name__)
 
-HAMMING_THRESHOLD = 8   # bits different — tune upward if too many false positives
+# Most bits (of 64) two SimHashes may differ by and still count as one article:
+# lower it if unrelated articles are merged, raise it if rewrites slip through.
+# Commit 9d3e31a9e chose 8, saying syndicated rewrites typically differ by 5-7 bits
+# and same-topic coverage by 20-30; no measurement behind those figures is recorded.
+HAMMING_THRESHOLD = 8
 _BITS = 64
 
 

@@ -30,7 +30,7 @@ BROWSER_HEADERS = {
 # Non-content elements removed before extracting body text.
 _BOILERPLATE_TAGS = ["script", "style", "nav", "footer", "header", "aside", "iframe", "figure"]
 
-# Content selectors tried in order; the first match longer than _MIN_BODY_CHARS
+# Content selectors tried in order; the first match longer than MIN_BODY_CHARS
 # wins. Most-specific selectors come first so we prefer a real article body over
 # a generic ``[class*="content"]`` wrapper.
 _CONTENT_SELECTORS = [
@@ -44,7 +44,19 @@ _CONTENT_SELECTORS = [
     '[class*="content"]',
 ]
 
-_MIN_BODY_CHARS = 300
+# The same length also decides whether gnews_ingest keeps trafilatura's result
+# or falls back to extract_article_body. Several ingestors each had their own copy
+# of this 300 until commit ae3b2c9e7 merged the extraction; why 300 is not recorded.
+MIN_BODY_CHARS = 300
+
+# The shortest article text a batch ingest lane keeps. The lanes differ, and are
+# left as they are: gnews_ingest and gdelt_bq_ingest drop text under 300
+# characters; crawler and gdelt_ingest drop text under 200, and orchestrator keeps
+# a search result's full text only over 200. Why the lanes differ, and why either
+# number, is not recorded. (The /forecast lane's 400 is a different test:
+# tm.article_fetch.MIN_ARTICLE_CHARS.)
+MIN_INGEST_CHARS = 300
+MIN_INGEST_CHARS_SHORT = 200
 
 
 def extract_article_body(soup: BeautifulSoup) -> str:
@@ -60,6 +72,6 @@ def extract_article_body(soup: BeautifulSoup) -> str:
         el = soup.select_one(sel)
         if el:
             text = el.get_text(separator=" ", strip=True)
-            if len(text) > _MIN_BODY_CHARS:
+            if len(text) > MIN_BODY_CHARS:
                 return text
     return soup.get_text(separator=" ", strip=True)

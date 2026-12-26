@@ -13,6 +13,7 @@ from .config import settings
 from .model_roles import BATCH_ROLES, model_config_lines
 from .dedup import SimhashIndex
 from .models import CellStatus, PredictionExtraction, is_negative_marker
+from .article_text import MIN_INGEST_CHARS_SHORT
 from .aggregator import aggregate_predictions, needs_aggregation, aggregate_article_predictions
 from .archetype import select_extractor_model
 from .runner import run_article, ArticleInput, PipelineResult
@@ -309,7 +310,7 @@ class Orchestrator:
                 if not res.get("url") or not res.get("published_at"):
                     continue
                 full_text = await self.get_full_text(res["url"])
-                if len(full_text) > 200:
+                if len(full_text) > MIN_INGEST_CHARS_SHORT:
                     res["text"] = full_text
                     articles.append(res)
             return articles

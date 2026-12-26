@@ -4211,7 +4211,7 @@ async def run_pool_aggregate(req: PoolAggregateRequest) -> PoolAggregateResponse
             # live forecast on a fabricated match would be worse than
             # abstaining honestly.
             return PoolAggregateResponse(
-                mean=0.0, std=0.0, ci_low=-0.2, ci_high=0.2, articles_used=0,
+                mean=0.0, std=0.0, ci_low=-_PLACEHOLDER_CI_HALF_WIDTH, ci_high=_PLACEHOLDER_CI_HALF_WIDTH, articles_used=0,
                 settled=False, insufficient_data=True, reason="no_matching_antecedent",
                 provenance=build_provenance(method="pool"),
             )
@@ -4378,13 +4378,13 @@ async def run_pool_aggregate(req: PoolAggregateRequest) -> PoolAggregateResponse
 
     if agg is None:
         return PoolAggregateResponse(
-            mean=0.0, std=0.0, ci_low=-0.2, ci_high=0.2, articles_used=0,
+            mean=0.0, std=0.0, ci_low=-_PLACEHOLDER_CI_HALF_WIDTH, ci_high=_PLACEHOLDER_CI_HALF_WIDTH, articles_used=0,
             settled=False, insufficient_data=True, reason="no_sources",
             provenance=build_provenance(method="pool"),
         )
     if agg.insufficient_reason is not None:
         return PoolAggregateResponse(
-            mean=0.0, std=0.0, ci_low=-0.2, ci_high=0.2, articles_used=agg.n,
+            mean=0.0, std=0.0, ci_low=-_PLACEHOLDER_CI_HALF_WIDTH, ci_high=_PLACEHOLDER_CI_HALF_WIDTH, articles_used=agg.n,
             settled=False, insufficient_data=True, reason=agg.insufficient_reason,
             # The pool the abstention judged unusable still had a shape — see
             # PoolAggregateResult's docstring on why evidence_mass/thin_evidence
@@ -4445,6 +4445,13 @@ def _reason_from_outcomes(outcome_counts: dict[str, int]) -> str:
     return "no_usable_predictions"
 
 
+# Half-width of the interval published with mean 0 when there is nothing to
+# estimate from (an empty forecast, or an empty or abstaining pool). It is a
+# placeholder, not a computed interval. It arrived when the live pipeline was
+# wired in (commit 7750acec7, 2026-04-14), and why 0.2 is not recorded.
+_PLACEHOLDER_CI_HALF_WIDTH = 0.2
+
+
 def _empty_response(
     question: str,
     *,
@@ -4471,8 +4478,8 @@ def _empty_response(
         question=question,
         mean=0.0,
         std=0.0,
-        ci_low=-0.2,
-        ci_high=0.2,
+        ci_low=-_PLACEHOLDER_CI_HALF_WIDTH,
+        ci_high=_PLACEHOLDER_CI_HALF_WIDTH,
         articles_used=0,
         sources=[],
         placeholder=True,

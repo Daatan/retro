@@ -1481,6 +1481,16 @@ def source_lineage_stratum_factors(
     return factors
 
 
+# The shape of the settlement pin's interval, in probability around the pinned
+# mean: the far side reaches toward the undecided, the near side toward the
+# decided. _SETTLEMENT_PIN_STD is the std published with it. All three arrived with
+# settlement detection (commit 520ebe800, 2026-07-02); why these values, and why
+# the std equals the far offset, is not recorded.
+_SETTLEMENT_PIN_FAR_OFFSET_P = 0.06
+_SETTLEMENT_PIN_NEAR_OFFSET_P = 0.025
+_SETTLEMENT_PIN_STD = 0.06
+
+
 def _settlement_pin(
     settlement_stance: float, direction: float,
 ) -> tuple[float, float, float, float]:
@@ -1504,10 +1514,12 @@ def _settlement_pin(
     pinned_mean = settlement_stance * direction
     pinned_p = stance_to_prob(pinned_mean)
     if direction > 0:
-        lo_p, hi_p = pinned_p - 0.06, min(_SETTLEMENT_CI_MAX_P, pinned_p + 0.025)
+        lo_p = pinned_p - _SETTLEMENT_PIN_FAR_OFFSET_P
+        hi_p = min(_SETTLEMENT_CI_MAX_P, pinned_p + _SETTLEMENT_PIN_NEAR_OFFSET_P)
     else:
-        lo_p, hi_p = max(_SETTLEMENT_CI_MIN_P, pinned_p - 0.025), pinned_p + 0.06
-    return pinned_mean, prob_to_stance(lo_p), prob_to_stance(hi_p), 0.06
+        lo_p = max(_SETTLEMENT_CI_MIN_P, pinned_p - _SETTLEMENT_PIN_NEAR_OFFSET_P)
+        hi_p = pinned_p + _SETTLEMENT_PIN_FAR_OFFSET_P
+    return pinned_mean, prob_to_stance(lo_p), prob_to_stance(hi_p), _SETTLEMENT_PIN_STD
 
 
 class SettlementDecision(NamedTuple):

@@ -19,22 +19,31 @@ after claims_detail shipped (F1/retro#364), and the gate is measurably weaker
 without it, so the script reports quote coverage alongside the verdicts: a
 replay over summary-only rows is a LOWER BOUND on live behaviour.
 
+A pin may also carry ``"stored": true`` (kept) or ``false`` (refused), the verdict another
+verifier model gave it — the Claude verdicts that ``SETTLEMENT_VERDICT_CARRYOVER_MODEL``
+keeps alive, say. The run then prints the agreement with them and every pin that changed.
+
 Each pin is decided by the live code: the model, token cap and thinking level of the
 drop-in that runs in production, ``settlement_verifier_votes`` samples, their majority
 (``forecaster._roll_verdict``). Nothing is read from or written to the verdict store.
 Where the outcome is known, the script also counts how many right pins were kept and how
 many wrong ones refused.
 
-    uv run python scripts/replay_settlement_verifier.py pins.json [--model M] [--concurrency N]
+    uv run python scripts/replay_settlement_verifier.py pins.json                 # free replay
+    uv run python scripts/replay_settlement_verifier.py pins.json --record [--model M]
 
-Paid: three calls per pin.
+``--record`` is paid: three calls per pin. It keeps the answers beside the input
+(``pins.<model>.recorded.jsonl``, or ``--recording``), and a run without it replays them
+(retro#1218). Keep both files outside git: a verdict's reason quotes the article.
 """
 from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
 import json
 import os
+import re
 import sys
 from collections import Counter
 from pathlib import Path
@@ -64,7 +73,12 @@ sys.path.insert(0, str(_ROOT / "api" / "src"))
 
 from forecast_api import forecaster  # noqa: E402
 from forecast_api.config import settings  # noqa: E402
-from forecast_api.settlement_verifier import SettlementVote, build_prompt  # noqa: E402
+from forecast_api.settlement_verifier import (  # noqa: E402
+    SETTLEMENT_VERIFIER_PROMPT_VERSION,
+    SettlementVote,
+    build_prompt,
+)
+from tm import recorded_calls  # noqa: E402
 
 
 def pin_was_right(status: Optional[str], answer: str) -> Optional[bool]:
@@ -73,7 +87,20 @@ def pin_was_right(status: Optional[str], answer: str) -> Optional[bool]:
     return None if outcome is None else outcome == answer
 
 
-async def _one(case: dict, model: str, sem: asyncio.Semaphore) -> dict:
+def default_recording(cases: Path, model: str) -> Path:
+    """One file per input and model, so a candidate never overwrites another's answers."""
+    slug = re.sub(r"[^A-Za-z0-9.-]+", "-", model)
+    return cases.with_name(f"{cases.stem}.{slug}.recorded.jsonl")
+
+
+def case_id(case: dict) -> str:
+    return hashlib.sha256(
+        json.dumps([case["q"], case.get("votes")], sort_keys=True).encode("utf-8")
+    ).hexdigest()[:16]
+
+
+async def _one(case: dict, model: str, sem: asyncio.Semaphore,
+               calls: recorded_calls.Session) -> dict:
     votes = [
         SettlementVote(outlet=v.get("o"), claim=c.get("claim") or "",
                        quote=c.get("quote"), event_date=v.get("d"))
@@ -83,10 +110,15 @@ async def _one(case: dict, model: str, sem: asyncio.Semaphore) -> dict:
     # `m` is the published mean on the daatan 0-100 scale; >= 50 is a YES pin.
     answer = "YES" if float(case.get("m") or 0) >= 50 else "NO"
     async with sem:
-        roll = await forecaster._roll_verdict(
-            case["q"], votes, prompt_text=build_prompt(case["q"], votes, answer=answer),
-            answer=answer, model=model, samples=max(1, settings.settlement_verifier_votes),
-        )
+        try:
+            with calls.case(case_id(case)):
+                roll = await forecaster._roll_verdict(
+                    case["q"], votes, prompt_text=build_prompt(case["q"], votes, answer=answer),
+                    answer=answer, model=model,
+                    samples=max(1, settings.settlement_verifier_votes),
+                )
+        except recorded_calls.ReplayError as exc:
+            return {"q": case["q"], "not_run": str(exc)}
     return {
         "q": case["q"],
         "status": case.get("status"),
@@ -95,6 +127,7 @@ async def _one(case: dict, model: str, sem: asyncio.Semaphore) -> dict:
         "n_votes": len(votes),
         "has_quotes": any(v.quote for v in votes),
         "settles": roll.verdict.settles,
+        "stored": case.get("stored"),
         "errored": roll.verdict.errored,
         "agree": roll.agree,
         "samples": roll.rolled,
@@ -109,13 +142,29 @@ async def main(argv: Optional[list[str]] = None) -> int:
                     help="default: the live verifier (%(default)s)")
     ap.add_argument("--concurrency", type=int, default=4, help="pins at a time")
     ap.add_argument("--json-out", type=Path)
+    ap.add_argument("--record", action="store_true", help="make real, paid model calls")
+    ap.add_argument("--recording", type=Path, help="default: beside the input, one per model")
     args = ap.parse_args(argv)
 
     cases = json.loads(args.cases.read_text(encoding="utf-8"))
     # A replay must neither reuse nor plant a remembered verdict.
     settings.settlement_verdict_cache_enabled = False
     sem = asyncio.Semaphore(args.concurrency)
-    results = await asyncio.gather(*[_one(c, args.model, sem) for c in cases])
+    recording = args.recording or default_recording(args.cases, args.model)
+    with recorded_calls.session(
+        recording, record=args.record, prompt_version=SETTLEMENT_VERIFIER_PROMPT_VERSION,
+    ) as calls:
+        outcomes = await asyncio.gather(*[_one(c, args.model, sem, calls) for c in cases])
+    results = [r for r in outcomes if "not_run" not in r]
+    not_run = [r for r in outcomes if "not_run" in r]
+    if not_run:
+        print(f"\nNOT RUN: {len(not_run)} of {len(cases)} pins")
+        for r in not_run:
+            print(f"  {r['q'][:70]}\n      → {r['not_run']}")
+        if not results:
+            return 2
+    for why in calls.unsaved:
+        print(f"not saved to the recording: {why}")
 
     by_status: dict[str, Counter] = {}
     for r in results:
@@ -135,6 +184,15 @@ async def main(argv: Optional[list[str]] = None) -> int:
         bad = [r for r in known if not r["right"]]
         print(f"\nknown outcome: kept {sum(r['settles'] for r in good)} of {len(good)} right pins, "
               f"refused {sum(not r['settles'] for r in bad)} of {len(bad)} wrong ones")
+
+    stored = [r for r in results if r["stored"] is not None and not r["errored"]]
+    if stored:
+        changed = [r for r in stored if r["settles"] != r["stored"]]
+        print(f"\nagrees with the stored verdicts: {len(stored) - len(changed)} of {len(stored)}")
+        for r in changed:
+            was, now = ("keep" if v else "veto" for v in (r["stored"], r["settles"]))
+            print(f"  {was} → {now} [{r['status']}/{r['answer']}] {r['q'][:70]}\n"
+                  f"      {r['reason'][:150]}")
 
     print("\nvetoed:")
     for r in results:
@@ -157,7 +215,7 @@ async def main(argv: Optional[list[str]] = None) -> int:
         return 1
     if errored:
         print(f"\nwarning: {errored}/{len(results)} calls errored and fell open.", file=sys.stderr)
-    return 0
+    return 2 if not_run else 0
 
 
 if __name__ == "__main__":

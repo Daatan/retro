@@ -22,10 +22,10 @@ Three widening paths were considered; two are dead:
     resolution, so it is answerable for all 388 pairs across 52 questions in the
     prod pool, pinned or not.
 
-The labeller is Claude Sonnet 5 on Bedrock. Prod's verifier runs Claude Haiku
-4.5 (`settlement_verifier_model` is unset and falls through to `judge_model`,
-pinned to Haiku 4.5 since retro#911), so the labeller is a strictly stronger and
-different model — not the graded system grading itself.
+The labeller is Claude Sonnet 5 on Bedrock. The verifier it graded ran Claude Haiku
+4.5 (production's runs Gemini 3.8 Flash since 2026-12-14, infra/oracle-api.service.d/
+verifiers-gemini.conf), so the labeller is a different model — not the graded system
+grading itself.
 
 It is also deliberately BLIND to every field the gates consume: no stance, no
 claim_strength/certainty, no `settled` flag, no event_actors/event_target, no

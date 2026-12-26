@@ -546,6 +546,24 @@ is **active**, and the checks run with their state in `/var/lib/daatan-{jev,rele
   Daatan/daatan#2468 adds a 5-minute `/health` page from daatan's `watchdog.yml`.
 - **Tests:** `infra/tests/test_oracle_watchdog.py`.
 
+## nginx vhosts (installed by hand)
+
+A deploy does not install `infra/nginx/oracle.conf` or `bayes.conf`. After a change to either is
+merged and deployed (so the VM's API checkout has it), compare and then install:
+
+```bash
+for f in oracle bayes; do sudo diff /etc/nginx/sites-available/$f /home/ubuntu/oracle-api/infra/nginx/$f.conf; done
+sudo bash /home/ubuntu/oracle-api/infra/gce_cutover.sh web
+```
+
+`web` copies both files, tests the config and reloads nginx. It overwrites any edit made by hand on
+the VM, which is what the `diff` is for.
+
+## API key length
+
+At startup the API logs `event=short_api_key client=<name>` for a configured key shorter than 32
+characters (retro#1082). It is a warning only; rotate the key when convenient.
+
 ## Deploy flow
 
 `infra/deploy_oracle.sh` runs on the box as `ubuntu` and does:

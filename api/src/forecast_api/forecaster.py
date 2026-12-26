@@ -169,6 +169,7 @@ PROMPT_TAIL_BLOCK_HASHES: dict[str, str] = {
 from ._build import build_provenance
 from . import digest_shadow
 from .auth import ApiKeyClient
+from .model_allowlist import check_request_model
 from .aggregation import (
     PoolAggregateResult,
     aggregate_pool,
@@ -2827,15 +2828,20 @@ def _article_timeout_s(request_model: Optional[str]) -> int:
     return settings.per_article_timeout_seconds
 
 
-def resolve_request_model(model: Optional[str], *, route: str) -> Optional[str]:
+def resolve_request_model(
+    model: Optional[str], *, route: str, client: Optional[ApiKeyClient] = None
+) -> Optional[str]:
     """A caller's request-body ``model`` after ``request_model_map`` (Daatan/platform#69).
 
     Exact match only; a model not in the map, and ``None``, pass through unchanged, so with the
     default empty map every request is untouched. One INFO line per rewrite: the callers that
     send a body ``model`` are a twice-weekly cron and /llm's fallback leg, so the line is rare.
+
+    The caller's own name is checked against the allow-list first (retro#1082).
     """
     if not model:
         return model
+    check_request_model(model, route=route, client=client)
     mapped = grouped(settings).core.request_model_map.get(model)
     if not mapped or mapped == model:
         return model
@@ -2850,7 +2856,7 @@ async def run_forecast(
     # Daatan/platform#69: rewrite the body `model` first, so the cache key, every stage it
     # reaches and the provenance all carry the model that actually runs. Assigned in place, like
     # the per-key `req.articles` cap below.
-    mapped_model = resolve_request_model(req.model, route="forecast")
+    mapped_model = resolve_request_model(req.model, route="forecast", client=client)
     if mapped_model != req.model:
         req.model = mapped_model
     limit = req.max_articles or settings.max_articles

@@ -44,6 +44,7 @@ from starlette.routing import Route
 
 from .config import ApiSettings
 from .config import settings as _settings
+from .limiter import limiter
 from .mcp_auth import SCOPE_FORECAST, SCOPE_READ
 
 logger = logging.getLogger(__name__)
@@ -53,6 +54,13 @@ logger = logging.getLogger(__name__)
 # client sends it anyway (Claude does).
 _ADVERTISED_SCOPES = ["openid", "email", SCOPE_READ, SCOPE_FORECAST]
 _DROP_SCOPES = {"offline_access"}
+
+# retro#1082: per client address (uvicorn takes it from nginx's X-Forwarded-For) and per worker.
+# One sign-in is one call to each. A hosted connector registers and exchanges tokens from its
+# vendor's addresses, which its users share, so the token limit is the widest.
+REGISTER_LIMIT = "20/minute"
+AUTHORIZE_LIMIT = "30/minute"
+TOKEN_LIMIT = "60/minute"
 
 
 def _clean_scope(scope: str | None) -> str | None:
@@ -92,6 +100,7 @@ async def _get_as_metadata(request: Request) -> JSONResponse:
     return JSONResponse(authorization_server_metadata(_settings))
 
 
+@limiter.limit(REGISTER_LIMIT)
 async def _register(request: Request) -> JSONResponse:
     """RFC 7591 façade: ignore the request body, hand back the one static public
     client. Returns the SAME client_id on every call — Claude accepts a fixed id
@@ -124,6 +133,7 @@ async def _register(request: Request) -> JSONResponse:
     return JSONResponse(resp, status_code=201)
 
 
+@limiter.limit(AUTHORIZE_LIMIT)
 async def _authorize(request: Request) -> Response:
     """Proxy Cognito's /oauth2/authorize: require PKCE (S256), strip offline_access from `scope`.
 
@@ -148,6 +158,7 @@ async def _authorize(request: Request) -> Response:
     return RedirectResponse(f"{target}?{urlencode(params)}", status_code=302)
 
 
+@limiter.limit(TOKEN_LIMIT)
 async def _token(request: Request) -> Response:
     """Proxy Cognito's /oauth2/token, stripping offline_access from any `scope`.
 

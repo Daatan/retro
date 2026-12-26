@@ -17,6 +17,8 @@ run costs, and what data it needs. "Free" means no model call and no network.
 | The source-strata balance | `api/scripts/measure_source_strata_782.py` | Free | A production dump |
 | The gatekeeper prompt or model | `pipeline/eval_gatekeeper.py` | Paid model calls | Cases in the script |
 | The extractor's stability or its adjacent-event behaviour | `pipeline/eval_extractor_stability.py`, `pipeline/eval_extractor_adjacent_events.py` | Paid model calls | Cases in the script |
+| The offline numeric-threshold lane (`tm/numeric_lane.py`, [`NUMERIC_LANE.md`](./NUMERIC_LANE.md)) | `cd pipeline && uv run pytest tests/test_numeric_lane.py` | Free, seconds | Synthetic series |
+| Whether the first pass could be the relevance judge | `cd api && python3 scripts/measure_first_pass_relevance.py export.jsonl` | Free, seconds | An export Mark's side makes (the script's header) |
 | Source scoring (Brier, ELO) | `pipeline/src/tm/backtest.py` ([`../pipeline/BACKTEST.md`](../pipeline/BACKTEST.md)) | Free | The atlas data in `data/` |
 
 No harness exists yet for the premise verifier, the subject card, query distill or

@@ -1073,6 +1073,27 @@ class SettlementPinLedgerEntry(BaseModel):
     contradicted: bool = Field(description="True when pin_direction disagrees with outcome")
 
 
+class LeaderboardMatrixColumn(BaseModel):
+    """One source column of the matrix. Every statistic is null until Phase 3 computes it
+    (retro#678); null means "not computed", never zero."""
+    column_key: str = Field(description="'outlet:<outlet id>', 'source:<source>' or 'wire:<name>', as daatan's source_question_cell view keys it")
+    questions: Optional[int] = Field(default=None, description="Questions this column has a row on")
+    resolved: Optional[int] = Field(default=None, description="How many of those have an outcome")
+    shrunk_brier: Optional[float] = Field(default=None, description="Brier score over resolved questions, shrunk toward the prior")
+    lean: Optional[float] = Field(default=None, description="Lean b: the column's systematic tilt toward yes or no")
+    radius_honesty: Optional[float] = Field(default=None, description="Whether the column's hedged claims were in fact the less accurate ones")
+    echo_index: Optional[float] = Field(default=None, description="Share of its rows reporting a development another column reported first")
+    excess_movement: Optional[float] = Field(default=None, description="Estimate movement its rows caused beyond the uncertainty they removed")
+    coverage: Optional[float] = Field(default=None, description="Share of questions in its beats that it covers")
+    between_rater_disagreement: Optional[float] = Field(default=None, description="How often two extractor models read its rows differently")
+
+
+class LeaderboardMatrixResponse(BaseModel):
+    """GET /leaderboard/matrix (Daatan/daatan#1644 item 2.7). A stub: no columns yet."""
+    columns: list[LeaderboardMatrixColumn] = Field(default_factory=list)
+    count: int = Field(default=0, description="len(columns)")
+
+
 class SettlementPinReportResponse(BaseModel):
     entries: list[SettlementPinLedgerEntry] = Field(default_factory=list)
     contradicted_count: int = Field(description="How many recorded pins disagree with their eventual resolution")

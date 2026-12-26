@@ -2279,6 +2279,11 @@ once enough accumulate, tracked separately from this shipment.
   still lands it even after `resolution_feedback`'s own store has already
   marked that `prediction_id` ingested. A snapshot with `settled=False` (the
   pool never pinned) is not recorded — nothing to post-mortem.
+- `GET /leaderboard/matrix` (Daatan/daatan#1644 item 2.7): per source column, `column_key` and
+  `questions`, `resolved`, `shrunk_brier`, `lean`, `radius_honesty`, `echo_index`,
+  `excess_movement`, `coverage`, `between_rater_disagreement`. **A stub:** it returns
+  `{"columns": [], "count": 0}` until Phase 3 (retro#678) computes them, and a null statistic
+  means "not computed". Same API key as the other leaderboard reads.
 - `GET /leaderboard/settlement-pin-report` — new read-only endpoint, same
   shape as `/leaderboard/resolution-shadow` (recomputed from the ledger file
   on every call). Defaults to contradicted pins only;

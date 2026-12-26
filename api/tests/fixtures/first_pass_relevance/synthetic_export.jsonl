@@ -1,0 +1,10 @@
+{"q8": "00000001", "url": "https://example.test/article-1", "judge_relevant": true, "judge_score": 0.8, "max_noul": 0.82, "provider": "gemini-decision", "negated": false, "n_claims": 4}
+{"q8": "00000002", "url": "https://example.test/article-2", "judge_relevant": true, "judge_score": 0.7, "max_noul": 0.64, "provider": "gemini-decision", "negated": false, "n_claims": 2}
+{"q8": "00000000", "url": "https://example.test/article-3", "judge_relevant": true, "judge_score": 0.7, "max_noul": 0.09, "provider": "gemini-decision", "negated": false, "n_claims": 1}
+{"q8": "00000001", "url": "https://example.test/article-4", "judge_relevant": true, "judge_score": 0.7, "max_noul": 0.12, "provider": "gemini-decision", "negated": false, "n_claims": 0}
+{"q8": "00000002", "url": "https://example.test/article-5", "judge_relevant": true, "judge_score": 0.9, "max_noul": 0.33, "provider": "gemini-decision", "negated": true, "n_claims": 3}
+{"q8": "00000000", "url": "https://example.test/article-6", "judge_relevant": false, "judge_score": 0.2, "max_noul": 0.05, "provider": "gemini-decision", "negated": false, "n_claims": null}
+{"q8": "00000001", "url": "https://example.test/article-7", "judge_relevant": false, "judge_score": 0.3, "max_noul": 0.41, "provider": "gemini-decision", "negated": false, "n_claims": null}
+{"q8": "00000002", "url": "https://example.test/article-8", "judge_relevant": false, "judge_score": 0.1, "max_noul": 0.11, "provider": "gemini-decision", "negated": true, "n_claims": null}
+{"q8": "00000000", "url": "https://example.test/article-9", "judge_relevant": true, "judge_score": 0.7, "max_noul": null, "provider": "gemini-decision", "negated": false, "n_claims": 2}
+{"q8": "00000001", "url": "https://example.test/article-10", "judge_relevant": false, "judge_score": 0.4, "max_noul": null, "provider": "gemini-decision", "negated": false, "n_claims": null}

@@ -267,7 +267,11 @@ _TRUSTED_SITES_BATCH_SIZE = 5   # domains OR'd into one DDG query
 _TRUSTED_SITES_MAX_BATCHES = 3  # cap DDG calls (bounded vs DDG_MIN_INTERVAL + /forecast budget)
 
 # ── GDELT cross-process rate limiting ────────────────────────────────────────
-GDELT_MIN_INTERVAL = 10.0   # documented GDELT rate limit: 1 req / 10 s
+# Seconds between GDELT Doc calls, for this module and gnews_ingest. Recorded as
+# GDELT's documented limit, 1 request per 10 s; gnews_ingest had also gone up to
+# 10 s because 3 s still got 429 (commit f6723ad27). The batch ingestor
+# gdelt_ingest keeps its own, longer 12 s.
+GDELT_MIN_INTERVAL = 10.0
 _GDELT_SLOT_WAIT   = 1.5    # max seconds we're willing to wait for a slot before skipping
 _GDELT_COOLDOWN_UNTIL: float = 0.0   # per-process; epoch time until which GDELT is skipped after a 429
 _GDELT_DOC_BROKEN_UNTIL: float = 0.0  # epoch; GDELT Doc skipped after repeated connection failures
@@ -1399,6 +1403,12 @@ def _search_newsdata_io(
 _SNIPPET_TIMEOUT = httpx.Timeout(connect=3.0, read=7.0, write=3.0, pool=3.0)
 
 
+# The shortest selector match _fetch_snippet takes as the body. The same kind of
+# test as tm.article_text.MIN_BODY_CHARS (300), with its own lower value; it came
+# with snippet enrichment (commit 36ac7f7e8) and why it is 200 is not recorded.
+_MIN_SNIPPET_BODY_CHARS = 200
+
+
 def _fetch_snippet(url: str) -> str:
     """Fetch *url* and return first ~600 chars of article text. Returns '' on any failure."""
     if not _SNIPPET_LIBS_AVAILABLE:
@@ -1418,7 +1428,7 @@ def _fetch_snippet(url: str) -> str:
                 el = soup.select_one(sel)
                 if el:
                     candidate = el.get_text(separator=" ", strip=True)
-                    if len(candidate) > 200:
+                    if len(candidate) > _MIN_SNIPPET_BODY_CHARS:
                         text = candidate
                         break
             if not text:

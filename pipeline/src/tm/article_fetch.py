@@ -41,6 +41,9 @@ ARTICLE_USER_AGENT = "Mozilla/5.0 (compatible; TruthMachine/1.0)"
 # Below this many extracted characters a body is short enough that a paywall CTA in it
 # means the page is the wall, not the article. Real news leads are always >> 400 chars;
 # shorter extractions are almost always 404 stubs, paywalls or cookie-wall interstitials.
+# The 400 came with the paywall check in forecaster.py (commit d1457ce39,
+# 2026-04-17); no measurement of it is recorded. retro#1135 found teaser pages
+# above it, and added the separate TEASER_ENDINGS check rather than raising it.
 MIN_ARTICLE_CHARS = 400
 
 # Paywall / registration-wall phrases. Case-insensitive substring match, only consulted

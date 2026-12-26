@@ -54,7 +54,7 @@ from rich.table import Table
 
 from tm import web_search as _ws
 from .utils import KNOWN_SOURCE_IDS, existing_articles, save_article, predates_outcome
-from .article_text import BROWSER_HEADERS, extract_article_body
+from .article_text import BROWSER_HEADERS, MIN_INGEST_CHARS, extract_article_body
 from .net_guard import GuardedAsyncClient, safe_get_async, UnsafeURLError
 # Reuse the date/evergreen helpers rather than re-implement them.
 from .web_search_ingest import _is_evergreen_domain, _date_from_url
@@ -72,7 +72,6 @@ _BQ_ROW_CAP = 2000
 # Politeness delays (seconds). GKG is one query/event; the fetch loop hits
 # archive.org and live sites, which we pace.
 _FETCH_DELAY = 0.7
-_MIN_TEXT_CHARS = 300
 
 
 def _norm_host(url_or_host: str) -> str:
@@ -200,11 +199,11 @@ async def fetch_article(
     raw_url, snap_date = await _wayback_raw_snapshot(client, url, prefer_ts)
     if raw_url and snap_date and predates_outcome(snap_date, outcome_date):
         text = await _fetch_page_text(client, raw_url)
-        if len(text) >= _MIN_TEXT_CHARS:
+        if len(text) >= MIN_INGEST_CHARS:
             return text, "wayback"
     if allow_live:
         text = await _fetch_page_text(client, url)
-        if len(text) >= _MIN_TEXT_CHARS:
+        if len(text) >= MIN_INGEST_CHARS:
             return text, "live"
     return "", ""
 

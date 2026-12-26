@@ -31,7 +31,10 @@ from rich.table import Table
 console = Console()
 
 GDELT_BASE = "https://api.gdeltproject.org/api/v2/doc/doc"
-GDELT_MIN_INTERVAL = 12.0  # seconds between calls
+# Seconds between this batch ingestor's GDELT Doc calls, and the base of its retry
+# backoff. tm.web_search.GDELT_MIN_INTERVAL (also used by gnews_ingest) is 10 s;
+# why this lane waits 12 is not recorded.
+GDELT_MIN_INTERVAL = 12.0
 _last_call: float = 0.0
 
 MVP_EVENTS = [
@@ -47,7 +50,7 @@ MVP_EVENTS = [
 
 from .utils import _is_ascii, existing_articles, save_article
 from .net_guard import GuardedAsyncClient, safe_get_async
-from .article_text import extract_article_body
+from .article_text import MIN_INGEST_CHARS_SHORT, extract_article_body
 
 
 async def _gdelt_query(
@@ -193,7 +196,7 @@ async def ingest_event(
         await asyncio.sleep(1.0)
         url = art["url"]
         text = await _fetch_text(url)
-        if len(text) < 200:
+        if len(text) < MIN_INGEST_CHARS_SHORT:
             continue
 
         article = {

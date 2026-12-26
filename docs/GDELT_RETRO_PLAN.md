@@ -139,7 +139,7 @@ problem:
   executes the BigQuery scan for all 6 (previously 4 errored before the query
   even ran). **Wayback fetch yield is still low** (2 articles saved across all
   6 events in this run) — most GKG-indexed URLs from this period either have
-  no pre-outcome Wayback snapshot or fail `_MIN_TEXT_CHARS`; that is a
+  no pre-outcome Wayback snapshot or fail `MIN_INGEST_CHARS`; that is a
   fetch-layer problem for the real backfill (retro#508, `--allow-live` /
   wider `--limit` territory), separate from the curation question this issue
   answers.

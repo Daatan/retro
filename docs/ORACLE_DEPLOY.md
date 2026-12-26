@@ -480,7 +480,7 @@ prints what it would do and changes nothing.
   - It tests the nginx config and then reloads nginx. With a broken config it leaves nginx as it
     is and exits non-zero, which certbot logs.
   - While nginx is not running (a standby before `web`), it does nothing.
-- **Installing it on a VM that already has its certs:** re-run `certs --webroot` (idempotent).
+- **Installing it on a VM that already has its certs:** re-run `certs` (idempotent).
   `check` reports a missing hook.
 - **Testing it end to end without a real renewal:** `sudo certbot renew --dry-run --run-deploy-hooks`.
 - **Dates:** the certs expire on 2027-03-05, and the timer renews them about 30 days earlier,
@@ -507,7 +507,7 @@ The interlocks are pinned by `infra/tests/test_gce_cutover.sh`:
 
 - only `activate` creates the marker;
 - only `batch` installs or starts the loop, a timer or the cron, and only with the marker, so `truthmachine.service` never exists on a standby;
-- `certs --webroot` checks DNS first;
+- `certs` checks DNS before it runs certbot;
 - `restore` refuses before it changes anything;
 - the script reads or writes no secret.
 

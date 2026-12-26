@@ -124,7 +124,7 @@ retro/
 ├── polymarket_paper/            # Polymarket paper-trading scoreboard (retro#620)
 ├── manifold_paper/              # Manifold paper bot: read-only calibration scorecard (retro#918)
 ├── studies/                     # Retro case studies, published to GitHub Pages
-├── terraform/                   # Cognito, Bedrock alarms (state key retro/); the EC2 box, EIP and Route53 records left it in Daatan/platform#76
+├── terraform/                   # Cognito (state key retro/); the Bedrock alarms, EC2 box, EIP and Route53 records left it in Daatan/platform#76
 ├── docs/                        # Architecture, Oracul API/deploy/MCP/variables references
 ├── case-studies/                # Interactive case study pages
 ├── .github/workflows/

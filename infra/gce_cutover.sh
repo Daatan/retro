@@ -7,16 +7,17 @@
 #
 #   check                     read-only: what the window still needs (certs, push access, how fresh
 #                             the snapshots in the snapshot store are)
-#   certs                     Let's Encrypt certs for oracle. and bayes. by DNS-01 through Route 53, so
-#                             they exist before the names point here. The bridge role may only
-#                             UPSERT/DELETE the two _acme-challenge TXT records. Both forms of the
-#                             phase also install the certbot deploy hook that reloads nginx after a
+#   certs                     Let's Encrypt certs for oracle. and bayes. by HTTP-01 through nginx's
+#                             /var/www/certbot, which renewal then uses too. Refuses unless both names
+#                             already resolve to this VM (its static address is reserved, so they do
+#                             on a rebuilt one). Before `web` it serves the challenge from a temporary
+#                             HTTP-only site; with the real vhosts enabled it leaves nginx's config
+#                             alone. Also installs the certbot deploy hook that reloads nginx after a
 #                             renewal (infra/gce/certbot-deploy-reload-nginx.sh).
-#   certs --webroot           after the DNS flip: switches renewal to HTTP-01 through nginx's
-#                             /var/www/certbot, which needs no DNS provider and no cloud credential.
-#                             Refuses while a name does not resolve to this VM.
+#                             `certs --webroot` is an accepted alias.
 #   web                       the committed nginx vhosts from the API checkout (needs the certs), nginx
-#                             enabled and (re)loaded. Safe before the window: nothing points here yet.
+#                             enabled and (re)loaded; removes the temporary site of `certs`. Safe before
+#                             `activate`: it answers 502 while oracle-api is stopped.
 #   restore --after <UTC>     moves the VM's rehearsal state aside, then restores atlas/vault2, the
 #                             state archive and the one-off cutover/extra.tgz from the snapshot store.
 #                             Refuses unless all three are newer than <UTC>, the end of the old box's
@@ -68,7 +69,9 @@ RENEW_HOOK=/etc/letsencrypt/renewal-hooks/deploy/reload-nginx.sh
 EXTRA_KEY=cutover/extra.tgz
 EXTRA_DIRS=(raw_ingest v2_playground_jobs)
 SKIP_EXTRA=0
-WEBROOT_RENEWAL=0
+WEBROOT_FLAG=0
+# The temporary challenge site of `certs`. "zz-" sorts after the real vhosts, so they win.
+NGINX_DIR=/etc/nginx
 AS_UBUNTU=(sudo -u ubuntu HOME=/home/ubuntu)
 DRY=0
 
@@ -244,30 +247,36 @@ install_renew_hook() {
   log "certbot deploy hook in place: $RENEW_HOOK reloads nginx after each renewal"
 }
 
+# The HTTP-01 challenge must be served on port 80 before the certs exist. With both real vhosts enabled
+# they serve it already, and nginx's config is left alone. Otherwise the temporary HTTP-only site does.
+serve_acme() {
+  act install -d -m 755 "$WEBROOT"
+  if [[ -e $NGINX_DIR/sites-enabled/oracle && -e $NGINX_DIR/sites-enabled/bayes ]]; then
+    act systemctl start nginx
+    return 0
+  fi
+  act install -m 644 "$API_DIR/infra/nginx/acme-http.conf" "$NGINX_DIR/sites-available/zz-acme"
+  act ln -sfn "$NGINX_DIR/sites-available/zz-acme" "$NGINX_DIR/sites-enabled/zz-acme"
+  act nginx -t -q
+  act systemctl reload-or-restart nginx
+}
+
 # No contact address, like the EC2 box's ACME account (Let's Encrypt sends no expiry mail anyway).
 phase_certs() {
   local h ip got
   install_renew_hook
-  if [[ $WEBROOT_RENEWAL -eq 0 ]]; then
-    for h in "${HOSTS[@]}"; do
-      act certbot certonly --dns-route53 --non-interactive --agree-tos --register-unsafely-without-email \
-        --keep-until-expiring --cert-name "$h" -d "$h"
-    done
-    log "certs in place. They renew by DNS-01 through the bridge until: certs --webroot (after the DNS flip)"
-    return 0
-  fi
   ip=$(vm_ip) || true
   [[ -n "$ip" ]] || die "cannot read this VM's external IP from the metadata server"
-  [[ -e /etc/nginx/sites-enabled/oracle ]] || die "nginx vhosts not installed; run the web phase first"
   for h in "${HOSTS[@]}"; do
     got=$(getent ahostsv4 "$h" | awk 'NR==1 {print $1}')
-    [[ "$got" == "$ip" ]] || die "$h resolves to ${got:-nothing}, not this VM ($ip); HTTP-01 renewal needs the DNS flip first"
+    [[ "$got" == "$ip" ]] || die "$h resolves to ${got:-nothing}, not this VM ($ip); HTTP-01 needs the name to point here"
   done
+  serve_acme
   for h in "${HOSTS[@]}"; do
-    # reconfigure test-renews against the staging server and saves the new settings only if that works.
-    act certbot reconfigure --non-interactive --cert-name "$h" --webroot --webroot-path "$WEBROOT"
+    act certbot certonly --webroot --webroot-path "$WEBROOT" --non-interactive --agree-tos \
+      --register-unsafely-without-email --keep-until-expiring --cert-name "$h" -d "$h"
   done
-  log "renewal is HTTP-01 through $WEBROOT now: no DNS provider or cloud credential involved"
+  log "certs in place; they renew by HTTP-01 through $WEBROOT"
 }
 
 phase_web() {
@@ -282,10 +291,11 @@ phase_web() {
   act install -m 644 "$API_DIR/infra/nginx/bayes.conf" /etc/nginx/sites-available/bayes
   act ln -sfn /etc/nginx/sites-available/oracle /etc/nginx/sites-enabled/oracle
   act ln -sfn /etc/nginx/sites-available/bayes /etc/nginx/sites-enabled/bayes
+  act rm -f "$NGINX_DIR/sites-enabled/zz-acme"
   act nginx -t -q
   act systemctl enable --quiet nginx
   act systemctl reload-or-restart nginx
-  log "nginx serves oracle. and bayes. here (502 while oracle-api is stopped; nothing points here before DNS)"
+  log "nginx serves oracle. and bayes. here (502 while oracle-api is stopped)"
 }
 
 # The batch tree at origin/main, its venv, and truthmachine.service with its drop-ins, not started.
@@ -435,7 +445,7 @@ main() {
     case "$1" in
       --dry-run) DRY=1; shift ;;
       --skip-extra) SKIP_EXTRA=1; shift ;;
-      --webroot) WEBROOT_RENEWAL=1; shift ;;
+      --webroot) WEBROOT_FLAG=1; shift ;;
       --after) AFTER="${2:-}"; shift 2 || { echo "--after needs a value" >&2; exit 2; } ;;
       --yes-cut-over) yes=1; shift ;;
       *) echo "unknown argument: $1" >&2; exit 2 ;;
@@ -452,7 +462,7 @@ main() {
       [[ $yes -eq 1 ]] || { echo "activate makes this box the live Oracul; pass --yes-cut-over" >&2; exit 2; } ;;
     *) echo "unknown phase: $phase" >&2; exit 2 ;;
   esac
-  [[ $WEBROOT_RENEWAL -eq 0 || $phase == certs ]] || { echo "--webroot is for the certs phase only" >&2; exit 2; }
+  [[ $WEBROOT_FLAG -eq 0 || $phase == certs ]] || { echo "--webroot is for the certs phase only" >&2; exit 2; }
 
   [[ $EUID -eq 0 ]] || die "run as root"
   vm=$(curl -s -m 3 -H 'Metadata-Flavor: Google' \

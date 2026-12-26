@@ -37,11 +37,11 @@ if [[ $(grep -v -E '^\s*#' "$SCRIPT" | grep -c 'UNIT_DIR/truthmachine\.service"'
   pass "and nowhere else"
 else bad "truthmachine.service is written outside install_batch_unit"; fi
 
-# 1b. HTTP-01 renewal only once the names resolve here.
+# 1b. certbot runs only once the names resolve here.
 cbody=$(body certs)
-if awk '/certbot reconfigure/{exit} {print}' <<<"$cbody" | grep -q -F '[[ "$got" == "$ip" ]] || die'; then
-  pass "certs --webroot checks DNS before reconfiguring"
-else bad "certs --webroot reconfigures without checking DNS"; fi
+if awk '/certbot certonly/{exit} {print}' <<<"$cbody" | grep -q -F '[[ "$got" == "$ip" ]] || die'; then
+  pass "certs checks DNS before certbot"
+else bad "certs runs certbot without checking DNS"; fi
 if body batch | grep -q -E 'systemctl\s+restart\s+truthmachine' && body batch | grep -q 'install_oracle_series_cron.sh'; then
   pass "batch starts the loop and installs the cron"
 else bad "batch does not start the loop or install the cron"; fi
@@ -177,7 +177,7 @@ grep -q '^FAIL' "$T/lib.out" && fail=1
 # reloads nginx after a renewal. Run with stub systemctl/nginx that record their calls.
 HOOK="$ROOT/infra/gce/certbot-deploy-reload-nginx.sh"
 if [[ "$(body certs | grep -v -E '^\s*$' | sed -n 2p)" =~ ^[[:space:]]*install_renew_hook$ ]]; then
-  pass "both forms of certs install the hook, first thing"
+  pass "certs installs the hook, first thing"
 else bad "phase certs does not start with install_renew_hook"; fi
 hook_run() {  # <nginx active: 0|3> <nginx -t rc>; prints the calls, returns the hook's rc
   local d="$T/stub$1$2" rc
@@ -384,6 +384,53 @@ git init -q "$F/tm"
 grep -q '^FAIL' "$T/store.out" && fail=1
 if grep -q -E '^(gcloud|aws) .*(oracul-atlas-snapshots|truthmachine-atlas-snapshots)' "$F/calls" 2>/dev/null; then
   bad "a store test reached a real bucket name"; fi
+
+# 7d. certs and web, run under --dry-run with the metadata server and DNS stubbed (platform#125).
+certs_run() {  # <name that bayes resolves to> <enabled vhosts...>; prints the phase's log, returns its rc
+  local d bayes=$1 v; shift
+  d=$(mktemp -d "$T/nginx.XXXX"); mkdir -p "$d/sites-enabled"
+  for v in "$@"; do : > "$d/sites-enabled/$v"; done
+  (
+    GCE_CUTOVER_LIB=1 source "$SCRIPT"
+    API_DIR="$ROOT"; NGINX_DIR="$d"; DRY=1
+    vm_ip() { echo 34.107.45.59; }
+    getent() { if [[ $2 == bayes.* ]]; then echo "$bayes STREAM $2"; else echo "34.107.45.59 STREAM $2"; fi; }
+    phase_certs
+  ) 2>&1
+}
+line() { { grep -n -m1 -F -- "$2" <<<"$1" || true; } | cut -d: -f1; }
+
+set +e; out=$(certs_run 52.0.0.1); rc=$?; set -e
+if [[ $rc -eq 1 && "$out" == *"bayes.daatan.com resolves to 52.0.0.1, not this VM"* \
+      && "$out" != *"certbot certonly"* && "$out" != *"systemctl"* && "$out" != *acme-http.conf* ]]; then
+  pass "certs: a name pointing elsewhere refuses before any certbot run or nginx change"
+else bad "certs with DNS elsewhere: rc=$rc out=$out"; fi
+
+out=$(certs_run 34.107.45.59)
+a=$(line "$out" acme-http.conf); t=$(line "$out" "nginx -t"); r=$(line "$out" "reload-or-restart nginx")
+c=$(line "$out" "certbot certonly --webroot")
+if [[ -n "$a" && -n "$t" && -n "$r" && -n "$c" && $a -lt $t && $t -lt $r && $r -lt $c \
+      && $(grep -c -- "certbot certonly --webroot .*--keep-until-expiring" <<<"$out") -eq 2 && "$out" != *route53* ]]; then
+  pass "certs on a rebuilt VM: the temporary site serves the challenge, then certbot by webroot for both names"
+else bad "certs on a rebuilt VM: $out"; fi
+
+out=$(certs_run 34.107.45.59 oracle bayes)
+if [[ $(grep -c -- "certbot certonly --webroot .*--keep-until-expiring" <<<"$out") -eq 2 && "$out" != *sites-* \
+      && "$out" != *acme-http.conf* ]] && ! grep -q -E 'systemctl (stop|restart|reload)' <<<"$out"; then
+  pass "certs on a live VM: nginx's config is left alone, nothing is stopped or reloaded"
+else bad "certs on a live VM: $out"; fi
+
+out=$( (GCE_CUTOVER_LIB=1 source "$SCRIPT"; API_DIR="$ROOT"; DRY=1; phase_web) 2>&1 )
+rm_at=$(line "$out" "rm -f /etc/nginx/sites-enabled/zz-acme"); t=$(line "$out" "nginx -t")
+if [[ -n "$rm_at" && -n "$t" && $rm_at -lt $t ]]; then pass "web removes the temporary site before it tests the config"
+else bad "web does not remove the temporary site: $out"; fi
+
+acme="$ROOT/infra/nginx/acme-http.conf"
+if grep -q -F 'server_name oracle.daatan.com bayes.daatan.com;' "$acme" \
+   && grep -q -F 'location /.well-known/acme-challenge/' "$acme" && grep -q -F 'root /var/www/certbot;' "$acme" \
+   && ! grep -q -E 'listen 443|ssl_certificate|proxy_pass' "$acme"; then
+  pass "the temporary site is HTTP only, for both names"
+else bad "acme-http.conf is not an HTTP-only challenge site"; fi
 
 # 8. Refusals that need no root: argument checks come first and exit 2.
 expect() {  # <rc> <what> <args...>

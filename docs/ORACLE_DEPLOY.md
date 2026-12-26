@@ -464,9 +464,8 @@ prints what it would do and changes nothing.
 | Phase | What it does |
 |---|---|
 | `check` | Read-only. Reports what the window still needs: certs, push access for the batch tree, and how fresh the snapshots in the snapshot store are (`latest.tgz`, the newest `state-*.tgz`, `cutover/extra.tgz`). |
-| `certs` | Gets Let's Encrypt certs for `oracle.` and `bayes.` by DNS-01 through Route 53, so they exist before the names point at the VM. The bridge role may write only those two `_acme-challenge` TXT records. Done 2026-12-05; they expire 2027-03-05. |
-| `certs --webroot` | Run after the DNS flip. Switches renewal to HTTP-01 through nginx's `/var/www/certbot`, which needs no DNS provider and no cloud credential, so the certs no longer depend on Route 53 or the bridge. Refuses while a name does not resolve to the VM. Done 2026-12-06 (W9); `certbot renew --dry-run` passes for both certs. Both forms of `certs` also install the deploy hook that reloads nginx after a renewal (see below). |
-| `web` | Installs the committed nginx vhosts from the API checkout and starts nginx. Safe before the window, because nothing points at the VM yet. |
+| `certs` | Gets Let's Encrypt certs for `oracle.` and `bayes.` by HTTP-01 through nginx's `/var/www/certbot`; renewal uses the same. Refuses unless both names resolve to the VM (its static address is reserved, so they do on a rebuilt one). Before `web` it serves the challenge from the temporary HTTP-only site `infra/nginx/acme-http.conf`; with the real vhosts enabled it leaves nginx's config alone. Installs the deploy hook that reloads nginx after a renewal (see below). `certs --webroot` is an alias. At the cutover itself the certs came by DNS-01 through Route 53; DNS has since moved to Cloud DNS and that path is gone (Daatan/platform#125). |
+| `web` | Installs the committed nginx vhosts from the API checkout, removes the temporary site and starts nginx. It answers 502 while `oracle-api` is stopped. |
 | `restore --after <UTC>` | Resets the batch tree's tracked files to `origin/main`. Moves the VM's rehearsal state to `/home/ubuntu/cutover-aside-<ts>/` (nothing is deleted). Restores atlas/vault2, the state archive and `cutover/extra.tgz` from the snapshot store, then checks the result. Refuses on a live box, while the API runs, and unless all three objects are newer than `<UTC>`, the end of the old box's final snapshot. In a rebuild, `<UTC>` is a time just before the snapshot times `check` prints, and `--skip-extra` is needed (below). |
 | `activate --yes-cut-over` | Creates `/etc/oracul/active` and starts `oracle-api`. Checks `/health`, the process environment and the functional probe. |
 | `batch` | Refuses without the marker, without push access, and unless the VM can write the snapshot store: it writes and deletes `snapshots/.gce-write-probe` as `ubuntu`, because the loop's snapshot scripts only log a failed upload. Resets the batch tree, syncs its venv, and installs `truthmachine.service` with the committed drop-ins plus `infra/gce/truthmachine.service.d/zz-gce-adc.conf`. Then starts it, the sidecar timers and the oracle-series cron. This is how a rebuilt VM gets the batch loop. |
@@ -475,7 +474,7 @@ prints what it would do and changes nothing.
 - **Why a hook:** the certs came from `certbot certonly`, which has no installer, so certbot itself
   never reloads nginx, and nginx keeps serving the old cert from memory. The EC2 box's
   `certbot --nginx` installer did the reload.
-- **The hook:** `infra/gce/certbot-deploy-reload-nginx.sh`, installed by both forms of `certs` as
+- **The hook:** `infra/gce/certbot-deploy-reload-nginx.sh`, installed by `certs` as
   `/etc/letsencrypt/renewal-hooks/deploy/reload-nginx.sh`.
   - certbot runs it once for each cert it actually renewed.
   - It tests the nginx config and then reloads nginx. With a broken config it leaves nginx as it

@@ -41,8 +41,9 @@ about material elsewhere in the article. So:
   * a POSITIVE result is necessary, not sufficient, and must still go through
     `docs/AB_HARNESS.md` on whole articles before any prompt PR.
 
-Model is the LIVE extractor (Haiku 4.5 via the oracle-api drop-in), not a
-stronger one — the point is what production would do.
+Model is the LIVE extractor (the `extractor` role of pipeline/models.yaml), not a
+stronger one — the point is what production would do. The retro#697 numbers were measured
+on Claude Haiku 4.5, the extractor at the time.
 
 Usage:
     uv run python scripts/ab_settled_decision.py \
@@ -66,15 +67,16 @@ from pydantic import BaseModel, Field
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "pipeline" / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
+from tm.config import settings  # noqa: E402
 from tm.extractor import PROMPT_PREFIX  # noqa: E402
 from tm.llm import complete_structured  # noqa: E402
 
 from label_settlement_candidates import candidate_key  # noqa: E402
 
-#: The live extractor, per infra/oracle-api.service.d/extractor-model.conf. Not a
-#: stronger model on purpose: the question is what production does, not what a
-#: better model could do.
-DEFAULT_MODEL = "bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0"
+#: The live extractor: the `extractor` role of pipeline/models.yaml unless EXTRACTOR_MODEL
+#: overrides it. Not a stronger model on purpose: the question is what production does, not
+#: what a better model could do.
+DEFAULT_MODEL = settings.extractor_model
 
 ARM_A, ARM_B = "baseline", "decomposed"
 
@@ -200,7 +202,8 @@ async def decide(row: dict, arm: str, prefix: str, model: str, sem: asyncio.Sema
         try:
             out, usage = await complete_structured(
                 model=model, response_model=model_cls, prompt=build_body(row),
-                cached_prefix=prefix, max_tokens=1000, timeout=90, temperature=0,
+                cached_prefix=prefix, max_tokens=4000, timeout=90, temperature=0,
+                reasoning_effort=settings.extractor_reasoning_effort,  # Gemini ids only
             )
             return {**base, **out.model_dump(),
                     "usage": usage if isinstance(usage, dict) else None}

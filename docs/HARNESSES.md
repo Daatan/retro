@@ -13,16 +13,94 @@ run costs, and what data it needs. "Free" means no model call and no network.
 | The code after the extractor: a guard in `tm/extractor.py`, the chain in `tm/guards.py` | `cd pipeline && uv run python scripts/extractor_replay.py run --steps` (below) | Free, seconds | 700 recorded responses, in the repo |
 | Where `settled` is decided | `api/scripts/ab_settled_decision.py` ([`SETTLED_DECISION_AB.md`](./SETTLED_DECISION_AB.md)) | Paid model calls | Labelled settlement pairs |
 | A settlement gate written as code | `api/scripts/backtest_settlement_semantic.py` | Free | A settlement export (`api/scripts/settlement_backtest_export.sql`) |
-| The settlement verifier (the model gate on a pin) | `api/scripts/replay_settlement_verifier.py` (production's model and settings, majority of three) | Paid model calls | Stored pins |
+| The settlement verifier (the model gate on a pin) | `api/scripts/replay_settlement_verifier.py` (production's model and settings, majority of three) | Free replay; `--record` is paid | Stored pins and their recording, both outside git |
 | The source-strata balance | `api/scripts/measure_source_strata_782.py` | Free | A production dump |
-| The gatekeeper prompt or model | `pipeline/eval_gatekeeper.py` | Paid model calls | Cases in the script |
+| The code after the gatekeeper, premise verifier, subject card, query distill, event decomposition, anchor or precursor match | `cd api && uv run python scripts/replay_stage.py STAGE` (below) | Free, seconds | A recording made by one paid run; none is committed yet |
+| The prompt or model of one of those stages | `replay_stage.py STAGE --record` (below), and `pipeline/eval_gatekeeper.py` for the gatekeeper | Paid model calls | `api/scripts/stage_cases/` |
 | The extractor's stability or its adjacent-event behaviour | `pipeline/eval_extractor_stability.py`, `pipeline/eval_extractor_adjacent_events.py` | Paid model calls | Cases in the script |
 | Source scoring (Brier, ELO) | `pipeline/src/tm/backtest.py` ([`../pipeline/BACKTEST.md`](../pipeline/BACKTEST.md)) | Free | The atlas data in `data/` |
 
-No harness exists yet for the premise verifier, the subject card, query distill or
-event decomposition. Model responses are recorded for the extractor only (below);
-for the other stages every check of the code after the model is a paid run
-(retro#1218, "Also found").
+The v2 playground's decomposition and the raw `/llm` proxy have no harness: the first writes
+free text with no label to hold it to, the second runs whatever the caller sends.
+
+## Recorded answers for the other stages (`replay_stage.py`)
+
+```bash
+cd api
+uv run python scripts/replay_stage.py premise_verifier            # free: replays the recording
+uv run python scripts/replay_stage.py premise_verifier --record   # paid: one call per case
+```
+
+A run prints the agreement with the stored labels, every case that differs from its label,
+and every case whose result moved since it was recorded: that last list is what a change to
+the code after the model shows. It exits 2 when a case could not be replayed.
+
+| Stage | Cases (calls per `--record`) | Label | Model and settings, from |
+|---|---|---|---|
+| `gatekeeper` | 14, those of `pipeline/eval_gatekeeper.py` | pass or reject | `gatekeeper-vertex-forecast.conf` |
+| `premise_verifier` | 8 | `dead` or `open` | `verifiers-gemini.conf` |
+| `subject_card` | 8 | the actors, no more and no fewer | `verifiers-gemini.conf` |
+| `query_distill` | 6 | words the query must keep | `query-distill-vertex.conf` |
+| `event_decomposition` | 6 | the actor in WHO, the limit in SCOPE | `vertex-claude-judge.conf` (Claude) |
+| `anchor_match` | 6 | same question or not | `vertex-claude-judge.conf` (Claude) |
+| `precursor_match` | 6 | the relation type | `vertex-claude-judge.conf` (Claude) |
+
+54 calls for all seven. The labels were written by hand for invented cases (the gatekeeper's
+are older); no model has answered them yet, so read a disagreement on the first run as a
+question about the label too.
+
+The recording goes to `api/scripts/stage_recordings/STAGE.jsonl`, one line per case with the
+model, prompt version and parameters beside each answer. The cases are invented, so it can be
+committed. Replay is matched on the prompt (and response schema), the model and the
+parameters; when one of them moved, the run fails and says which. So **a recording cannot
+test a changed prompt**: that needs a new paid run.
+
+A call needs Vertex credentials, `VERTEXAI_PROJECT` and `VERTEXAI_LOCATION=global` in the
+environment. The layer is `pipeline/src/tm/recorded_calls.py`; no service module imports it
+(a test holds that).
+
+## Claude judge roles and a Gemini candidate (retro#1225)
+
+Which live roles use each Claude default, read from the code and the committed drop-ins on
+2026-12-26. The box's `.env` was not read; `event=effective_config` in its log is the check.
+
+| `judge_model` (Claude Haiku 4.5) | Uses it today? |
+|---|---|
+| Settlement verifier and row reader, premise verifier, subject card | No: their own settings name Gemini 3.8 Flash (`verifiers-gemini.conf`) |
+| Event decomposition | No: `inject_event_decomposition` is off and no drop-in turns it on |
+| v2 playground decomposition (`/v2/forecast`) | Yes, unless the request names `decompose_model` |
+| v2 playground anchor match | Yes |
+| v2 playground precursor match (shadow) | Yes, where `precursor-match-enabled.conf` is installed |
+| Raw `/llm` proxy | Yes, for a request that names no model |
+
+`settlement_verdict_carryover_model` calls no model. It is unset in the code and set to Claude
+Haiku 4.5 by `verifiers-gemini.conf`: a verdict that model remembered is reused when the
+current verifier is asked the identical prompt. So its question is whether the current
+verifier agrees with those verdicts.
+
+**Stored pins.** Add `"stored": true` (kept) or `false` (refused) to each pin and run:
+
+```bash
+cd api
+uv run python scripts/replay_settlement_verifier.py pins.json --record   # paid: 3 calls per pin
+```
+
+The 59 cases of retro#1101 (on the dev box, not in git) are 177 calls. The run prints the
+agreement and every pin that changed. `--model` asks a candidate.
+
+**The two playground judge calls and event decomposition.** A Gemini 3.x model spends
+`max_tokens` on thoughts, so name the cap and level:
+
+```bash
+uv run python scripts/replay_stage.py anchor_match --record --model vertex_ai/gemini-3.8-flash \
+  --max-tokens 2000 --reasoning-effort low --recording /tmp/anchor_flash.jsonl
+```
+
+6 calls per stage, 18 for `anchor_match`, `precursor_match` and `event_decomposition`, against
+the labels and with no Claude call. To compare with Claude's own answers, record the current
+model first (6 more calls per stage) and pass that file as `--baseline`. **These three stages
+have no setting for the cap or the thinking level** (the harness sets them for the run only),
+so moving one to Gemini 3.x needs a code change first.
 
 ## The recorded extractor responses and `extractor_replay.py`
 

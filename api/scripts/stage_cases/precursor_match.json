@@ -1,0 +1,8 @@
+[
+  {"id": "alias", "input": {"question": "Will Orvel Tal resign before 2027?", "candidate": "Will Orvel Tal step down by the end of 2026?"}, "label": "alias"},
+  {"id": "complement", "input": {"question": "Will the Varnia media bill pass before 2027?", "candidate": "Will the Varnia media bill fail to pass before 2027?"}, "label": "complement"},
+  {"id": "nested", "input": {"question": "Will Varnia hold an election in 2027?", "candidate": "Will Varnia hold an election in March 2027?"}, "label": "nested"},
+  {"id": "implies", "input": {"question": "Will Kestrel Motors build its Varnia plant in Sella before 2028?", "candidate": "Will Kestrel Motors build a plant anywhere in Varnia before 2028?"}, "label": "implies"},
+  {"id": "independent-topic", "input": {"question": "Will Orvel Tal resign before 2027?", "candidate": "Will Varnia raise its fuel tax before 2027?"}, "label": "independent"},
+  {"id": "independent-threshold", "input": {"question": "Will lithium exceed 30,000 dollars in 2027?", "candidate": "Will copper exceed 12,000 dollars in 2027?"}, "label": "independent"}
+]

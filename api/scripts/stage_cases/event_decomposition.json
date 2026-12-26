@@ -1,0 +1,8 @@
+[
+  {"id": "deadline", "input": {"question": "Will Orvel Tal resign as finance minister before 2027-01-01?", "criteria": null}, "label": {"who": "Tal", "scope": "2027"}},
+  {"id": "threshold", "input": {"question": "Will Nimbus Freight's share price close above 50 dollars in 2027?", "criteria": null}, "label": {"who": "Nimbus", "scope": "50"}},
+  {"id": "no-scope", "input": {"question": "Will Varnia recognise the Ostmark government?", "criteria": null}, "label": {"who": "Varnia", "scope": "none stated"}},
+  {"id": "criteria-scope", "input": {"question": "Will the Harbor Party join the coalition?", "criteria": "Resolves YES only if the Harbor Party is sworn into government by 30 June 2027."}, "label": {"who": "Harbor", "scope": "2027"}},
+  {"id": "announcement", "input": {"question": "Will Kestrel Motors announce a recall before March 2027?", "criteria": null}, "label": {"who": "Kestrel", "scope": "March"}},
+  {"id": "quantity", "input": {"question": "Will at least three ferry routes to Sella be cancelled this winter?", "criteria": null}, "label": {"who": "ferry", "scope": "three"}}
+]

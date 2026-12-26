@@ -100,9 +100,7 @@ the PR. The module docstring lists what is and is not covered.
 `GET /health`, `GET /version`, `GET /pm/paper`, `GET /manifold/paper`, `POST /v2/forecast` + `GET /v2/jobs/{id}`
 (the Oracle 2.0 playground, retro#595 — traced query-path runs behind
 `oracle-v2-test.html`). All require the `x-api-key`
-header **except** `/health`, `/version`, the read-only scorecards `/pm/paper`
-(paper trading, retro#620) and `/manifold/paper` (paper calibration, retro#918), and the
-deliberately-public
+header **except** `/health`, `/version` and the deliberately-public
 `/fetch-url` (which is rate-limited and SSRF-guarded — http(s) only, no
 private/loopback/link-local hosts). Full details in the
 [Oracle API contract](https://github.com/Daatan/docs/blob/main/oracle-api.md).

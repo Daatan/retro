@@ -111,8 +111,8 @@ Cost: ≈ 12 Oracle calls per run × 4 runs, each market re-asked at most every
 20 h — about the same ≈ $0.60/day as the Polymarket bot.
 
 ```bash
-curl -s https://oracle.daatan.com/manifold/paper?format=md
-curl -s https://oracle.daatan.com/manifold/paper | jq .summary
+curl -s -H "x-api-key: $ORACLE_API_KEY" https://oracle.daatan.com/manifold/paper?format=md
+curl -s -H "x-api-key: $ORACLE_API_KEY" https://oracle.daatan.com/manifold/paper | jq .summary
 ```
 
 ## Develop

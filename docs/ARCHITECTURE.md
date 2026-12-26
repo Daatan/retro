@@ -26,7 +26,7 @@ retro/
 │   │   ├── batch_heartbeat.py   # Reads data/heartbeat.json for /health.batch_loop (retro#996)
 │   │   ├── extraction_memo_store.py # Raw-extraction memo, 24 h diskcache (retro#895)
 │   │   ├── extractor_shadow.py  # Candidate-extractor shadow, log-only, off unless extractor_shadow_model is set (retro#921)
-│   │   ├── pm_paper.py / manifold_paper.py # Public /pm/paper and /manifold/paper scorecards
+│   │   ├── pm_paper.py / manifold_paper.py # /pm/paper and /manifold/paper scorecards (need the key)
 │   │   ├── aggregation.py       # Pool aggregation (Stage 4), shared with /pool/aggregate
 │   │   ├── stages.py            # Registry of shadow-then-promote stages → event=stage_modes (retro#866)
 │   │   ├── jev_shadow.py        # Jev shadow extraction + skip-gate pass 1 (retro#840/#850/#849)

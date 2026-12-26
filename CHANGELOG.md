@@ -20,6 +20,9 @@ version heading — see `docs/ORACLE_DEPLOY.md` § Cutting a release.
 
 ## [Unreleased]
 
+### Changed
+- `docs/ORACLE_VARIABLES.md` is now a reference of today's settings and fields; its dated history moved, unchanged, to `docs/ORACLE_VARIABLES_HISTORY.md` (Daatan/docs#303).
+
 ### Added
 - API hardening (retro#1082). A caller-named model on `/forecast`, `/llm` and `/v2/forecast` is checked against what the service is configured to run; `REQUEST_MODEL_ALLOWLIST_REFUSE` (off) turns the log line `event=request_model_refused` into a 400. A configured API key under 32 characters is warned about at startup (`event=short_api_key`). The OAuth routes (`/register`, `/oauth2/authorize`, `/oauth2/token`) are rate limited per client address. `oracle.conf` and `bayes.conf` hide the nginx version and send HSTS (installed by hand, `docs/ORACLE_DEPLOY.md`).
 - Handles for a Gemini subject card (retro#1225, plan Daatan/platform#112): `SUBJECT_GATE_MAX_TOKENS` and `SUBJECT_GATE_REASONING_EFFORT`, as the settlement and premise verifiers have. Added to the role's params only when set; neither is set, so no request changes.

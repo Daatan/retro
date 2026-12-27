@@ -409,12 +409,8 @@ def run_sweep(
         }
 
     # Restrict summary averages to events present at every T
-    common_eids: set[str] = set()
-    for s in sweep.values():
-        if not common_eids:
-            common_eids = s["eids"].copy()
-        else:
-            common_eids &= s["eids"]
+    eid_sets = [s["eids"] for s in sweep.values()]
+    common_eids: set[str] = set.intersection(*eid_sets) if eid_sets else set()
     console.print(f"\n[dim]Common events across all T values: {sorted(common_eids)}[/dim]")
 
     for t, s in sweep.items():

@@ -88,13 +88,17 @@ def _find_sitemaps(domain: str, client: httpx.Client) -> list[str]:
 
 
 def _parse_date_str(s: str) -> Optional[datetime]:
-    """Parse date strings from sitemaps (ISO-8601 variants)."""
+    """Parse date strings from sitemaps (ISO-8601 variants).
+
+    Always naive, in the time the sitemap states: the window's bounds have no zone.
+    The 19-character cut drops the zone only when the time has seconds.
+    """
     if not s:
         return None
     s = s.strip()
     for n in (19, 10):
         try:
-            return datetime.fromisoformat(s[:n])
+            return datetime.fromisoformat(s[:n]).replace(tzinfo=None)
         except (ValueError, TypeError):
             pass
     return None

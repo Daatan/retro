@@ -137,8 +137,6 @@ def test_a_sweep_averages_only_events_present_at_every_horizon(tmp_path):
     assert out[1]["n_common"] == out[7]["n_common"] == 1
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "an empty intersection is read as 'not started yet', so the next horizon refills it"))
 def test_horizons_with_no_event_in_common_average_nothing(tmp_path):
     out = sweep(tmp_path, {1: ["A"], 7: ["B"], 14: ["A"]})
     assert [out[t]["n_common"] for t in (1, 7, 14)] == [0, 0, 0]

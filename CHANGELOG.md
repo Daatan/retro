@@ -20,6 +20,9 @@ version heading — see `docs/ORACLE_DEPLOY.md` § Cutting a release.
 
 ## [Unreleased]
 
+### Fixed
+- Two offline tools (Daatan/platform#111): the sitemap crawler no longer stops on a time without seconds (`2026-05-03T10:20Z`), and the duel report's averages stay on the events every horizon has, also when there are none.
+
 ### Removed
 - `infra/ec2_bootstrap.sh` and `infra/check_keys.sh`, both for the destroyed EC2 box (Daatan/platform#106). `infra/ec2_run.sh` stays: `truthmachine.service` runs it.
 

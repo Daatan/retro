@@ -56,8 +56,6 @@ def test_sitemap_dates(text, expected):
     assert crawler._parse_date_str(text) == expected
 
 
-@pytest.mark.xfail(strict=True, raises=TypeError, reason=(
-    "a time without seconds keeps its zone, and the window's bounds have none"))
 @pytest.mark.parametrize("lastmod", ["2026-05-03T10:20Z", "2026-05-03T10:20+03:00"])
 def test_a_time_without_seconds_is_still_in_the_window(web, lastmod):
     web["s"] = urlset(entry("in", lastmod=lastmod))

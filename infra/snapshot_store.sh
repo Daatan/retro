@@ -8,9 +8,7 @@
 #   gs://<bucket>  Google Cloud Storage, the default since retro#1264. The bucket is in
 #                  Daatan/platform gcp/storage.tf: snapshots/ expires after 30 days, and only the
 #                  VM's own service account (vm-oracul) can write it.
-#   s3://<bucket>  the store until then, truthmachine-atlas-snapshots-272007598366, reached
-#                  through the AWS bridge. Kept so an older snapshot can still be read:
-#                  SNAPSHOT_STORE_URL=s3://truthmachine-atlas-snapshots-272007598366
+#   s3://<bucket>  the kind of store used until then. That bucket was deleted on 2026-12-27.
 #
 # ATLAS_SNAPSHOT_BUCKET, the old setting (an S3 bucket name), still works and means
 # s3://<that bucket>. Every function takes object keys relative to the bucket.

@@ -137,7 +137,7 @@ def normalise_published_date(
 
     Accepted, in order: ISO (with or without a time suffix), English month-name forms
     in either order, unambiguous numeric forms, and the relative grammar
-    (``"2 days ago"``) that Brave's ``age`` field emits raw — that last one delegates to
+    (``"2 days ago"``) that SerpAPI and Brave send — that last one delegates to
     ``web_search._absolutize_relative_date`` rather than re-implementing it, so retro#562
     keeps a single copy of the relative-date rules.
 

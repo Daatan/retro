@@ -51,7 +51,7 @@ class TestFormatsWeAccept:
         assert norm("\ufeff2026-02-24", now=NOW) == "2026-02-24"
 
     def test_relative_dates_are_absolutized(self):
-        """Brave hands its `age` field over raw, and it is often relative.
+        """Provider dates are often relative ("2 days ago").
 
         Delegated to web_search._absolutize_relative_date so retro#562 keeps one copy
         of the relative-date grammar rather than this module growing a second.

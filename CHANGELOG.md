@@ -20,6 +20,9 @@ version heading — see `docs/ORACLE_DEPLOY.md` § Cutting a release.
 
 ## [Unreleased]
 
+### Added
+- Off by default (`SERPAPI_PAGE_DATE_ENABLED`): a SerpAPI result takes the date its page states, for the article's age and the search window (retro#1310). `pipeline/scripts/measure_page_dates.py` measures, read-only, how often a stored date differs from the page's own.
+
 ### Fixed
 - The published interval counts an event once (Daatan/platform#111, retro#1220). Several reports of one event already shared one report's weight, but still counted as separate evidence and narrowed the interval. The estimate itself does not move; `n_eff` in the responses now counts events too.
 - A recompute weighs each stored row by its source's current record, not by the one stamped when the article was read (retro#1312). A changed resolution therefore reaches an estimate at its next recompute, with no article read again. `/pool/aggregate` rows take an optional `source` (the stored source name), and the response lists the weights used in `credibility_weights`. The stored weight still applies when no name is sent, the credibility flag is off, the board is not loaded, or the request has `as_of`.

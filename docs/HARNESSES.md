@@ -48,8 +48,12 @@ the code after the model shows. It exits 2 when a case could not be replayed.
 | `precursor_match` | 6 | the relation type | `vertex-claude-judge.conf` (Claude) |
 
 54 calls for all seven. The labels were written by hand for invented cases (the gatekeeper's
-are older); no model has answered them yet, so read a disagreement on the first run as a
-question about the label too.
+are older).
+
+The four Gemini stages were recorded on 2026-12-28 (36 calls) and all 36 answers agree with
+their labels, after one label was corrected: it wanted an English word from a Hebrew question,
+which the prompt does not ask for. The three Claude stages have no recording yet, so read a
+disagreement on their first run as a question about the label too.
 
 The recording goes to `api/scripts/stage_recordings/STAGE.jsonl`, one line per case with the
 model, prompt version and parameters beside each answer. The cases are invented, so it can be

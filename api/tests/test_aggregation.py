@@ -17,6 +17,7 @@ from forecast_api.aggregation import (
     claim_weighted_stance,
     conditional_attenuation_coefficient,
     effective_sample_size,
+    event_group_weights,
     event_key_collapse_factors,
     evidence_class_weight,
     harmonic_source_discount_factors,
@@ -1094,6 +1095,16 @@ class TestEventKeyDependenceCollapse:
         out = event_key_collapse_factors([0, 0, 0], [0.2, 0.5, 0.1], True)
         assert out[0] == out[1] == out[2] == pytest.approx(0.5 / 0.8)
         assert 0.2 * out[0] + 0.5 * out[1] + 0.1 * out[2] == pytest.approx(0.5)
+
+    # ── event_group_weights(): how many reports there really are ─────────
+
+    def test_group_weights_sum_per_event(self):
+        assert event_group_weights([0, 0, 1], [0.4, 0.2, 1.0], True) == pytest.approx([0.6, 1.0])
+
+    def test_group_weights_are_the_rows_when_the_collapse_does_nothing(self):
+        assert event_group_weights([0, 0], [0.5, 0.5], False) == [0.5, 0.5]
+        assert event_group_weights(None, [0.5, 0.5], True) == [0.5, 0.5]
+        assert event_group_weights([0], [0.5, 0.5], True) == [0.5, 0.5]
 
     # ── wired into aggregate_pool() ───────────────────────────────────────
 

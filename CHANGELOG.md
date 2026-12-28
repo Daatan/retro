@@ -21,6 +21,7 @@ version heading — see `docs/ORACLE_DEPLOY.md` § Cutting a release.
 ## [Unreleased]
 
 ### Fixed
+- The published interval counts an event once (Daatan/platform#111, retro#1220). Several reports of one event already shared one report's weight, but still counted as separate evidence and narrowed the interval. The estimate itself does not move; `n_eff` in the responses now counts events too.
 - `/search` returns Brave results with an absolute date. "15 hours ago" went out as is, and daatan refused those articles as undated (#1308).
 - Two offline tools (Daatan/platform#111): the sitemap crawler no longer stops on a time without seconds (`2026-05-03T10:20Z`), and the duel report's averages stay on the events every horizon has, also when there are none.
 

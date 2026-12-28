@@ -22,7 +22,7 @@ Three things a reader might expect do not hold, by design:
 from __future__ import annotations
 
 import pytest
-from hypothesis import given
+from hypothesis import assume, given
 from hypothesis import strategies as st
 
 from forecast_api.aggregation import aggregate_pool
@@ -98,16 +98,27 @@ class TestAggregatePool:
         rows = [{**r, "stance": copied["stance"]} if r["event"] == copied["event"] else r
                 for r in rows]
         a, b = run(rows), run(rows + [{**copied, "stance": copied["stance"]}])
+        # An unsettled copy dilutes a settled report of its event, which can drop a pin
+        # below the settlement quality floor. Same before and after retro#1220.
+        assume(a.settled == b.settled)
         assert b.mean == pytest.approx(a.mean, abs=1e-6)
 
-    @pytest.mark.xfail(strict=True, reason=(
-        "the event-key collapse halves each echo's weight but the interval's row count "
-        "(min(n_eff, k)) still counts both, so a copy narrows the interval"))
     def test_a_copy_of_a_report_never_narrows_the_interval(self):
         one = {"stance": 0.0, "weight": 1.0, "relevance": 1.0, "settled": False,
                "cluster": 0, "event": 0, "published": None, "event_date": None}
         a, b = run([one]), run([one, dict(one)])
         assert b.ci_high - b.ci_low >= a.ci_high - a.ci_low - 1e-6
+
+    @given(pools, st.data())
+    def test_a_copy_that_agrees_with_its_event_keeps_the_interval(self, rows, data):
+        copied = data.draw(st.sampled_from(rows))
+        rows = [{**r, "stance": copied["stance"]} if r["event"] == copied["event"] else r
+                for r in rows]
+        a, b = run(rows), run(rows + [dict(copied)])
+        # A thin pool is widened by its valve mass, and that still counts every row.
+        assume(not a.thin_evidence and a.settled == b.settled)
+        assert (b.ci_low, b.ci_high) == pytest.approx((a.ci_low, a.ci_high), abs=1e-6)
+        assert b.n_eff == pytest.approx(a.n_eff, abs=1e-6)
 
     @given(unsettled_pools, st.data())
     def test_a_higher_stance_never_lowers_the_mean(self, rows, data):

@@ -764,11 +764,33 @@ def capped_weight_count(weights: Sequence[float], cap: float) -> float:
     return sum(min(w, cap) for w in weights) / cap
 
 
+def event_group_weights(
+    event_ids: Optional[Sequence[int]], weights: Sequence[float], enabled: bool,
+) -> list[float]:
+    """Total weight per event, for counting how many reports a pool really has.
+
+    :func:`event_key_collapse_factors` already gives an event one row's worth of
+    weight, but splits it over the event's rows. Counted by row, that split reads as
+    several independent reports and narrows the interval (retro#1220). Summing it back
+    per event undoes the split.
+
+    Returns the weights unchanged under the same conditions in which the collapse does
+    nothing: ``enabled`` is falsy, there are no ids, or the lengths differ.
+    """
+    if not enabled or not event_ids or len(event_ids) != len(weights):
+        return list(weights)
+    totals: dict[int, float] = {}
+    for eid, w in zip(event_ids, weights):
+        totals[eid] = totals.get(eid, 0.0) + w
+    return list(totals.values())
+
+
 def pool_sources(
     stances: Sequence[float],
     weights: Sequence[float],
     *,
     clamp_eps: float = 0.01,
+    n_eff: Optional[float] = None,
 ) -> tuple[float, float, float, float]:
     """Logit-pool source stances into ``(mean, std, ci_low, ci_high)``.
 
@@ -783,6 +805,8 @@ def pool_sources(
     The standard error divides by Kish's **effective** sample size,
     :func:`effective_sample_size` — exactly ``n`` for equal weights, exactly
     ``1`` for a single source or a pool one row dominates (F16, retro#365).
+    A caller that knows some rows are one report passes its own ``n_eff``
+    (:func:`aggregate_pool` counts an event once, retro#1220).
 
     Note this function reports *observed* dispersion, so a unanimous pool still
     returns a zero-width interval. The published minimum width is policy and
@@ -808,7 +832,7 @@ def pool_sources(
     # The old divisor was the raw row count, with an `if n > 1 else std_p`
     # special case. n_eff subsumes both exactly: it is 1.0 for a single source,
     # so sqrt(n_eff) is a no-op there.
-    sem_p = std_p / math.sqrt(effective_sample_size(w))
+    sem_p = std_p / math.sqrt(max(effective_sample_size(w) if n_eff is None else n_eff, 1.0))
     ci_low_p = clamp(pooled_p - _Z95 * sem_p, clamp_eps, 1.0 - clamp_eps)
     ci_high_p = clamp(pooled_p + _Z95 * sem_p, clamp_eps, 1.0 - clamp_eps)
 
@@ -1956,8 +1980,10 @@ def aggregate_pool(
     # Kish's effective sample size of the voting weights (retro#458 Phase 2),
     # computed once here and reused below as the CI floor's divisor (`floor_n`)
     # so the reporting field and the pooling math can never disagree about how
-    # many sources this pool really has.
-    n_eff = effective_sample_size(weights)
+    # many sources this pool really has. An event counts once, however many rows
+    # report it (retro#1220).
+    count_weights = event_group_weights(event_key_ids, weights, event_key_dependence_collapse)
+    n_eff = effective_sample_size(count_weights)
     # The VALVE mass (retro#397, system-model §6.1). `weights` carry recency
     # floored at `recency_floor` (0.02), which exists so an old row's *voting*
     # influence never goes to exactly zero. Reusing that floored mass to decide
@@ -2121,7 +2147,9 @@ def aggregate_pool(
         )
 
     n = len(stances)
-    mean, std, ci_low, ci_high = pool_sources(stances, weights, clamp_eps=logit_clamp)
+    mean, std, ci_low, ci_high = pool_sources(
+        stances, weights, clamp_eps=logit_clamp, n_eff=n_eff,
+    )
     # Measured on the raw pooled weights, before the thin-evidence/dispersion
     # widening below (those touch the CI, not the mean) and before the
     # settlement override further down (see the field's docstring on
@@ -2154,7 +2182,7 @@ def aggregate_pool(
     # decisiveness_floor is switched off (k needs a positive cap).
     floor_n = n_eff
     if decisiveness_floor > 0:
-        floor_n = min(floor_n, capped_weight_count(weights, decisiveness_floor))
+        floor_n = min(floor_n, capped_weight_count(count_weights, decisiveness_floor))
     ci_low, ci_high, std = widen_ci_for_unresolved_dispersion(
         mean, ci_low, ci_high, std,
         min_dispersion=pool_dispersion_floor,

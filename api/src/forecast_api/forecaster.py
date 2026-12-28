@@ -4430,6 +4430,7 @@ async def run_pool_aggregate(req: PoolAggregateRequest) -> PoolAggregateResponse
         "Pool aggregate: mean=%.3f std=%.3f ci=[%.3f,%.3f] articles=%d mass=%.3f valve_mass=%.4f settled=%s",
         agg.mean, agg.std, agg.ci_low, agg.ci_high, agg.n, agg.evidence_mass, agg.valve_mass, agg.settled,
     )
+    unpinned_mean, unpinned_lo, unpinned_hi, unpinned_std = agg.unpinned or (None, None, None, None)
     return PoolAggregateResponse(
         mean=round(agg.mean, 4), std=round(agg.std, 4),
         ci_low=round(agg.ci_low, 4), ci_high=round(agg.ci_high, 4),
@@ -4442,6 +4443,10 @@ async def run_pool_aggregate(req: PoolAggregateRequest) -> PoolAggregateResponse
         n_eff=round(agg.n_eff, 4),
         age_adjusted_mass=round(agg.age_adjusted_mass, 4),
         mean_evidence_age_days=_round_or_none(agg.mean_evidence_age_days),
+        unpinned_mean=_round_or_none(unpinned_mean, 4),
+        unpinned_std=_round_or_none(unpinned_std, 4),
+        unpinned_ci_low=_round_or_none(unpinned_lo, 4),
+        unpinned_ci_high=_round_or_none(unpinned_hi, 4),
         credibility_weights=credibility_weights,
         provenance=build_provenance(method="pool"),
     )

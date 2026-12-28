@@ -555,7 +555,7 @@ _RELATIVE_DATE_UNIT_DAYS = {
 def _absolutize_relative_date(published: str, now: Optional[datetime] = None) -> str:
     """Convert a SERP relative date ('1 day ago', '3 weeks ago') to YYYY-MM-DD.
 
-    SerpAPI returns relative strings that ``_filter_by_date``'s %Y-%m-%d
+    SerpAPI and Brave return relative strings that ``_filter_by_date``'s %Y-%m-%d
     parse can't act on (ValueError → kept as benefit of the doubt), which made
     the post-filter inert on exactly the legs that needed it (retro#562).
     Anything unrecognized passes through unchanged, keeping the benefit of the
@@ -702,7 +702,7 @@ def _search_brave_news(
             url=item.get("url", ""),
             snippet=item.get("description", ""),
             source=_clean_source(item.get("meta_url", {}).get("hostname", ""), item.get("url", "")),
-            published_date=item.get("age", ""),
+            published_date=_absolutize_relative_date(item.get("age", "")),
         )
         for item in items[:limit]
         if item.get("url")

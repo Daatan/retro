@@ -19,7 +19,7 @@ Google Cloud Storage bucket `gs://oracul-atlas-snapshots-654644841675` (project 
 
 [`infra/snapshot_store.sh`](../infra/snapshot_store.sh) is the only file that names a cloud CLI. The four scripts below source it and pass object keys, and [`infra/gce_cutover.sh`](../infra/gce_cutover.sh) runs its functions for `check`, `restore` and `batch`'s write probe (since 2026-12-21). It reads one setting, `SNAPSHOT_STORE_URL` (`gs://…` or `s3://…`, default the GCS bucket above).
 
-Until retro#1264 the store was S3 `truthmachine-atlas-snapshots-272007598366` (eu-central-1), written through the AWS bridge role. Its snapshots stay readable with `SNAPSHOT_STORE_URL=s3://truthmachine-atlas-snapshots-272007598366` until that bucket is deleted (Daatan/platform#76). The old setting `ATLAS_SNAPSHOT_BUCKET=<name>` still works and means `s3://<name>`.
+Until retro#1264 the store was S3 `truthmachine-atlas-snapshots-272007598366` (eu-central-1), written through the AWS bridge role. The bucket was deleted on 2026-12-27 with every snapshot in it. The old setting `ATLAS_SNAPSHOT_BUCKET=<name>` still works and means `s3://<name>`.
 
 ## Topology
 

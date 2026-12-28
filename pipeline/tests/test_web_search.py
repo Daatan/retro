@@ -1280,6 +1280,21 @@ class TestRelativeDates:
         assert ws._absolutize_relative_date("", now=now) == ""
 
     @needs_deps
+    def test_brave_results_carry_an_absolute_date(self, monkeypatch):
+        """/search hands the date on as is, and daatan refuses "15 hours ago" as undated (retro#1308)."""
+        ws = _fresh_ws()
+        monkeypatch.setattr(ws, "datetime", _FrozenDatetime)
+        ws.BRAVE_API_KEY = "fake"
+        ages = ["15 hours ago", "2 days ago", "October 2, 2026", None]
+        items = [{"title": "t", "url": f"https://example.com/{i}", "age": a} for i, a in enumerate(ages)]
+        response = MagicMock(status_code=200, json=lambda: {"results": items})
+        monkeypatch.setattr(ws.httpx, "get", lambda *a, **k: response)
+
+        dates = [r.published_date for r in ws._search_brave_news("q", 10)]
+
+        assert dates == ["2026-08-20", "2026-08-18", "October 2, 2026", None]
+
+    @needs_deps
     def test_filter_by_date_drops_fresh_relative_results_from_historical_window(self, monkeypatch):
         """The live repro: a strictly historical window (date_to only) answered
         with results dated '1 day ago' must filter them out, not keep them."""

@@ -39,7 +39,7 @@ class TestNormalisation:
         assert forecaster._resolve_article_date(_result("16\u200f/09\u200f/2026")) == "2026-09-16"
 
     def test_relative_provider_date_is_absolutized(self):
-        """Brave's `age` field arrives raw and is frequently relative."""
+        """Search providers often send a relative date."""
         out = forecaster._resolve_article_date(_result("3 days ago"))
         assert out is not None and out.startswith("20")
 

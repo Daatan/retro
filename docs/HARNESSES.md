@@ -8,6 +8,7 @@ run costs, and what data it needs. "Free" means no model call and no network.
 | A pool setting (recency half-life or floor, relevance floor, logit clamp, settlement rules, cluster or event-key discounts) | `cd api && uv run python scripts/pool_whatif.py run --set NAME=VALUE` | Free, about 1 s | The frozen pool corpus, in the repo |
 | Pool arithmetic (`aggregation.py`, the weight formula in `forecaster.py`) | `cd api && uv run pytest tests/test_pool_corpus.py tests/test_aggregation_matrix.py tests/test_pool_kwargs_parity.py` | Free, seconds | The corpus and the pinned cases, in the repo |
 | Pool arithmetic or a pool setting, against the cases people complained about | `cd api && uv run python scripts/pool_whatif.py run --corpus tests/fixtures/pool_corpus/reference_cases.jsonl.gz --set NAME=VALUE` (see "The reference cases" below) | Free, about 1 s | Four real pools frozen at the moment of the complaint, in the repo |
+| Whether to add a near-settlement floor or a shrink by time left (retro#1198, rows 4 and 9) | `cd api && uv run python scripts/score_mechanism_rows.py` (see "The two tests of the mechanism plan" below) | Free, seconds | Two read-only production exports |
 | Anything that should leave published numbers where they are | `cd api && uv run python scripts/scan_outlier_estimates.py score dump.jsonl` ([`OUTLIER_SCAN.md`](./OUTLIER_SCAN.md)) | Free, minutes | A fresh production dump |
 | The extractor prompt or model | `pipeline/scripts/ab_extractor_prompt.py` ([`AB_HARNESS.md`](./AB_HARNESS.md)) | Paid model calls | The fixed case sample in `pipeline/scripts/ab_cases/` |
 | The code after the extractor: a guard in `tm/extractor.py`, the chain in `tm/guards.py` | `cd pipeline && uv run python scripts/extractor_replay.py run --steps` (below) | Free, seconds | 700 recorded responses, in the repo |
@@ -282,3 +283,25 @@ What to know before reading a result:
 
 Rebuild: `uv run python scripts/reference_cases.py sql` prints the read-only export,
 `… build asof.jsonl` rewrites the file. The export holds article text; keep it out of git.
+
+## The two tests of the mechanism plan
+
+`api/scripts/score_mechanism_rows.py` scores two proposed changes of retro#1198 on forecasts
+resolved from 2026-12-27 on. The rules, constants and pass marks were fixed before any
+outcome was read, in `Daatan/docs`, `planning/estimate-mechanism-test-design.md`; another
+value is a new test on later forecasts.
+
+1. `sql` prints the read-only export of rows and published numbers. It carries no outcomes.
+2. `count` says how many cases there are; `firings` prints the rows behind every row 4
+   firing, to be read by hand before step 3.
+3. `outcomes-sql` prints the second export, and `score rows.jsonl out.jsonl` gives both
+   verdicts. Run it once, when the sample is in.
+
+- **A topic is a forecast's most specific tag that at least 5 forecasts of the sample
+  share.** The design asks for intervals by topic and does not define one.
+- **Rows are seen as they are today** if they were excluded, failed or re-read after the
+  cut; `count` says how many firings have such a row.
+- **The published number is stored since 2026-12-10.** Before that the pool number stands
+  in for it, and the output counts those points.
+
+The exports hold article titles and claims; keep them out of git.

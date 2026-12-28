@@ -30,6 +30,7 @@ version heading — see `docs/ORACLE_DEPLOY.md` § Cutting a release.
 - `infra/ec2_bootstrap.sh` and `infra/check_keys.sh`, both for the destroyed EC2 box (Daatan/platform#106). `infra/ec2_run.sh` stays: `truthmachine.service` runs it.
 
 ### Changed
+- Recorded answers of the four Gemini stages for `api/scripts/replay_stage.py` (retro#1218): a change to the code after the gatekeeper, premise verifier, subject card or query distill can now be checked for free.
 - `docs/ORACLE_VARIABLES.md` is now a reference of today's settings and fields; its dated history moved, unchanged, to `docs/ORACLE_VARIABLES_HISTORY.md` (Daatan/docs#303).
 
 ### Added

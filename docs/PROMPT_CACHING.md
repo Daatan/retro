@@ -60,7 +60,10 @@ Later additions to the same path:
 - **Single-article requests (retro#564, retro#876).** A lone article has no second call
   inside the cache TTL to read the write, so the extractor prepends `PROMPT_PREFIX` to the
   prompt uncached (`cached_prefix=None`). The prefix is still sent — from 2026-08-21 to
-  09-26 it was dropped entirely on these calls, which retro#876 fixed. Multi-article
+  09-26 it was dropped entirely on these calls, which retro#876 fixed. **Don't use live
+  extraction figures from that window as a baseline:** about two thirds of live requests had one
+  article, so their claims were produced without the rules. Batch and offline runs were not
+  affected. Multi-article
   `/forecast` requests shared a `CacheWriteCoordinator`: the first call wrote the cache,
   the rest waited for it and then read it. **Off since retro#1178** (see below).
 - **Single-article requests cache again (retro#894, 2026-10-03).** The "nobody reads the

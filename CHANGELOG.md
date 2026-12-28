@@ -34,6 +34,7 @@ version heading — see `docs/ORACLE_DEPLOY.md` § Cutting a release.
 - `docs/ORACLE_VARIABLES.md` is now a reference of today's settings and fields; its dated history moved, unchanged, to `docs/ORACLE_VARIABLES_HISTORY.md` (Daatan/docs#303).
 
 ### Added
+- The scoring script for the two pre-registered tests of the plan in retro#1198 (a near-settlement floor, a shrink by time left): `api/scripts/score_mechanism_rows.py`. Script and test only: nothing the service runs changes. See `docs/HARNESSES.md`, "The two tests of the mechanism plan".
 - Offline prototype of the numeric-threshold lane (retro#849): `tm/numeric_lane.py`, a random-walk probability from stored dated figures, and `api/scripts/measure_first_pass_relevance.py`, a read-only measurement on an export. Nothing on the live path imports either; no setting, no model call. What the stored rows lack: `docs/NUMERIC_LANE.md`.
 - Offline harnesses (retro#1218, retro#1225): model answers can be recorded and replayed (`tm/recorded_calls.py`, `--record` to pay, replay by default), `api/scripts/replay_stage.py` checks seven stages against stored labels, and `replay_settlement_verifier.py` now replays by default and compares with a stored verdict per pin. Scripts and tests only: nothing the service runs changes.
 - `title` and `consensus_view` on a `/pool/aggregate` row, and `base_rate` on `/forecast` and `/pool/aggregate` (Daatan/daatan#1644 items 2.4, 2.6). Optional, accepted and read by nothing: no estimate, response or cache key changes.

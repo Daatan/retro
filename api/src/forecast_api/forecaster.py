@@ -194,7 +194,7 @@ from .clustering import (
 )
 from .confusion_flags import log_confusion_flags, question_threshold
 from .dedup import dedupe_syndicated
-from .leaderboard import credibility_key, get_credibility_weight
+from .leaderboard import credibility_key, current_source_weight, get_credibility_weight
 from .models import (
     ArticleDebug,
     ClaimDetail,
@@ -3951,6 +3951,23 @@ def _log_pool_shadow_a(
         logger.warning("event=pool_shadow_a_error", exc_info=True)
 
 
+def with_current_weights(
+    sources: Sequence[PoolSourceInput], *, as_of: Optional[str],
+) -> tuple[list[PoolSourceInput], dict[str, float]]:
+    """Rows weighed by their source's record as it stands now (retro#1312), and the weights used,
+    by source name. A row that sends no `source`, or whose source has no current weight, keeps
+    the stored one. A recompute dated to a past day keeps every stored weight: today's record
+    includes outcomes that were not known then."""
+    if as_of:
+        return list(sources), {}
+    names = {s.source for s in sources if s.source}
+    current = {name: w for name in names if (w := current_source_weight(name)) is not None}
+    return [
+        s.model_copy(update={"credibility_weight": current[s.source]}) if s.source in current else s
+        for s in sources
+    ], current
+
+
 def dedupe_pool_sources(sources: Sequence[Any]) -> list[Any]:
     """Collapse syndicated near-duplicates in a stored pool, as `/pool/aggregate` does
     before weighting. See the comment at its call in `run_pool_aggregate`."""
@@ -4154,7 +4171,7 @@ async def run_pool_aggregate(req: PoolAggregateRequest) -> PoolAggregateResponse
     pool rather than trusting a stale weight from first extraction.
     """
     ref_date = req.as_of or datetime.now().strftime("%Y-%m-%d")
-    pool_sources = list(req.sources)
+    pool_sources, credibility_weights = with_current_weights(req.sources, as_of=req.as_of)
     if grouped(settings).evidence.pool_drop_pre_creation_claims_enabled:
         # retro#1070 item 2, option C: first, so dedup and everything after it see the rows
         # as they will vote (the order the 2026-12-18 measurement used).
@@ -4214,6 +4231,7 @@ async def run_pool_aggregate(req: PoolAggregateRequest) -> PoolAggregateResponse
             return PoolAggregateResponse(
                 mean=0.0, std=0.0, ci_low=-_PLACEHOLDER_CI_HALF_WIDTH, ci_high=_PLACEHOLDER_CI_HALF_WIDTH, articles_used=0,
                 settled=False, insufficient_data=True, reason="no_matching_antecedent",
+                credibility_weights=credibility_weights,
                 provenance=build_provenance(method="pool"),
             )
     # Confusion flags (retro#687) on the recompute path too: these rows are the
@@ -4381,6 +4399,7 @@ async def run_pool_aggregate(req: PoolAggregateRequest) -> PoolAggregateResponse
         return PoolAggregateResponse(
             mean=0.0, std=0.0, ci_low=-_PLACEHOLDER_CI_HALF_WIDTH, ci_high=_PLACEHOLDER_CI_HALF_WIDTH, articles_used=0,
             settled=False, insufficient_data=True, reason="no_sources",
+            credibility_weights=credibility_weights,
             provenance=build_provenance(method="pool"),
         )
     if agg.insufficient_reason is not None:
@@ -4403,6 +4422,7 @@ async def run_pool_aggregate(req: PoolAggregateRequest) -> PoolAggregateResponse
             n_eff=round(agg.n_eff, 4),
             age_adjusted_mass=round(agg.age_adjusted_mass, 4),
             mean_evidence_age_days=_round_or_none(agg.mean_evidence_age_days),
+            credibility_weights=credibility_weights,
             provenance=build_provenance(method="pool"),
         )
 
@@ -4422,6 +4442,7 @@ async def run_pool_aggregate(req: PoolAggregateRequest) -> PoolAggregateResponse
         n_eff=round(agg.n_eff, 4),
         age_adjusted_mass=round(agg.age_adjusted_mass, 4),
         mean_evidence_age_days=_round_or_none(agg.mean_evidence_age_days),
+        credibility_weights=credibility_weights,
         provenance=build_provenance(method="pool"),
     )
 

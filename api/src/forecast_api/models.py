@@ -866,7 +866,8 @@ class PoolSourceInput(BaseModel):
     already returns (see docs/DATABASE.md "Evidence pool" in the daatan repo)."""
     stance: float = Field(ge=-1.0, le=1.0, description="This source's already-computed avg_stance")
     certainty: float = Field(ge=0.0, le=1.0, description="Fallback weight component used only when evidence_weight is unset (legacy rows predating the S2 cutover, PR #248/#249)")
-    credibility_weight: float = Field(ge=0.0, description="Source trust from the leaderboard; 1.0 = neutral")
+    credibility_weight: float = Field(ge=0.0, description="Source trust from the leaderboard; 1.0 = neutral. The value stored when the article was read: used as is when `source` is absent or has no current weight")
+    source: Optional[str] = Field(default=None, description="The name the row is stored under (SourceSignal.source_name at read time). With it, a recompute weighs the row by its source's CURRENT record on the resolution board instead of the stored `credibility_weight`, so a changed resolution needs no re-reading (retro#1312)")
     relevance_score: float = Field(ge=0.0, le=1.0, description="Graded topic relevance; squared in the weight formula")
     evidence_weight: Optional[float] = Field(default=None, ge=0.0, description="This source's evidence_class-derived weight (see SourceSignal.evidence_weight); falls back to certainty when unset")
     published_date: Optional[str] = Field(default=None, description="Article publish date (YYYY-MM-DD); recency is recomputed against now, not a stored value")
@@ -982,6 +983,7 @@ class PoolAggregateResponse(BaseModel):
     n_eff: float = Field(default=0.0, description="Kish's effective sample size of the voting weights (aggregation.effective_sample_size) — exactly articles_used for equal weights, shrinking toward 1 as one row dominates the pool (retro#458 Phase 2); rows reporting one event count once (retro#1220). 0.0 when insufficient_data (or no_sources).")
     age_adjusted_mass: float = Field(default=0.0, description="evidence_mass recomputed with recency decay switched off — how much this pool would weigh if nothing had aged (retro#458 Phase 2). Equal to evidence_mass on a pool with no time decay in play; always >= evidence_mass. 0.0 when insufficient_data (or no_sources).")
     mean_evidence_age_days: Optional[float] = Field(default=None, description="Weighted mean age, in days, of the dated rows behind this estimate, on the pool's final voting weights (aggregation.mean_evidence_age_days, Daatan/daatan#2525). Reporting-only: nothing in the estimate reads it. null when no dated row carries weight, and on an insufficient-data response built without a pool.")
+    credibility_weights: dict[str, float] = Field(default_factory=dict, description="retro#1312: the current weight used for each row that sent `source`, by that name. A name missing here kept its stored credibility_weight. Empty when no row sent one, the credibility flag is off, or the request has `as_of`.")
     provenance: Optional[Provenance] = Field(default=None, description="retro#593: engine/build identity this recompute was produced with. method is always 'pool' here (no search, no LLM call) — see ForecastResponse.provenance for the /forecast counterpart.")
     diagnostics: Diagnostics = Field(default_factory=Diagnostics, description="See ForecastResponse.diagnostics (retro#1067): always present, every field null until Phase 3.")
 

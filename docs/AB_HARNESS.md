@@ -444,6 +444,19 @@ Gate: FAIL (1 in-scope regression(s), leakage cases excluded)
 - **no change** — still failing the same facets on both sides (informational).
 - **pass** — every named facet satisfied on both sides.
 
+## Problems a prompt clause did not solve
+
+Before writing a clause for one of these, reproduce the failure on the live model first.
+
+| Problem | Prompt clause | Result |
+|---|---|---|
+| A negated sentence gets the opposite sign: "this government will not survive" read as a forecast that it survives (retro#657) | Not written, on purpose: three earlier clauses for Nova Lite misreads (#683, #684, #697) had not helped | It depends on the model. On v12d, Haiku 4.5 read the sentence correctly 10 times out of 10. Nova Lite gave −1.0 for "will not survive" and +1.0 for "will fall", 10 out of 10 each, in otherwise identical articles, and `reader_confidence`'s `negation` trap never fired. If Nova returns to extraction, expect this again. |
+| A step on the way read as the outcome: "the court approved the candidacy" settles "the candidate wins" (retro#1066) | A section on preconditions | No effect, on six synthetic cases or the real articles. The errors came from an older model and prompt, and two of the three were a mix-up of people or parties. |
+| An old event read as the current one, in the premise verifier (retro#817) | An instruction to ignore old results | No effect: the model remembers the real event. Code now drops results more than 180 days old before the model sees them (`premise_verifier.py`, `_is_stale`). |
+
+The last row is a general rule: if the model should not use a piece of evidence, leave it out of
+the prompt.
+
 ## Non-goals
 
 Not the backtest harness over the replayed claim layer (retro#403) — that

@@ -85,6 +85,23 @@ separate from `*_prompt_hash` rather than folded in so a stored row says *which*
 half moved — "the instructions were reworded" and "a field was added" are
 different events with different explanations for a shift in results.
 
+### Renaming a field the model fills
+
+Learned on `certainty` → `claim_strength` (retro#680). A search for `.certainty` missed both of these:
+
+- **Fields read by name in a string**, such as `getattr(row, "certainty")`. Search for the bare
+  word in quotes too.
+- **`model_copy(update={"old_name": …})`**. Pydantic v2 does not validate it: the old key becomes a
+  stray attribute, the value is lost, and nothing fails. Assign the attribute instead; that raises
+  on an unknown name.
+
+To keep the old name readable for a while, use `validation_alias=AliasChoices(new, old)` for input
+and a `@model_serializer(mode="wrap")` for output, as `PredictionExtraction` does. Don't use
+`@computed_field` for the old name.
+
+A rename is a prompt change like any other. This one passed the A/B on Haiku 4.5 and failed it on
+Nova Lite, so measure it on the model that is live.
+
 ## And a third half: the appended blocks (retro#731)
 
 `PROMPT_PREFIX + PROMPT_SUFFIX` plus the schema still is not everything. Five

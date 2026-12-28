@@ -633,6 +633,44 @@ under `infra/`, or the workflow itself.
 
 For a shell on the box: `gcloud compute ssh oracul --project daatan --zone europe-west3-a --tunnel-through-iap`.
 
+### Did my change reach the box?
+
+- **The API.** `/version` must show the merge commit as `git_sha`. Don't read systemd's start time: a
+  deploy reloads gunicorn, so `ActiveEnterTimestamp` stays old after a good deploy. The workers'
+  own start times do change, while the master keeps its old one:
+  `ps -eo pid,ppid,lstart,cmd | grep '[f]orecast_api.main'`.
+- **Several merges in a row.** The workflow runs one deploy at a time (`concurrency:
+  deploy-oracle-gce`) and GitHub keeps only the newest waiting run, so an older one can show as
+  cancelled. That is not a failure: the newest run deploys `main` with both changes.
+- **The batch loop.** It is a separate checkout and updates itself at the start of a cycle, not in
+  the deploy. `pipeline_log.txt` then has `Synced to origin/main <sha>`. The tree's `HEAD` is
+  usually its own `atlas:` commit, so comparing it with your commit tells you nothing. Ask whether
+  yours is contained:
+  `sudo -u ubuntu git -C /home/ubuntu/truthmachine merge-base --is-ancestor <sha> HEAD && echo yes`.
+- **A change to `infra/ec2_run.sh` itself** starts working when the loop logs
+  `ec2_run.sh changed on disk … re-exec'ing` (retro#555).
+
+### Traps when reading the box
+
+- **A counter in a process rarely reaches a big number.** gunicorn replaces each worker after about
+  500 requests (`--max-requests`), so "log every 500 calls" never logged anything (retro#1156). Log
+  a window by time and on shutdown, as `event=flex_stats` does. Each line covers one worker and one
+  window; a day's total is the sum of the lines.
+- **`oracle_log.txt` is not rotated** (`infra/logrotate/truthmachine` leaves it out on purpose), and
+  a `grep` over the whole file once ran past two minutes (retro#1157). Take a slice first:
+  `tail -c 200M oracle_log.txt | grep …`.
+- **Test file access as the user the service runs as.** Root can read everything, so a check as root
+  proves nothing. Use `sudo -u ubuntu test -r <file>`. In retro#785 a `.env` saved by root stopped
+  the batch loop, which reads it as `ubuntu`, for 6.5 hours, while the API kept working, because
+  systemd reads `EnvironmentFile=` as root. The loop now takes ownership back at startup
+  (retro#1118).
+- **A bad `.env` edit shows only at the next restart**, in retro#785 three days later. After an edit,
+  restart the service that reads it while you are still watching.
+- **The batch checkout's `.git` is several GB, and that is normal.** Each cycle leaves an unreachable
+  copy of the atlas page, and git removes them after 14 days (retro#1240). Growth beyond about 8 GB
+  is worth a look. Don't run `git fsck` there: it takes many minutes and goes on after the session
+  drops.
+
 ## Why the split?
 
 Before this split, a single checkout at `/home/ubuntu/truthmachine/` served both roles. The pipeline's continuous `git commit` / `git rebase` / `git push` loop for atlas data meant:

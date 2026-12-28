@@ -14,6 +14,8 @@ paywall-stub check (which only ``/forecast`` had). They live here once:
 - :func:`ends_in_paywall_cta` — a body of any length cut off by one (retro#1135).
 - :func:`page_date_params` / :func:`reject_future_page_date` — the htmldate date
   bound ported from news-indexer#533.
+- :func:`fetch_page_date` — the page's own publication date, from its markup only
+  (retro#1310), or why there is none.
 
 What each caller does on top stays with the caller, because the contracts differ:
 ``/forecast`` (``forecast_api.forecaster._fetch_article_text``) falls back to
@@ -27,12 +29,13 @@ on ``tm`` and never the reverse, so this is the one place both lanes can import.
 import logging
 import unicodedata
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, NamedTuple
+from urllib.parse import urlsplit
 
 import httpx
 import trafilatura
 
-from .net_guard import safe_get
+from .net_guard import UnsafeURLError, safe_get
 
 logger = logging.getLogger(__name__)
 
@@ -177,3 +180,54 @@ def reject_future_page_date(
         logger.warning("event=page_date_rejected reason=future date=%s url=%s", day[:10], url)
         return None
     return day[:10]
+
+
+# ── the page's own date (retro#1310) ───────────────────────────────────────────
+
+_REFUSED_STATUSES = frozenset({401, 403, 429, 451})
+
+
+class PageDate(NamedTuple):
+    """``status`` is ``dated`` (then ``date`` is set), ``no_date``, ``refused``
+    (the site or the SSRF guard said no) or ``failed`` (timeout, transport error,
+    other status, not HTML, redirected to the front page)."""
+
+    status: str
+    date: str | None = None
+
+
+def extract_page_date(html: str, url: str, *, now: datetime | None = None) -> str | None:
+    """The publication date the page's markup states (meta, JSON-LD, ``<time>``), or None.
+
+    Same bounds as ``/fetch-url``, but with htmldate's ``extensive_search`` off: that
+    search reads free text, so a date mentioned in the story, or a footer copyright
+    year (read as ``YYYY-01-01``), would pass for the publication date.
+    """
+    now = now or datetime.now(timezone.utc)
+    params = {**page_date_params(now), "extensive_search": False}
+    metadata = trafilatura.extract_metadata(html, date_config=params)
+    if not metadata or not metadata.date:
+        return None
+    return reject_future_page_date(str(metadata.date), url, now=now)
+
+
+def fetch_page_date(
+    url: str, *, timeout: float | httpx.Timeout, now: datetime | None = None
+) -> PageDate:
+    """Fetch ``url`` once and read :func:`extract_page_date`. Never raises."""
+    try:
+        resp = fetch_article_page(url, timeout=timeout)
+        if resp.status_code in _REFUSED_STATUSES:
+            return PageDate("refused")
+        if resp.status_code != 200 or "html" not in resp.headers.get("content-type", ""):
+            return PageDate("failed")
+        # A removed article often redirects to the front page, which has its own date.
+        if urlsplit(str(resp.url)).path in ("", "/") and urlsplit(url).path not in ("", "/"):
+            return PageDate("failed")
+        day = extract_page_date(resp.text, url, now=now)
+    except UnsafeURLError:
+        return PageDate("refused")
+    except Exception as exc:  # noqa: BLE001 - network fetch + HTML parse, no date on failure
+        logger.debug("Page date fetch failed for %s: %s", url, exc)
+        return PageDate("failed")
+    return PageDate("dated", day) if day else PageDate("no_date")

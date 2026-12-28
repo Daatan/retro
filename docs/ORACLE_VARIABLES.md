@@ -291,6 +291,7 @@ Not settings fields: code reads `os.environ`. An unset secret is silent: the pro
 | Env var | Default | What it does | Read at |
 |---|---|---|---|
 | `SERPAPI_API_KEY` | unset | SerpAPI leg. | `tm:web_search.py:156` |
+| `SERPAPI_PAGE_DATE_ENABLED` | off | Fetch each SerpAPI result's page and, where its markup states another date, use that one for the age and the search window (retro#1310). Adds up to 6 s per SerpAPI search. Measure first: `pipeline/scripts/measure_page_dates.py`. | `tm:web_search.py` `_apply_page_dates` |
 | `BRAVE_API_KEY` | unset | Brave leg. | `tm:web_search.py:157` |
 | `EXA_API_KEY` | unset | Exa leg. | `tm:web_search.py:162` |
 | `TAVILY_API_KEY` | unset | Tavily leg. | `tm:web_search.py:161` |

@@ -78,7 +78,7 @@ import re
 import tempfile
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor, as_completed, wait
 from dataclasses import dataclass, field, fields as _dataclass_fields, replace
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -93,7 +93,7 @@ try:
 
     # tm.article_fetch imports trafilatura at module top, so it stays inside this
     # guard: without trafilatura snippet enrichment degrades off, it does not raise.
-    from .article_fetch import extract_article_text, fetch_article_page
+    from .article_fetch import extract_article_text, fetch_article_page, fetch_page_date
     _SNIPPET_LIBS_AVAILABLE = True
 except ImportError:
     _SNIPPET_LIBS_AVAILABLE = False
@@ -600,6 +600,61 @@ def _filter_by_date(
 
 
 # ──────────────────────────────────────────────
+# SerpAPI dates against the page's own date (retro#1310)
+# ──────────────────────────────────────────────
+
+# Off unless SERPAPI_PAGE_DATE_ENABLED is set to a true value. On, every SerpAPI
+# result's page is fetched, and a date its markup states replaces SerpAPI's before
+# the window filter. Read once per process, like the other settings here.
+_SERPAPI_PAGE_DATE_ENABLED = (
+    os.environ.get("SERPAPI_PAGE_DATE_ENABLED", "").strip().lower() in ("1", "true", "yes", "on")
+)
+_PAGE_DATE_TIMEOUT = httpx.Timeout(4.0, connect=2.0)
+_PAGE_DATE_BUDGET_S = 6.0  # wall clock for all pages of one search
+
+
+def _apply_page_dates(results: List["SearchResult"]) -> List["SearchResult"]:
+    """Replace each provider date with the page's own, where the page states one and
+    they differ. A page that refuses, fails, states no date or misses the budget
+    keeps the provider's. A provider value that is not a date is left alone."""
+    if not results or not _SNIPPET_LIBS_AVAILABLE:
+        return results
+    # Lazy: web_search_ingest imports this module.
+    from .web_search_ingest import normalise_published_date
+
+    dated = [(i, d) for i, r in enumerate(results)
+             if (d := normalise_published_date(r.published_date))]
+    if not dated:
+        return results
+
+    pool = ThreadPoolExecutor(max_workers=8)
+    futures = {
+        pool.submit(fetch_page_date, results[i].url, timeout=_PAGE_DATE_TIMEOUT): (i, d)
+        for i, d in dated
+    }
+    done, late = wait(futures, timeout=_PAGE_DATE_BUDGET_S)
+    pool.shutdown(wait=False, cancel_futures=True)
+
+    out = list(results)
+    changed = 0
+    for fut in done:
+        i, provider_date = futures[fut]
+        page = fut.result()
+        if page.date and page.date != provider_date:
+            changed += 1
+            logger.info(
+                "event=page_date_override provider=serpapi provider_date=%s page_date=%s url=%s",
+                provider_date, page.date, out[i].url,
+            )
+            out[i] = replace(out[i], published_date=page.date)
+    logger.info(
+        "event=page_date_check provider=serpapi checked=%d changed=%d over_budget=%d",
+        len(done), changed, len(late),
+    )
+    return out
+
+
+# ──────────────────────────────────────────────
 # Provider: SerpAPI (serpapi.com) news
 # ──────────────────────────────────────────────
 
@@ -654,6 +709,8 @@ def _search_serpapi_news(
         for item in items[:limit]
         if item.get("link")
     ]
+    if _SERPAPI_PAGE_DATE_ENABLED:
+        results = _apply_page_dates(results)
     return _filter_by_date(results, date_from, date_to)
 
 

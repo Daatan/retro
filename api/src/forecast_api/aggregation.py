@@ -1095,6 +1095,11 @@ class PoolAggregateResult(NamedTuple):
     # computed on every branch like n_eff: a pinned or abstaining pool still
     # has evidence of some age. None when no dated row carries weight.
     mean_evidence_age_days: Optional[float] = None
+    # The pooled (mean, ci_low, ci_high, std) the settlement pin replaced (retro#1198): what this
+    # same pool says when the settled votes count as ordinary evidence. Set only when a pin
+    # fired over a pool that could be pooled; None without a pin, and when the pin outranked
+    # an abstention, where no pooled estimate exists. Nothing here reads it back.
+    unpinned: Optional[tuple[float, float, float, float]] = None
     # Leave-one-source-out sensitivity (retro#783, source-dependence Rule 4,
     # umbrella #779) — see leave_one_source_out_sensitivity(). Unlike n_eff/
     # age_adjusted_mass, computed ONLY on the branch that actually calls
@@ -2204,6 +2209,7 @@ def aggregate_pool(
     # taken above, before the abstention gate (retro#396); all that is left
     # here is applying it on top of the pooled interval it replaces.
     settled = decision.direction is not None
+    unpinned = (mean, ci_low, ci_high, std) if settled else None
     if decision.direction is not None:
         mean, ci_low, ci_high, std = _settlement_pin(settlement_stance, decision.direction)
 
@@ -2220,6 +2226,7 @@ def aggregate_pool(
         evidence_window_outside_rows=window_outside,
         hazard_shadow_mean=_hazard(mean),
         mean_evidence_age_days=evidence_age,
+        unpinned=unpinned,
         max_swing=max_swing,
         dominant_source=dominant_source,
     )

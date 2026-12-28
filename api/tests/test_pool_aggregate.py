@@ -145,6 +145,36 @@ class TestSettlement:
         assert resp.settled is True
         assert resp.mean == pytest.approx(api_settings.settlement_stance)
 
+    async def test_a_pin_returns_the_estimate_it_replaced(self, monkeypatch):
+        # retro#1198: the same rows pooled with the pin switched off give the same numbers.
+        req = PoolAggregateRequest(sources=[
+            _source(stance=0.95, settled=True, settlement_event_date="2026-07-09"),
+            _source(stance=0.9, settled=True, settlement_event_date="2026-07-09"),
+            _source(stance=-0.4), _source(stance=-0.6), _source(stance=0.1),
+        ])
+        pinned = await forecaster.run_pool_aggregate(req)
+        assert pinned.settled is True
+        assert pinned.mean == pytest.approx(api_settings.settlement_stance)
+
+        monkeypatch.setattr(api_settings, "settlement_min_sources", 99)
+        plain = await forecaster.run_pool_aggregate(req)
+        assert plain.settled is False
+        assert plain.mean != pytest.approx(pinned.mean)
+        assert (
+            pinned.unpinned_mean, pinned.unpinned_std, pinned.unpinned_ci_low, pinned.unpinned_ci_high,
+        ) == (plain.mean, plain.std, plain.ci_low, plain.ci_high)
+        assert plain.unpinned_mean is None
+
+    async def test_a_pin_over_an_abstaining_pool_has_no_unpinned_estimate(self):
+        resp = await forecaster.run_pool_aggregate(PoolAggregateRequest(sources=[
+            _source(stance=0.95, settled=True, settlement_event_date="2026-07-09", relevance_score=0.05),
+            _source(stance=0.9, settled=True, settlement_event_date="2026-07-09", relevance_score=0.05),
+        ]))
+        assert resp.unpinned_mean is None
+        assert resp.unpinned_std is None
+        assert resp.unpinned_ci_low is None
+        assert resp.unpinned_ci_high is None
+
     async def test_undated_positive_votes_are_demoted_through_the_endpoint(self):
         resp = await forecaster.run_pool_aggregate(PoolAggregateRequest(
             sources=[

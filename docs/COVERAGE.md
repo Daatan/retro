@@ -43,7 +43,6 @@ so the mark is removed with the fix.
 
 | Test | Behaviour |
 |---|---|
-| `api/tests/test_pool_properties_production.py`, a copy never narrows the interval | A second report of the same event adds no weight but narrows the pooled interval |
 | `pipeline/tests/test_crawler.py`, a time without seconds | A sitemap time such as `2026-05-03T10:20Z` raises `TypeError` and stops the crawl |
 | `pipeline/tests/test_duel_report.py`, horizons with no event in common | The horizon sweep averages events that are not in every horizon |
 

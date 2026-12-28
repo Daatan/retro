@@ -2772,7 +2772,7 @@
         "mean": -0.7254,
         "std": 0.5845,
         "ci_low": -0.98,
-        "ci_high": -0.1192,
+        "ci_high": 0.4202,
         "sources": [
           {
             "source": "alpha",

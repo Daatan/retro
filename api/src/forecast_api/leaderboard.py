@@ -209,16 +209,40 @@ def _resolution_shadow_weight(source_id: str) -> float:
     if _shadow_total_resolutions < settings.resolution_shadow_min_global_predictions:
         logger.info("event=credibility_fallback_default source_id=%s branch=%s", source_id, "shadow")
         return 1.0
-    entry = _shadow_cache.get(source_id)
-    if entry is None:
+    weight = _board_weight(source_id)
+    if weight is None:
         logger.info("event=credibility_fallback_default source_id=%s branch=%s", source_id, "shadow")
         return 1.0
+    return weight
+
+
+def _board_weight(source_id: str) -> float | None:
+    """The resolution board's weight for `source_id`, None when the board has no score for it."""
+    entry = _shadow_cache.get(source_id) or {}
     brier = entry.get("brier_score")
     predictions = entry.get("predictions")
     if brier is None or not predictions:
-        logger.info("event=credibility_fallback_default source_id=%s branch=%s", source_id, "shadow")
-        return 1.0
+        return None
     return _weight_from_brier(float(brier), int(predictions))
+
+
+def current_source_weight(source_name: str) -> float | None:
+    """What a stored pool row's source weighs now, by the name the row was stored under.
+
+    A row keeps the weight its source had when the article was read, so without this a changed
+    resolution reached an estimate only by re-reading its articles (retro#1312). A source the
+    board does not score is neutral, as on the live path. None means "no current answer, keep
+    the stored weight": the flag is off, or this worker's board is empty or under the global gate.
+    Rounded like the stamp on the row. Logs nothing: a pool asks for hundreds of rows.
+    """
+    if (
+        not settings.resolution_shadow_credibility_enabled
+        or not _shadow_cache
+        or _shadow_total_resolutions < settings.resolution_shadow_min_global_predictions
+    ):
+        return None
+    weight = _board_weight(canonical_source(source_name))
+    return 1.0 if weight is None else round(weight, 3)
 
 
 def credibility_key(source_id: str, source_name: str) -> str:

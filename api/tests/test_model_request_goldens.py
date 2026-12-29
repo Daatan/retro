@@ -314,6 +314,8 @@ _PROCESS_ENV = "read from the process env by litellm or google-auth, never passe
 _LIVE_NOT_APPLIED = {
     "GATEKEEPER_SHADOW_MODEL": "a log-only background shadow of the live gate; its request is the "
                                "live gate's plus model=, pinned in test_gatekeeper_shadow.py",
+    "POOL_DIGEST_SHADOW_MODELS": "a log-only background shadow of the pool; its prompt and call "
+                                 "arguments are pinned in test_digest_shadow.py",
     "RELEVANCE_CACHE_ENABLED": "read once at startup to build the cache handle; test_relevance "
                                "drives the cached request through _StubCache",
     "VERTEXAI_PROJECT": _PROCESS_ENV,
@@ -321,6 +323,7 @@ _LIVE_NOT_APPLIED = {
     "GOOGLE_APPLICATION_CREDENTIALS": _PROCESS_ENV,
     **dict.fromkeys(("JEV_ALT_ENABLED", "JEV_CLASS_ENABLED", "JEV_CLASS_ENFORCE", "JEV_GATE_ENABLED",
                      "JEV_GATE_ENFORCE", "JEV_GATE_THRESHOLD", "JEV_SEGMENT_V2", "JEV_SHADOW_ENABLED",
+                     "POOL_DIGEST_SHADOW_ENABLED", "POOL_DIGEST_SHADOW_DAILY_CAP",
                      "POOL_SHADOW_A_ENABLED", "PRECURSOR_MATCH_ENABLED", "RESOLUTION_SHADOW_CREDIBILITY_ENABLED",
                      "RETRY_RELAXED_SEARCH_ENABLED"),
                     _SWITCH),

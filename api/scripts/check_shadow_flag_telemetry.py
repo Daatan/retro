@@ -119,6 +119,23 @@ def check_flags(settings, log_lines: Iterable[str], since: datetime,
     return results
 
 
+def read_log(path: Path, since: datetime) -> list[str]:
+    """Event lines of the log, after those of ``<path>.1`` when it reaches into the window.
+
+    The log is rotated weekly (infra/logrotate/truthmachine). Right after that the
+    live file is nearly empty, and without the previous one every flag would read
+    as SILENT."""
+    previous = path.with_name(path.name + ".1")
+    paths = [path]
+    if previous.exists() and datetime.fromtimestamp(previous.stat().st_mtime) >= since:
+        paths.insert(0, previous)
+    lines: list[str] = []
+    for p in paths:
+        with p.open(errors="replace") as fh:
+            lines += [line.rstrip("\n") for line in fh if "event=" in line]
+    return lines
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -135,7 +152,7 @@ def main() -> int:
     since = datetime.now() - timedelta(hours=args.since_hours)
 
     try:
-        log_lines = args.log_file.read_text(errors="replace").splitlines()
+        log_lines = read_log(args.log_file, since)
     except OSError as exc:
         print(f"error: could not read {args.log_file}: {exc}", file=sys.stderr)
         return 1

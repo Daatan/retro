@@ -87,8 +87,10 @@ done
 
 # ~11-15k log lines an hour normally, ~45k during the 11-18/20 outage (every failed call logs
 # its exception several times). 700k lines covers the 12-hour cap even at the outage rate
-# without reading the whole ~3 GB file.
-OUT=$(tail -n 700000 "$LOG" | LC_ALL=C awk -v hours="$HOURS" -v prev="$PREV_STATE" \
+# without reading the whole ~3 GB file. The log is rotated weekly with copytruncate, so the hours
+# before a rotation are in $LOG.1 (infra/logrotate/truthmachine); without it they would count as
+# quiet and page.
+OUT=$({ tail -n 700000 "$LOG.1" 2>/dev/null; tail -n 700000 "$LOG"; } | tail -n 700000 | LC_ALL=C awk -v hours="$HOURS" -v prev="$PREV_STATE" \
     -v now="$T" -v last_alert="$LAST_ALERT" -v realert="$REALERT_SECS" -v min_calls="$MIN_CALLS" '
   BEGIN { n = split(hours, H, "|") - 1; for (i = 1; i <= n; i++) want[H[i]] = 1 }
   /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] [0-9][0-9]:/ {

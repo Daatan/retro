@@ -27,9 +27,11 @@ from __future__ import annotations
 
 import argparse
 import ast
+import gzip
 import re
 import sys
 from collections import Counter
+from datetime import datetime
 from pathlib import Path
 
 DEFAULT_LOG = "/home/ubuntu/truthmachine/oracle_log.txt"
@@ -222,6 +224,25 @@ def report(rows: list[dict], raw_shadow: int, raw_verdict: int, shadow_errors: i
         p("   numbers above mix configurations and are not comparable.")
 
 
+def log_files(path: Path, since: str = "") -> list[Path]:
+    """The log and its rotated copies, oldest first (infra/logrotate/truthmachine).
+
+    A rotated copy is never dated before its last line, so one dated before
+    ``since`` is skipped without being opened."""
+    rotated = []
+    for p in path.parent.glob(path.name + ".*"):
+        m = re.fullmatch(r"\.(\d+)(?:\.gz)?", p.name[len(path.name):])
+        if m and datetime.fromtimestamp(p.stat().st_mtime).strftime("%Y-%m-%d") >= since[:10]:
+            rotated.append((int(m.group(1)), p))
+    return [p for _, p in sorted(rotated, reverse=True)] + [path]
+
+
+def read_lines(paths: list[Path]):
+    for p in paths:
+        with (gzip.open if p.suffix == ".gz" else open)(p, "rt", errors="replace") as fh:
+            yield from fh
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--log", default=DEFAULT_LOG)
@@ -232,8 +253,7 @@ def main() -> int:
     if not path.exists():
         print(f"no log at {path}", file=sys.stderr)
         return 1
-    with path.open(errors="replace") as fh:
-        shadows, verdicts, errors = parse(fh, since=args.since)
+    shadows, verdicts, errors = parse(read_lines(log_files(path, args.since)), since=args.since)
     rows = dedupe(pair(shadows, verdicts))
     rows.sort(key=lambda r: r["ts"])
     report(rows, len(shadows), len(verdicts), errors, args.since)

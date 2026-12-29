@@ -1,15 +1,30 @@
-# Batch loop log (retro#838). truthmachine.service writes it with
-# StandardOutput=append:, so copytruncate is safe and needs no service restart.
-# Reached 4.2 GB unrotated by 2026-09-19. oracle_log.txt is deliberately NOT here:
-# audits and shadow-flag reviews read months of it in place.
+# Batch loop log (retro#838) and Oracul API log (retro#1157). truthmachine.service and
+# oracle-api.service write them with StandardOutput=append:, so copytruncate is safe and needs
+# no service restart. pipeline_log.txt reached 4.2 GB unrotated by 2026-09-19.
 #
-# Install once on the box (root):
+# Install on the box after every change here (root):
 #   sudo install -m 644 /home/ubuntu/truthmachine/infra/logrotate/truthmachine /etc/logrotate.d/truthmachine
 /home/ubuntu/truthmachine/pipeline_log.txt {
     su ubuntu ubuntu
     weekly
     maxsize 200M
     rotate 4
+    compress
+    delaycompress
+    copytruncate
+    missingok
+    notifempty
+}
+
+# 13 weekly files: at least 90 days, which audits and shadow-flag reviews read back
+# (Mark, 2026-12-29). About 37 MB a day, and gzip takes it to about a tenth. No maxsize: extra
+# rotations would push old weeks out early. delaycompress keeps oracle_log.txt.1 as plain text;
+# the watchdog checks, settlement_report.py and check_shadow_flag_telemetry.py read it, so that
+# the days before a rotation do not look silent.
+/home/ubuntu/truthmachine/oracle_log.txt {
+    su ubuntu ubuntu
+    weekly
+    rotate 13
     compress
     delaycompress
     copytruncate

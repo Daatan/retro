@@ -138,4 +138,20 @@ printf '2026-08-28 16:05:00,123 WARNING forecast_api.forecaster — event=settle
 OUT="$(run)"
 check "config change flagged" 'gate set changed mid-window' "$OUT"
 
+echo "== rotated copies are read too, oldest first (retro#1157) =="
+: > "$TMP/log.txt"
+shadow   "2026-08-14 09:00:00" True 4 2 1 "{'settled_without_facet': 2}" aaaaaaaaaaaa > "$TMP/log.txt.2"
+verifier "2026-08-14 09:00:01" False False True 4 aaaaaaaaaaaa >> "$TMP/log.txt.2"
+gzip "$TMP/log.txt.2"
+shadow   "2026-08-27 23:59:59" True 4 2 1 "{'settled_without_facet': 2}" bbbbbbbbbbbb > "$TMP/log.txt.1"
+verifier "2026-08-27 23:59:59" False False True 4 bbbbbbbbbbbb > "$TMP/log.txt"
+OUT="$(run)"
+check "the .gz and .1 copies count" 'DECISIONS +2 +<--' "$OUT"
+check "a pair split by the rotation stays a pair" 'gates ran, no verdict line  0 ' "$OUT"
+# A copy last written before --since is not opened: a corrupt one would fail the run.
+echo "not gzip" > "$TMP/log.txt.3.gz"; touch -d 2026-08-10 "$TMP/log.txt.3.gz"
+OUT="$(run . --since 2026-08-25)"
+check "copies older than --since are skipped" 'DECISIONS +1 +<--' "$OUT"
+rm -f "$TMP"/log.txt.*
+
 if [[ $FAIL -eq 0 ]]; then echo "ALL PASS"; else echo "FAILURES"; exit 1; fi

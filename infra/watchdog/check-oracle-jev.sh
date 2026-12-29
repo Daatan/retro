@@ -89,9 +89,10 @@ done
 # /relevance outage (retro#1090), so the start of a long outage fell outside the 12h
 # look-back. The hour just before the window is still read, for lines written slightly out of
 # order. head caps a log with no parseable timestamps (~1 GB/2M lines, ~3 GB file in 2026-11);
-# tac only reads as far back as awk asks for.
+# tac only reads as far back as awk asks for. The log is rotated weekly with copytruncate, so the
+# hours before a rotation are in $LOG.1 (infra/logrotate/truthmachine): tac goes on into it.
 STOP_H=$(date -d "@$((H1_EPOCH - N * 3600))" '+%Y-%m-%d %H')
-OUT=$(tac "$LOG" 2>/dev/null | head -n 2000000 2>/dev/null | LC_ALL=C awk -v hours="$HOURS" -v stop="$STOP_H" \
+OUT=$(tac "$LOG" "$LOG.1" 2>/dev/null | head -n 2000000 2>/dev/null | LC_ALL=C awk -v hours="$HOURS" -v stop="$STOP_H" \
     -v prev="$PREV_STATE" -v now="$T" -v last_alert="$LAST_ALERT" -v realert="$REALERT_SECS" '
   BEGIN { n = split(hours, H, "|") - 1; for (i = 1; i <= n; i++) want[H[i]] = 1 }
   /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] [0-9][0-9]:/ && substr($0, 1, 13) < stop { exit }

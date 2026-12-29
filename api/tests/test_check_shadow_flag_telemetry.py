@@ -7,6 +7,7 @@ inert" half of (retro#601).
 
 from __future__ import annotations
 
+import os
 import sys
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -18,6 +19,7 @@ from check_shadow_flag_telemetry import (  # noqa: E402
     FLAG_REGISTRY,
     check_flags,
     count_events,
+    read_log,
 )
 
 
@@ -121,3 +123,26 @@ class TestCheckFlags:
         from forecast_api.stages import STAGES
 
         assert FLAG_REGISTRY == tuple(s for s in STAGES if s.expect_telemetry)
+
+
+class TestReadLog:
+    """The log is rotated weekly; just after that the window is mostly in <log>.1 (retro#1157)."""
+
+    def test_the_previous_file_is_read_when_it_reaches_into_the_window(self, tmp_path):
+        now = datetime.now()
+        log = tmp_path / "oracle_log.txt"
+        log.write_text("no events yet\n")
+        (tmp_path / "oracle_log.txt.1").write_text(_log_line(now - timedelta(hours=3), "event=x a=1") + "\n")
+        since = now - timedelta(hours=48)
+        assert count_events(read_log(log, since), ("event=x",), since) == 1
+
+    def test_an_older_previous_file_is_not_opened(self, tmp_path):
+        now = datetime.now()
+        log = tmp_path / "oracle_log.txt"
+        log.write_text(_log_line(now, "event=live") + "\n")
+        old = tmp_path / "oracle_log.txt.1"
+        old.write_text(_log_line(now, "event=old") + "\n")
+        stamp = (now - timedelta(days=5)).timestamp()
+        os.utime(old, (stamp, stamp))
+        lines = read_log(log, now - timedelta(hours=48))
+        assert len(lines) == 1 and "event=live" in lines[0]

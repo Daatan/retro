@@ -36,7 +36,8 @@ data/poc/vault2/
 data/poc/ingest_offset
 
 # Generated artifacts (EC2 pushes factum_atlas.html directly)
-pipeline_log.txt
+pipeline_log.txt*
+oracle_log.txt*
 poc_log.txt
 gdelt_ingest.log
 duel.html

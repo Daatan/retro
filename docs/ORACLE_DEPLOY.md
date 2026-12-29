@@ -656,9 +656,12 @@ For a shell on the box: `gcloud compute ssh oracul --project daatan --zone europ
   500 requests (`--max-requests`), so "log every 500 calls" never logged anything (retro#1156). Log
   a window by time and on shutdown, as `event=flex_stats` does. Each line covers one worker and one
   window; a day's total is the sum of the lines.
-- **`oracle_log.txt` is not rotated** (`infra/logrotate/truthmachine` leaves it out on purpose), and
-  a `grep` over the whole file once ran past two minutes (retro#1157). Take a slice first:
-  `tail -c 200M oracle_log.txt | grep …`.
+- **`oracle_log.txt` is rotated weekly and kept for 13 weeks** (`infra/logrotate/truthmachine`,
+  retro#1157; installed by hand, so check `/etc/logrotate.d/truthmachine`). The previous week is
+  `oracle_log.txt.1`, older ones are `.2.gz` to `.13.gz`. A `grep` of the live file alone can miss
+  yesterday, and startup lines such as `event=stage_modes`. For everything:
+  `zgrep -h … oracle_log.txt*`. For recent lines take a slice first, a `grep` over a 3 GB file once
+  ran past two minutes: `tail -c 200M oracle_log.txt | grep …`.
 - **Test file access as the user the service runs as.** Root can read everything, so a check as root
   proves nothing. Use `sudo -u ubuntu test -r <file>`. In retro#785 a `.env` saved by root stopped
   the batch loop, which reads it as `ubuntu`, for 6.5 hours, while the API kept working, because

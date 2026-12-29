@@ -44,9 +44,10 @@ MAX_ROWS = 110
 MAX_CLAIMS_PER_ROW = 2
 #: A pool thinner than this is not read; the backtest's floor.
 MIN_ROWS = 3
-#: The answer is one short JSON object. Opus spends reasoning out of this budget, and a
-#: 400-token budget cut 45 of 141 backtest answers before the number.
-MAX_TOKENS = 1500
+#: The answer is one short JSON object, but models that think spend it out of this budget: a
+#: 400-token budget cut 45 of 141 Opus answers before the number. 4000 is what the Gemini
+#: backtest ran with (retro#1198), at the models' default thinking level.
+MAX_TOKENS = 4000
 _SLOT_TTL_SECONDS = 3 * 24 * 3600
 
 _PROBABILITY_RE = re.compile(r'"probability"\s*:\s*(\d+)')

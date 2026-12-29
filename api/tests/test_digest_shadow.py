@@ -161,6 +161,11 @@ def test_does_nothing_without_models_a_question_or_three_rows_with_claims(tmp_pa
     assert _fire(_req(rows[:2] + [_src("2026-12-01", "O")]), _settings(tmp_path), monkeypatch) == []
 
 
+def test_answer_budget_is_the_gemini_backtests():
+    # Thinking comes out of it; 1500 would cut answers the backtest got at 4000.
+    assert ds.MAX_TOKENS == 4000
+
+
 def test_off_by_default_and_never_raises():
     assert api_settings.pool_digest_shadow_enabled is False
     assert api_settings.pool_digest_shadow_models == ""

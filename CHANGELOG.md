@@ -21,6 +21,7 @@ version heading — see `docs/ORACLE_DEPLOY.md` § Cutting a release.
 ## [Unreleased]
 
 ### Added
+- `oracle_log.txt` gets a rotation rule: weekly, 13 files, compressed (retro#1157). The watchdog checks, `infra/settlement_report.py` and `check_shadow_flag_telemetry.py` also read the previous file, so a rotation does not look like silence. The rule is installed on the VM by hand.
 - `/pool/aggregate` returns the estimate a settlement pin replaced (retro#1198): `unpinned_mean`, `unpinned_std`, `unpinned_ci_low` and `unpinned_ci_high`, with the settled votes counted as ordinary evidence. A caller that does not accept the pin can publish that instead. The fields are `null` without a pin and when the pin stands on a pool that would otherwise abstain. The estimate, the pin and its rules do not change.
 
 ### Fixed

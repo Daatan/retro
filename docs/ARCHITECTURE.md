@@ -95,7 +95,7 @@ retro/
 │   ├── ec2_run.sh               # Continuous pipeline loop (runs on the Oracul VM under the old name; snapshots the atlas)
 │   ├── tests/                   # shell tests run in CI: ec2_run guards (retro#557), the three sidecar timers,
 │   │                            # oracle-series cron, settlement_report, state snapshot
-│   ├── logrotate/truthmachine   # logrotate rule for pipeline_log.txt (installed by hand, see file header)
+│   ├── logrotate/truthmachine   # logrotate rules for pipeline_log.txt and oracle_log.txt (installed by hand, see file header)
 │   ├── snapshot_atlas.sh        # Tar data/atlas + data/vault2 → GCS (per-cycle + latest.tgz)
 │   ├── restore_atlas.sh         # Pull latest.tgz from GCS if data/atlas/ is empty (fresh boot only)
 │   ├── snapshot_store.sh        # The snapshot store: gs:// (default since retro#1264) or s3://

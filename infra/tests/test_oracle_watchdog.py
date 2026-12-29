@@ -300,6 +300,45 @@ STUB_REL = 'echo "REL|ok|stub|state=${REL_STATE:-unset}|log=${ORACLE_LOG:-unset}
 HOUR = 3600
 
 
+class RotatedLog(_TmpDir):
+    """oracle_log.txt is rotated weekly at about 00:00 UTC (infra/logrotate/truthmachine). The hours
+    before that are then only in oracle_log.txt.1, and must not count as quiet."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.log = self.write("oracle_log.txt", "")
+        self.last = str(_epoch("2026-11-25 19:00"))
+
+    def rel(self) -> dict:
+        state = self.write("rel-state", f"state=ok\nlast_hour={self.last}\nlast_alert=0\n")
+        return _verdict(REL, "REL|", REL_FIELDS,
+                        {"ORACLE_LOG": self.log, "REL_STATE": state, "REL_CHECK_NOW": "2026-11-26 02:10"})
+
+    def jev(self) -> dict:
+        state = self.write("jev-state", f"state=ok\nlast_hour={self.last}\nlast_alert=0\n")
+        return _verdict(JEV, "JEV|", JEV_FIELDS,
+                        {"ORACLE_LOG": self.log, "JEV_STATE": state, "JEV_CHECK_NOW": "2026-11-26 02:10"})
+
+    def test_relevance_reads_the_hours_before_the_rotation(self) -> None:
+        self.write("oracle_log.txt.1", rel_log(NORMAL))
+        self.write("oracle_log.txt", rel_log([("2026-11-26 00", 1700, 0), ("2026-11-26 01", 1700, 0)]))
+        v = self.rel()
+        self.assertEqual((v["action"], v["nbroken"], v["nhours"]), ("ok", 0, 6), v)
+
+    def test_relevance_still_sees_an_outage_before_the_rotation(self) -> None:
+        self.write("oracle_log.txt.1", rel_log([(f"2026-11-25 {h}", 0, 1800) for h in range(20, 24)]))
+        self.write("oracle_log.txt", rel_log([("2026-11-26 00", 1700, 0), ("2026-11-26 01", 1700, 0)]))
+        v = self.rel()
+        self.assertEqual((v["action"], v["nbroken"]), ("blip", 4), v)
+        self.assertEqual(v["status"], "502", v)  # the errors were read, not taken for quiet hours
+
+    def test_jev_reads_the_hours_before_the_rotation(self) -> None:
+        self.write("oracle_log.txt.1", jev_log(jev_hours("2026-11-25", 18, 23, 0, 40, 5)))
+        self.write("oracle_log.txt", jev_log(jev_hours("2026-11-26", 0, 1, 40, 0, 5)))
+        v = self.jev()
+        self.assertEqual((v["action"], v["nbroken"], v["nhours"]), ("blip", 4, 6), v)
+
+
 class OnBox(_TmpDir):
     """on_box.sh: standby / warmup / active, the forced runs, the broken-log drill."""
 
